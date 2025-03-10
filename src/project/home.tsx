@@ -1,21 +1,17 @@
-"use client";
-
-// import * as React from 'react';
 import {useState} from 'react';
-
-// import {useRouter} from 'next/navigation';
 import {useNavigate} from 'react-router-dom';
 
 import useSWR from 'swr';
 import axios from 'axios';
 
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import Container from '@mui/material/Container';
 import Typography from "@mui/material/Typography";
 import AppBar from "@mui/material/AppBar";
 import Toolbar from "@mui/material/Toolbar";
 import {useColorScheme} from '@mui/material/styles';
-import {DataGrid, GridColDef, GridPaginationModel} from '@mui/x-data-grid';
+import {DataGrid, GridColDef} from '@mui/x-data-grid';
 import Tooltip from '@mui/material/Tooltip';
 import Snackbar from "@mui/material/Snackbar";
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
@@ -23,9 +19,14 @@ import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
 
 import {ProjectData} from "../lib/model";
 import {DoFImageBox, SmallLogoBox} from "../functions";
-import {useProject} from './ProjectContext';
+import {ProjectProvider, useProject} from './ProjectContext';
 
-const fetcher = (url: string) => axios.get(url).then(res => res.data);
+const fetcher = (url: string) => axios.get(url, {
+    headers: {
+        'Content-Type': 'application/json',
+        // Add any other headers required by the server
+    }
+}).then(res => res.data);
 
 interface ProjectHomeAppBarProps {
     toolbarHeight: number;
@@ -42,7 +43,7 @@ function ProjectHomeAppBar(props: ProjectHomeAppBarProps) {
                 variant="dense"
                 disableGutters={true}
                 sx={{
-                    backgroundColor: 'white',
+                    backgroundColor: 'background.navbar',
                     minHeight: toolbarHeight,
                 }}
             >
@@ -55,16 +56,14 @@ function ProjectHomeAppBar(props: ProjectHomeAppBarProps) {
 function ProjectList() {
     // Use SWR to get project list from server:
     // http://localhost:5000/casm/project/list
+    console.log("ProjectList 0");
 
     // const router = useRouter();
     const navigate = useNavigate();
     const {setSelectedProjectID, setTopProjectID} = useProject();
     const [primSnackbarOpen, setPrimSnackbarOpen] = useState(false);
     const [pathSnackbarOpen, setPathSnackbarOpen] = useState(false);
-    const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({
-        pageSize: 25,
-        page: 0,
-    });
+    console.log("ProjectList 1");
     const {data, error} = useSWR('http://localhost:5000/casm/project/list', fetcher);
     if (error) return <div>Failed to load</div>;
     if (!data) return <div>Loading...</div>;
@@ -117,18 +116,32 @@ function ProjectList() {
             headerName: 'ID',
             flex: 1,
             minWidth: 100,
+            // width: 800,
             renderCell: (params) => {
 
                 const proj_id = params.value as string;
 
                 return (
-                    <Box
+                    <Button
+                        variant="text"
                         component="a"
                         onClick={() => handleProjectClick(proj_id)}
-                        sx={{cursor: 'pointer', color: 'blue', textDecoration: 'underline'}}
+                        sx={{
+                            justifyContent: 'left',
+                            width: '100%',
+                            height: '100%',
+                            padding: '0px 10px',
+                            margin: '0px 0px',
+                            borderRadius: '0',
+                            '& .MuiTouchRipple-ripple': {
+                                color: 'primary.main', // Change ripple color here
+                            },
+                            textTransform: 'none',
+                            color: 'text.primary',
+                        }}
                     >
                         {params.value}
-                    </Box>
+                    </Button>
                 );
             }
         },
@@ -147,7 +160,15 @@ function ProjectList() {
                 const has_disp = dof.includes("disp");
                 const has_magspin = dof.includes("magspin");
 
-                return (<DoFImageBox occ={has_occ} strain={has_strain} disp={has_disp} magspin={has_magspin}/>);
+                return (
+                    <Box
+                        sx={{
+                            padding: '0px 10px',
+                        }}
+                    >
+                        <DoFImageBox occ={has_occ} strain={has_strain} disp={has_disp} magspin={has_magspin}/>
+                    </Box>
+                );
             }
         },
         {
@@ -161,7 +182,14 @@ function ProjectList() {
                 // Make a ContentCopyOutlinedIcon with tooltip showing the project_path:
                 return (
                     <Tooltip title={"Copy Prim JSON"} enterDelay={700} placement="top-start">
-                        <Box onClick={() => handlePrimCopy(prim_str)} style={{cursor: 'pointer'}}>
+                        <Box
+                            onClick={() => handlePrimCopy(prim_str)}
+                            style={{cursor: 'pointer'}}
+                            sx={{
+                                padding: '0px 10px',
+                                textAlign: 'center',
+                            }}
+                        >
                             <ContentCopyOutlinedIcon/>
                             <Snackbar
                                 open={primSnackbarOpen}
@@ -186,7 +214,14 @@ function ProjectList() {
                 // Make a FolderOutlinedIcon with tooltip showing the project_path:
                 return (
                     <Tooltip title={"Copy project path"} enterDelay={700} placement="top-start">
-                        <Box onClick={() => handlePathCopy(project_path)} style={{cursor: 'pointer'}}>
+                        <Box
+                            onClick={() => handlePathCopy(project_path)}
+                            style={{cursor: 'pointer'}}
+                            sx={{
+                                padding: '0px 10px',
+                                textAlign: 'center',
+                            }}
+                        >
                             <FolderOutlinedIcon/>
                             <Snackbar
                                 open={pathSnackbarOpen}
@@ -209,61 +244,62 @@ function ProjectList() {
                     '& .MuiDataGrid-columnHeaderTitle': {
                         fontWeight: 700
                     },
+                    '& .MuiDataGrid-cell': {
+                        padding: '0px',
+                    },
                 }}
                 rows={projects}
                 columns={columns}
                 disableRowSelectionOnClick
-                pageSizeOptions={[10, 25, 50, 100]}
-                pagination
-                paginationModel={paginationModel}
-                onPaginationModelChange={setPaginationModel}
-
             />
         </div>
     );
 }
 
-export default function ProjectHomePage() {
+function ProjectHomePage() {
     useColorScheme();
     const toolbarHeight = 100;
 
     return (
-        <div
-            style={{
-                display: 'flex',
-                flexDirection: 'row',
-            }}
-        >
-            <ProjectHomeAppBar toolbarHeight={toolbarHeight}/>
-            <Container
-                sx={{
-                    height: '100vh',
-                    overflow: 'auto',
-                    flex: 1,
-                    flexDirection: 'row'
+        <ProjectProvider>
+            <div
+                style={{
+                    display: 'flex',
+                    flexDirection: 'row',
                 }}
             >
-                <Box sx={{minHeight: toolbarHeight}}/>
+                <ProjectHomeAppBar toolbarHeight={toolbarHeight}/>
                 <Container
                     sx={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        flexBasis: '100%',
+                        height: '100vh',
+                        overflow: 'auto',
+                        flex: 1,
+                        flexDirection: 'row'
                     }}
                 >
-                    <Typography
-                        variant="h4"
+                    <Box sx={{minHeight: toolbarHeight}}/>
+                    <Container
                         sx={{
-                            margin: '20px 0px',
-                            textAlign: 'left',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            flexBasis: '100%',
                         }}
                     >
-                        Projects:
-                    </Typography>
-                    <ProjectList/>
+                        <Typography
+                            variant="h4"
+                            sx={{
+                                margin: '20px 0px',
+                                textAlign: 'left',
+                            }}
+                        >
+                            Projects:
+                        </Typography>
+                        <ProjectList/>
+                    </Container>
                 </Container>
-            </Container>
-            {/*</Box>*/}
-        </div>
+            </div>
+        </ProjectProvider>
     );
 }
+
+export default ProjectHomePage;

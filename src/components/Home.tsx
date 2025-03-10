@@ -1,10 +1,10 @@
 import Typography from '@mui/material/Typography';
-import Box from '@mui/material/Box';
 import {DoFImageBox, LogoImage, SmallLogoBox} from "../functions.tsx";
+import ExampleLayout from "./ExampleLayout.tsx";
 
 function Home() {
     return (
-        <Box>
+        <ExampleLayout>
             <Typography
                 variant="h4"
                 color={'secondary.main'}
@@ -14,7 +14,7 @@ function Home() {
             <LogoImage/>
             <SmallLogoBox content={"CASM Project"}/>
             <DoFImageBox occ={true} strain={true} disp={true} magspin={true}/>
-        </Box>
+        </ExampleLayout>
     );
 }
 
