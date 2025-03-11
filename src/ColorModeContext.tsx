@@ -2,11 +2,13 @@ import React, {ReactNode} from 'react';
 
 interface ColorModeContextProps {
     mode: string;
+    requestedMode: string;
     toggleColorMode: () => void;
 }
 
 interface ColorModeProviderProps {
     mode: string;
+    requestedMode: string;
     toggleColorMode: () => void;
     children: ReactNode;
 }
@@ -16,10 +18,11 @@ const ColorModeContext = React.createContext<ColorModeContextProps | undefined>(
 export const ColorModeProvider: React.FC<ColorModeProviderProps> = ({
                                                                         children,
                                                                         mode,
+                                                                        requestedMode,
                                                                         toggleColorMode
                                                                     }) => {
     return (
-        <ColorModeContext.Provider value={{mode, toggleColorMode}}>
+        <ColorModeContext.Provider value={{mode, requestedMode, toggleColorMode}}>
             {children}
         </ColorModeContext.Provider>
     );

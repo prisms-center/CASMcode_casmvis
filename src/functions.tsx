@@ -57,18 +57,22 @@ export function getSmallLogo() {
     return (mode === 'dark') ? casm_small_logo_dark : casm_small_logo;
 }
 
-// interface SmallLogoImageProps extends Omit<ImageProps, 'alt' | 'src'> {
-//     margin?: string;
-// }
+class SmallLogoImageProps {
+    height: number;
+
+    constructor(height: number) {
+        this.height = height;
+    }
+}
 
 // A functional component that renders the small CASM logo
-export function SmallLogoImage() {
+export function SmallLogoImage(props: SmallLogoImageProps) {
     return (
         <img
             src={getSmallLogo()}
             alt="CASM small logo"
-            width={60}
-            // height={30}
+            // width={40}
+            height={props.height}
             // layout="intrinsic"
             // style={{margin: margin || '0px'}} // Use provided margin or default to 0px
             style={{display: 'block', margin: '0px'}}
@@ -77,6 +81,7 @@ export function SmallLogoImage() {
 }
 
 interface SmallLogoBoxProps extends ButtonProps {
+    toolbarHeight: number;
     content: string;
 }
 
@@ -92,29 +97,29 @@ export function SmallLogoBox(props: SmallLogoBoxProps) {
                 margin: '0px 10px',
             }}
         >
-            <Link to={'/'}>
+            <a href={'/'}>
                 <Button
                     {...rest}
                     sx={{
                         padding: '0px 0px',
                         margin: '0px',
-                        height: '70px',
+                        height: `${props.toolbarHeight + 5}px`,
                         '& .MuiTouchRipple-ripple': {
                             color: 'primary.main', // Change ripple color here
                         },
                         ...props.sx,
                     }}
                 >
-                    <SmallLogoImage/>
+                    <SmallLogoImage height={props.toolbarHeight}/>
                 </Button>
-            </Link>
+            </a>
             <Link to={'/project'}>
                 <Button
                     {...rest}
                     sx={{
                         padding: '0px 0px',
                         margin: '0px',
-                        height: '70px',
+                        height: `${props.toolbarHeight + 5}px`,
                         '& .MuiTouchRipple-ripple': {
                             color: 'primary.main', // Change ripple color here
                         },

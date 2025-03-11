@@ -5,7 +5,7 @@ import CssBaseline from '@mui/material/CssBaseline';
 import {createTheme} from '@mui/material/styles';
 import {ColorModeProvider} from './ColorModeContext';
 import App from './App';
-
+import './index.css'; // Import the CSS file
 
 function getDesignTokens(mode: string) {
     return {
@@ -20,6 +20,7 @@ function getDesignTokens(mode: string) {
                     },
                     text: {
                         primary: '#171717',
+                        hover: '#0072b5',
                         // primary: '#ffffff',
                     },
                     primary: {
@@ -52,6 +53,7 @@ function getDesignTokens(mode: string) {
                     },
                     text: {
                         primary: '#ced6dd',
+                        hover: '#CBDB2A',
                     },
                     primary: {
                         main: '#6DC8BF',
@@ -96,30 +98,51 @@ function getDesignTokens(mode: string) {
 }
 
 function Main() {
+    const [requestedMode, setRequestedMode] = React.useState(() => {
+        const storedTheme = localStorage.getItem('requestedTheme');
+        if (storedTheme === 'light' || storedTheme === 'dark' || storedTheme === 'system') {
+            return storedTheme;
+        }
+        localStorage.setItem('requestedTheme', 'system');
+        return 'system';
+    });
+
     const [mode, setMode] = React.useState(() => {
-        const storedTheme = localStorage.getItem('theme');
+        console.log(`requestedMode: ${requestedMode}`);
         const prefersDarkMode = window.matchMedia('(prefers-color-scheme: dark)').matches;
-        return storedTheme || (prefersDarkMode ? 'dark' : 'light');
+        return requestedMode === 'system' ? (prefersDarkMode ? 'dark' : 'light') : requestedMode;
     });
 
     React.useEffect(() => {
-        localStorage.setItem('theme', mode);
-        document.documentElement.setAttribute('data-theme', mode); // Update data-theme
-    }, [mode]);
+        localStorage.setItem('requestedTheme', requestedMode);
+        const prefersDarkMode = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        setMode(requestedMode === 'system' ? (prefersDarkMode ? 'dark' : 'light') : requestedMode);
+        document.documentElement.setAttribute('data-theme', mode);
+    }, [requestedMode, mode]);
 
     React.useEffect(() => {
         const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
         const handleChange = (event: MediaQueryListEvent) => {
-            setMode(event.matches ? 'dark' : 'light');
+            if (requestedMode === 'system') {
+                setMode(event.matches ? 'dark' : 'light');
+            }
         };
         mediaQuery.addEventListener('change', handleChange);
         return () => mediaQuery.removeEventListener('change', handleChange);
-    }, []);
+    }, [requestedMode]);
 
     const colorMode = React.useMemo(
         () => ({
             toggleColorMode: () => {
-                setMode((prevMode) => (prevMode === 'light' ? 'dark' : 'light'));
+                setRequestedMode((prevMode) => {
+                    if (prevMode === 'light') return 'system';
+                    if (prevMode === 'dark') return 'light';
+                    return 'dark';
+                })
+                setMode(() => {
+                    const prefersDarkMode = window.matchMedia('(prefers-color-scheme: dark)').matches;
+                    return requestedMode === 'system' ? (prefersDarkMode ? 'dark' : 'light') : requestedMode;
+                });
             },
         }),
         [],
@@ -128,7 +151,7 @@ function Main() {
     const theme = React.useMemo(() => createTheme(getDesignTokens(mode) as ThemeOptions), [mode]);
 
     return (
-        <ColorModeProvider mode={mode} toggleColorMode={colorMode.toggleColorMode}>
+        <ColorModeProvider mode={mode} requestedMode={requestedMode} toggleColorMode={colorMode.toggleColorMode}>
             <ThemeProvider theme={theme}>
                 <CssBaseline/>
                 <App/>

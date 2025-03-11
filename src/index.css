@@ -1,7 +1,92 @@
 :root {
+  color: #171717;
+  background-color: #ffffff;
+
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
+a {
+  color: #171717;
+  font-weight: normal;
+  text-decoration: underline;
+}
+
+a:hover {
+  color: #0072b5;
+  font-weight: bold;
+  text-decoration: underline;
+  text-decoration-thickness: 3px;
+}
+
+[data-theme='dark'] a {
+  color: #ced6dd;
+  font-weight: normal;
+  text-decoration: none;
+}
+
+[data-theme='dark'] a:hover {
+  color: #CBDB2A;
+  font-weight: bold;
+  text-decoration: underline;
+  text-decoration-thickness: 3px;
+}
+
+.no-underline-link {
+  color: #171717;
+  font-weight: normal;
+  text-decoration: none;
+}
+
+.no-underline-link:hover {
+  color: #0072b5;
+  font-weight: bold;
+  text-decoration: none;
+}
+
+[data-theme='dark'] .no-underline-link {
+  color: #ced6dd;
+  font-weight: normal;
+  text-decoration: none;
+}
+
+[data-theme='dark'] .no-underline-link:hover {
+  color: #CBDB2A;
+  font-weight: bold;
+  text-decoration: none;
+}
+
+.list-button:hover {
+  color: #0072b5;
+  font-weight: bold;
+  text-decoration: none;
+}
+
+[data-theme='dark'] .list-button:hover {
+  color: #CBDB2A;
+  font-weight: bold;
+  text-decoration: none;
+  /*text-decoration-thickness: 3px;*/
+}
+
+{ /* dark mode */
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    /*color-scheme: light dark;*/
+    color: #ced6dd;
+    background-color: #14181e;
+  }
+
+  /*a {*/
+  /*  color: #ced6dd;*/
+  /*}*/
+  /*a:hover {*/
+  /*  color: #CBDB2A;*/
+  /*  font-weight: bold;*/
+  /*  text-decoration: underline;*/
+  /*  text-decoration-thickness: 3px;*/
+  /*}*/
+}
