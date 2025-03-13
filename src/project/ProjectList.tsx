@@ -1,126 +1,100 @@
 import {useEffect, useState} from "react";
 
-import useSWR from "swr";
 import axios from "axios";
 import {useNavigate} from "react-router-dom";
 
-import {DataGrid, GridColDef} from "@mui/x-data-grid";
+import Alert, {AlertColor} from "@mui/material/Alert";
 import Box from "@mui/material/Box";
-import TextField from "@mui/material/TextField";
-import {DoFImageBox} from "../functions.tsx";
-import Tooltip from "@mui/material/Tooltip";
-import ContentCopyOutlinedIcon from "@mui/icons-material/ContentCopyOutlined";
+import Button from "@mui/material/Button";
 import Snackbar from "@mui/material/Snackbar";
+import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
+import Typography from "@mui/material/Typography";
+import ContentCopyOutlinedIcon from "@mui/icons-material/ContentCopyOutlined";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import StarBorderOutlinedIcon from "@mui/icons-material/StarBorderOutlined";
 import StarIcon from "@mui/icons-material/Star";
-import Alert from "@mui/material/Alert";
+import {DataGrid, GridColDef, GridRowSelectionModel} from "@mui/x-data-grid";
 
-import {useProject} from "./ProjectContext.tsx";
-import {ProjectData} from "../lib/model.ts";
+import {ProjectData} from "../lib/model";
 import GridCellButton from "../components/GridCellButton";
-import Typography from "@mui/material/Typography";
-
-const fetcher = (url: string) => axios.get(url, {
-  headers: {
-    'Content-Type': 'application/json',
-    // Add any other headers required by the server
-  }
-}).then(res => res.data);
-
-
-// import Select, {SelectChangeEvent} from "@mui/material/Select";
-// import MenuItem from "@mui/material/MenuItem";
-// import SelectForm from "../components/SelectForm";
-import BasicMenu from "../components/BasicMenu";
-
-function AddProjectMenu() {
-  return (<BasicMenu
-    id={"add-project"}
-    label={"+Add"}
-    choices={[
-      "From Directory",
-      "From File",
-    ]}
-    handleChoice={(choice: string) => {
-      console.log("Choice:", choice);
-    }}
-  />);
-}
+import LoadingMessage from "../components/LoadingMessage";
+import {DoFImageBox} from "../functions";
+import {handleProjectRemoval} from "./functions";
 
 export default function ProjectList() {
   const navigate = useNavigate();
+
+  // Data state:
   const [isLoading, setIsLoading] = useState(true);
   const [isValid, setIsValid] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
-  const {setSelectedProjectID, setTopProjectID} = useProject();
-  const [primSnackbarOpen, setPrimSnackbarOpen] = useState(false);
-  const [pathSnackbarOpen, setPathSnackbarOpen] = useState(false);
   const [projects, setProjects] = useState<ProjectData[]>([]);
   const [starredProjects, setStarredProjects] = useState<Record<string, boolean>>({});
+
+  // Snackbar state:
   const [snackbarOpen, setSnackbarOpen] = useState(false);
   const [snackbarMessage, setSnackbarMessage] = useState('');
+  const [snackbarSeverity, setSnackbarSeverity] = useState<AlertColor>('success');
+
+  // Search query and row selection state:
+  const [rowSelectionModel, setRowSelectionModel] = useState<GridRowSelectionModel>([]);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Get the list of projects and starred projects:
-  const {data: project_data, error: project_error} = useSWR('http://localhost:5000/casm/project/list', fetcher);
-  const {data: starred_data, error: starred_error} = useSWR('http://localhost:5000/casm/project/starred', fetcher);
+  const fetchProjects = async () => {
+    try {
+      const response = await axios.get(
+        'http://localhost:5000/casm/project/list/', {
+          headers: {
+            'Content-Type': 'application/json',
+          }
+        });
+      const project_data: ProjectData[] = response.data;
 
-  console.log("ProjectList: project_data:", project_data);
-  console.log("ProjectList: starred_data:", starred_data);
+      const starred_response = await axios.get(
+        'http://localhost:5000/casm/project/starred/', {
+          headers: {
+            'Content-Type': 'application/json',
+          }
+        });
+      const inStarredProjects: Record<string, boolean> = starred_response.data.reduce(
+        (acc: Record<string, boolean>, item: string) => {
+          acc[item] = true;
+          return acc;
+        }, {});
+
+      // Crate projects from project_data, sorting by star status and ID:
+      project_data.sort((a: ProjectData, b: ProjectData) => {
+        if (a.id in inStarredProjects && !(b.id in inStarredProjects)) {
+          return -1;
+        }
+        if (!(a.id in inStarredProjects) && b.id in inStarredProjects) {
+          return 1;
+        }
+        return a.id.localeCompare(b.id);
+      });
+
+      setProjects(project_data);
+      setStarredProjects(inStarredProjects);
+      setIsLoading(false);
+      setIsValid(true);
+    } catch (error: any) {
+      console.error('Failed to get updated projects:', error);
+      setIsLoading(false);
+      setIsValid(false);
+      setErrorMessage('Failed to update projects: ' + error.message);
+      setSnackbarOpen(true);
+    }
+  };
 
   useEffect(() => {
-
-    // Process projects list:
-    if (project_error) {
-      setIsValid(false);
-      setErrorMessage(project_error);
-      return;
-    }
-    if (!project_data) {
-      setIsLoading(true);
-      return;
-    }
-
-    // Process starred projects:
-    if (starred_error) {
-      setIsValid(false);
-      setErrorMessage(starred_error);
-      return;
-    }
-    if (!starred_data) {
-      setIsLoading(true);
-      return;
-    }
-
-    const inStarredProjects: Record<string, boolean> = starred_data.reduce((acc: Record<string, boolean>, item: string) => {
-      acc[item] = true;
-      return acc;
-    }, {});
-
-    console.log("ProjectList: inStarredProjects:", inStarredProjects);
-
-    // Crate projects from project_data, sorting by star status and ID:
-    project_data.sort((a: ProjectData, b: ProjectData) => {
-      if (a.id in inStarredProjects && !(b.id in inStarredProjects)) {
-        return -1;
-      }
-      if (!(a.id in inStarredProjects) && b.id in inStarredProjects) {
-        return 1;
-      }
-      return a.id.localeCompare(b.id);
-    });
-
-    //project_data.map((item: ProjectData) => new ProjectData(item))
-
-    setProjects(project_data);
-    setStarredProjects(inStarredProjects);
-    setIsLoading(false);
-  }, [project_data, project_error, starred_data, starred_error]);
+    fetchProjects();
+  }, []);
 
   if (isLoading) {
-    return <div>Loading...</div>;
+    return <LoadingMessage/>;
   }
+
   if (!isValid) {
     return <div>Error: {errorMessage}</div>;
   }
@@ -132,6 +106,28 @@ export default function ProjectList() {
       dof_width = width;
     }
   }
+
+  const removeProjects = async () => {
+    if (rowSelectionModel.length === 0) {
+      return;
+    }
+
+    // Remove each selected project:
+    for (const row of rowSelectionModel) {
+      const proj_id = row as string;
+      await handleProjectRemoval(
+        proj_id,
+        setSnackbarSeverity,
+        setSnackbarMessage,
+        setSnackbarOpen,
+      );
+    }
+
+    // Clear the selected rows:
+    setRowSelectionModel([]);
+
+    await fetchProjects();
+  };
 
   const handleSnackbarClose = () => {
     setSnackbarOpen(false);
@@ -150,10 +146,9 @@ export default function ProjectList() {
 
       // Create a list of starred projects - only those with value true:
       const starred_only: string[] = Object.keys(new_starred).filter((key) => new_starred[key]);
-      console.log('Starred projects:', starred_only);
 
       // Send the updated starredProjects to the server
-      axios.put('http://localhost:5000/casm/project/starred', starred_only, {
+      axios.put('http://localhost:5000/casm/project/starred/', starred_only, {
         headers: {
           'Content-Type': 'application/json',
         }
@@ -164,6 +159,7 @@ export default function ProjectList() {
         // Revert to the previous state if the request fails
         setStarredProjects(prev);
         // Show the error message in a Snackbar
+        setSnackbarSeverity('error');
         setSnackbarMessage('Failed to update starred projects: ' + error.message);
         setSnackbarOpen(true);
       });
@@ -173,46 +169,39 @@ export default function ProjectList() {
   };
 
   const handleProjectClick = (proj_id: string) => {
-    setSelectedProjectID(proj_id);
-    setTopProjectID(projects.map((project: ProjectData) => project.id));
-    navigate('/project/enum/vis');
+    navigate(`/project/${proj_id}/enum/vis`);
   };
 
   const handlePrimCopy = (text: string) => {
     navigator.clipboard.writeText(text).then(() => {
-      setPrimSnackbarOpen(true);
-      console.log('Copied to clipboard:', text);
+      setSnackbarSeverity('success');
+      setSnackbarMessage('Copied Prim JSON to clipboard!');
+      setSnackbarOpen(true);
     }).catch(err => {
       console.error('Failed to copy:', err);
     });
-  };
-  const handlePrimSnackbarClose = () => {
-    setPrimSnackbarOpen(false);
   };
 
   const handlePathCopy = (text: string) => {
     navigator.clipboard.writeText(text).then(() => {
-      setPathSnackbarOpen(true);
-      console.log('Copied to clipboard:', text);
+      setSnackbarSeverity('success');
+      setSnackbarMessage('Copied project path to clipboard!');
+      setSnackbarOpen(true);
     }).catch(err => {
       console.error('Failed to copy:', err);
     });
-  };
-  const handlePathSnackbarClose = () => {
-    setPathSnackbarOpen(false);
   };
 
   const filteredProjects = projects.filter((project) =>
     project.id.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  // const projects: ProjectData[] = data.projects;
   const columns: GridColDef[] = [
     {
       field: 'star',
       headerName: '',
       width: 60,
-      sortable: false, // Disable sorting for this column
+      sortable: false,
       renderCell: (params) => {
 
         const proj_id = params.row.id;
@@ -256,7 +245,7 @@ export default function ProjectList() {
       field: 'generic_dof',
       headerName: 'Degrees of Freedom',
       width: dof_width,
-      sortable: false, // Disable sorting for this column
+      sortable: false,
       renderCell: (params) => {
 
         const dof = params.value as string[];
@@ -275,11 +264,10 @@ export default function ProjectList() {
     {
       field: 'prim_str', headerName: 'Prim',
       width: 60,
-      sortable: false, // Disable sorting for this column
+      sortable: false,
       renderCell: (params) => {
 
         const prim_str = params.value as string;
-        const msg = "Copied Prim JSON to clipboard!";
 
         // Make a ContentCopyOutlinedIcon with tooltip showing the project_path:
         return (
@@ -287,13 +275,6 @@ export default function ProjectList() {
             <div style={{height: '100%', width: '100%'}}>
               <GridCellButton onClick={() => handlePrimCopy(prim_str)}>
                 <ContentCopyOutlinedIcon/>
-                <Snackbar
-                  open={primSnackbarOpen}
-                  autoHideDuration={1000}
-                  onClose={handlePrimSnackbarClose}
-                  message={msg}
-                  anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
-                />
               </GridCellButton>
             </div>
           </Tooltip>
@@ -303,11 +284,10 @@ export default function ProjectList() {
     {
       field: 'project_path', headerName: 'Path',
       width: 60,
-      sortable: false, // Disable sorting for this column
+      sortable: false,
       renderCell: (params) => {
 
         const project_path = params.value as string;
-        const msg = "Copied project path to clipboard!";
 
         // Make a FolderOutlinedIcon with tooltip showing the project_path:
         return (
@@ -315,13 +295,6 @@ export default function ProjectList() {
             <div style={{height: '100%', width: '100%'}}>
               <GridCellButton onClick={() => handlePathCopy(project_path)}>
                 <FolderOutlinedIcon/>
-                <Snackbar
-                  open={pathSnackbarOpen}
-                  autoHideDuration={1000}
-                  onClose={handlePathSnackbarClose}
-                  message={msg}
-                  anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
-                />
               </GridCellButton>
             </div>
           </Tooltip>
@@ -366,14 +339,32 @@ export default function ProjectList() {
             onChange={(e) => setSearchQuery(e.target.value)}
             size={'small'}
             sx={{
-              // marginBottom: '16px',
               width: '300px',
             }}
-            // slotProps={{
-            //   input: {sx: {height: '40px'}},
-            // }}
           />
-          {AddProjectMenu()}
+          <Tooltip title={"Remove projects from the app (does not delete any files)"} enterDelay={700}
+                   placement="top-start">
+            <span>
+              <Button
+                variant="contained"
+                onClick={removeProjects}
+                disabled={rowSelectionModel.length === 0}
+              >
+                Remove
+              </Button>
+            </span>
+          </Tooltip>
+          <Tooltip title={"Find existing projects to add to the app"} enterDelay={700}
+                   placement="top-start">
+            <Button
+              variant="contained"
+              onClick={() => {
+                navigate('/project/add');
+              }}
+            >
+              Find
+            </Button>
+          </Tooltip>
         </Box>
       </Box>
       <DataGrid
@@ -384,12 +375,18 @@ export default function ProjectList() {
         rows={filteredProjects}
         columns={columns}
         disableRowSelectionOnClick
+        checkboxSelection
+        onRowSelectionModelChange={(newRowSelectionModel) => {
+          setRowSelectionModel(newRowSelectionModel);
+        }}
+        rowSelectionModel={rowSelectionModel}
       />
       <Snackbar open={snackbarOpen} autoHideDuration={6000} onClose={handleSnackbarClose}>
-        <Alert onClose={handleSnackbarClose} severity="error" sx={{width: '100%'}}>
+        <Alert onClose={handleSnackbarClose} severity={snackbarSeverity} sx={{width: '100%'}}>
           {snackbarMessage}
         </Alert>
       </Snackbar>
+      <div id="dialog-remove-project"></div>
     </div>
   );
 }

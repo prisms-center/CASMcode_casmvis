@@ -15,6 +15,10 @@ import {SelectChangeEvent} from "@mui/material/Select";
 import {MenuItem} from "@mui/material";
 
 import Link from "@mui/material/Link";
+import axios from "axios";
+import {FileItem} from "../lib/model.ts";
+import ConfirmationDialog from "../components/ConfirmationDialog.tsx";
+import {createRoot, Root} from "react-dom/client";
 
 interface SelectProjectProps {
   label: string;
@@ -138,4 +142,173 @@ export function ProjectSidebar(props: ProjectSidebarProps) {
       </List>
     </Box>
   );
+};
+
+export function confirm_removal_text(proj_id: string) {
+  return `Remove project ${proj_id}? ` +
+    `This only removes the project from the list of projects and from ` +
+    `other uses in this web app. It does not delete any files. ` +
+    `It does delete app data such as stars.`;
+}
+
+// "Confirm Removal", confirm_removal_text(proj_id), 'dialog-remove-project'
+
+
+let dialogRoot: Root | null = null;
+const handleDialogClose = () => {
+  if (dialogRoot) {
+    dialogRoot.unmount();
+    dialogRoot = null;
+  }
+};
+
+const waitForConfirmation = (title: string, message: string, elementId: string): Promise<boolean> => {
+  return new Promise((resolve) => {
+    const handleDialogConfirm = () => {
+      resolve(true);
+      handleDialogClose();
+    };
+
+    const handleDialogCancel = () => {
+      resolve(false);
+      handleDialogClose();
+    };
+
+    const dialog = (
+      <ConfirmationDialog
+        open={true}
+        onConfirm={handleDialogConfirm}
+        onCancel={handleDialogCancel}
+        title={title}
+        message={message}
+      />
+    );
+
+    const dialogContainer = document.getElementById(elementId);
+    if (dialogContainer) {
+      if (!dialogRoot) {
+        dialogRoot = createRoot(dialogContainer);
+      }
+      dialogRoot.render(dialog);
+    }
+  });
+};
+export {waitForConfirmation};
+
+
+export class ConfirmationDialogManager {
+  private dialogRoot: Root | null = null;
+
+  private handleDialogClose = () => {
+    if (this.dialogRoot) {
+      this.dialogRoot.unmount();
+      this.dialogRoot = null;
+    }
+  };
+
+  public waitForConfirmation(title: string, message: string, elementId: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const handleDialogConfirm = () => {
+        resolve(true);
+        this.handleDialogClose();
+      };
+
+      const handleDialogCancel = () => {
+        resolve(false);
+        this.handleDialogClose();
+      };
+
+      const dialog = (
+        <ConfirmationDialog
+          open={true}
+          onConfirm={handleDialogConfirm}
+          onCancel={handleDialogCancel}
+          title={title}
+          message={message}
+        />
+      );
+
+      const dialogContainer = document.getElementById(elementId);
+      if (dialogContainer) {
+        if (!this.dialogRoot) {
+          this.dialogRoot = createRoot(dialogContainer);
+        }
+        this.dialogRoot.render(dialog);
+      }
+    });
+  }
+}
+
+
+export const removeCasmProject = async (project_id: string) => {
+  let data: { message: string } | undefined = undefined;
+  let errorMessage: string | undefined = undefined;
+
+  try {
+    const response = await axios.put(`http://localhost:5000/casm/project/${project_id}/remove/`, {
+      headers: {
+        'Content-Type': 'application/json',
+      }
+    });
+    console.log('Response:', response.data);
+    data = {message: response.data.message};
+    return {data, errorMessage};
+  } catch (error: any) {
+    // Get the error message from the response data or the error message itself:
+    errorMessage = error.response?.data?.error ? error.response.data.error : error.message;
+    console.log('Error', errorMessage);
+    return {data, errorMessage};
+  }
+};
+
+export async function handleProjectRemoval(
+  project_id: string,
+  setSnackbarSeverity: (severity: 'success' | 'info' | 'warning' | 'error') => void,
+  setSnackbarMessage: (message: string) => void,
+  setSnackbarOpen: (open: boolean) => void,
+  elementID: string = 'dialog-remove-project',
+) {
+  const confirmationManager = new ConfirmationDialogManager();
+  const confirmed: boolean = await confirmationManager.waitForConfirmation(
+    'Confirm Removal',
+    confirm_removal_text(project_id),
+    elementID,
+  );
+  if (confirmed) {
+    const {data, errorMessage} = await removeCasmProject(project_id);
+    if (data) {
+      console.log('Project removed:', data);
+    } else {
+      console.error('Failed to remove project:', errorMessage);
+      setSnackbarSeverity('error');
+      setSnackbarMessage('Failed to remove project: ' + errorMessage);
+      setSnackbarOpen(true);
+    }
+  } else {
+    console.log('Removal cancelled for project:', project_id);
+  }
+}
+
+export const addCasmProject = async (selectedFile: FileItem) => {
+
+  let data: { id: string } | undefined = undefined;
+  let errorMessage: string | undefined = undefined;
+
+  const project_path = selectedFile.path;
+  console.log('Adding project:', project_path);
+  try {
+    const response = await axios.put('http://localhost:5000/casm/project/add/', {"project_path": project_path}, {
+      headers: {
+        'Content-Type': 'application/json',
+      }
+    });
+    console.log('Response:', response.data);
+    data = {id: response.data.id};
+    return {data, errorMessage};
+  } catch (error: any) {
+    // Get the error message from the response data or the error message itself:
+    errorMessage = error.response?.data?.error ? error.response.data.error : error.message;
+    console.log('Error', errorMessage);
+    return {data, errorMessage};
+  }
 };
