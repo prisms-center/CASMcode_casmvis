@@ -169,7 +169,7 @@ export default function ProjectList() {
   };
 
   const handleProjectClick = (proj_id: string) => {
-    navigate(`/project/${proj_id}/enum/vis`);
+    navigate(`/project/${proj_id}/prim/vis`);
   };
 
   const handlePrimCopy = (text: string) => {
@@ -304,7 +304,12 @@ export default function ProjectList() {
   ];
 
   return (
-    <div style={{display: 'flex', flexDirection: 'column'}}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        margin: '20px 0px 60px 0px',
+      }}>
       <Box
         sx={{
           display: 'flex',

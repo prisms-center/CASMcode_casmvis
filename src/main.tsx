@@ -35,6 +35,10 @@ function getDesignTokens(mode: string) {
             // main: '#0072b5',
             main: '#febc15',
           },
+          sidebar: {
+            main: '#febc15',
+            hover: '#fadb8b',
+          },
           success: {
             main: '#4D8B31',
           },
@@ -69,8 +73,12 @@ function getDesignTokens(mode: string) {
             // main: '#6DC8BF',
             main: '#CBDB2A',
           },
+          sidebar: {
+            main: '#12554f',
+            hover: '#0c3e3a',
+          },
           success: {
-            main: '#5fb488',
+            main: '#214032',
           },
           error: {
             main: '#e78894',

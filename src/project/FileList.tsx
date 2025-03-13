@@ -322,7 +322,14 @@ export default function FileList() {
   ];
 
   return (
-    <div style={{display: 'flex', flexDirection: 'column', overflow: 'hidden', height: '100vh'}}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+        height: '100vh',
+        margin: '20px 0px 60px 0px',
+      }}>
       <Box
         sx={{
           display: 'flex',
@@ -405,7 +412,7 @@ export default function FileList() {
         <Alert onClose={handleSnackbarClose} severity={snackbarSeverity} sx={{width: '100%'}}>
           {snackbarMessage}
         </Alert>
-      </Snackbar>s
+      </Snackbar>
       <div id="dialog-remove-project"></div>
     </div>
   );
