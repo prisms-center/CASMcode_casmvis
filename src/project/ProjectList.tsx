@@ -364,7 +364,7 @@ export default function ProjectList() {
             <Button
               variant="contained"
               onClick={() => {
-                navigate('/project/add');
+                navigate('/project/find');
               }}
             >
               Find

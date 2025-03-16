@@ -4,7 +4,7 @@ import FileList from './FileList';
 import ProjectAppBar from "./ProjectAppBar";
 import CenteredProjectLayout from "./CenteredProjectLayout";
 
-function AddProjectPage() {
+function FindProjectPage() {
   useColorScheme();
   const toolbar_height = 45;
 
@@ -18,4 +18,4 @@ function AddProjectPage() {
   );
 }
 
-export default AddProjectPage;
+export default FindProjectPage;

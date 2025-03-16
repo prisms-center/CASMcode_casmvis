@@ -4,42 +4,40 @@ import Box from "@mui/material/Box";
 
 interface CenteredProjectLayoutProps {
   appbar: React.ReactNode;
-  sidebar: React.ReactNode | undefined;
+  sidebar?: React.ReactNode;
   children: React.ReactNode;
   toolbar_height: number;
 }
 
 export default function CenteredProjectLayout(props: CenteredProjectLayoutProps) {
   return (
-    <ProjectProvider>
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'row',
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'row',
+      }}
+    >
+      {props.appbar}
+      {props.sidebar && props.sidebar}
+      <Container
+        sx={{
+          height: '100vh',
+          overflow: 'auto',
+          flex: 1,
+          flexDirection: 'row'
         }}
       >
-        {props.appbar}
-        {props.sidebar && props.sidebar}
+        <Box sx={{minHeight: props.toolbar_height}}/>
         <Container
           sx={{
-            height: '100vh',
-            overflow: 'auto',
-            flex: 1,
-            flexDirection: 'row'
+            display: 'flex',
+            flexDirection: 'column',
+            flexBasis: '100%',
           }}
         >
-          <Box sx={{minHeight: props.toolbar_height}}/>
-          <Container
-            sx={{
-              display: 'flex',
-              flexDirection: 'column',
-              flexBasis: '100%',
-            }}
-          >
-            {props.children}
-          </Container>
+          {props.children}
         </Container>
-      </div>
-    </ProjectProvider>
+      </Container>
+    </div>
   );
 }

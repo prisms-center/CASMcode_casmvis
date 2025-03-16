@@ -3,9 +3,11 @@ import NotFound from './components/NotFound';
 import Home from './home';
 import ProjectHomePage from "./project/HomePage";
 import ProjectPrimVisPage from "./project/ProjectPrimVisPage";
-import AddProjectPage from "./project/AddProjectPage";
-import AlloyManagerHomePage from "./alloymanager/home";
-import TwinfinderHomePage from "./twinfinder/home";
+import ProjectEnumVisPage from "./project/ProjectEnumVisPage";
+import ProjectPlaceholderPage from "./project/ProjectPlaceholderPage";
+import FindProjectPage from "./project/FindProjectPage.tsx";
+import AlloyManagerHomePage from "./alloymanager/HomePage.tsx";
+import TwinfinderHomePage from "./twinfinder/HomePage.tsx";
 
 
 function App() {
@@ -15,8 +17,18 @@ function App() {
       <Routes>
         <Route path="/" element={<Home/>}/>
         <Route path="/project" element={<ProjectHomePage/>}/>
-        <Route path="/project/:project_id/prim/vis" element={<ProjectPrimVisPage/>}/>
-        <Route path="/project/add" element={<AddProjectPage/>}/>
+        <Route path="/project/:proj_id/prim/vis" element={<ProjectPrimVisPage/>}/>
+        <Route path="/project/:proj_id/ref/vis" element={<ProjectPlaceholderPage current_page={"References"}/>}/>
+        <Route path="/project/:proj_id/order/vis"
+               element={<ProjectPlaceholderPage current_page={"Order Parameters"}/>}/>
+        <Route path="/project/:proj_id/enum/vis" element={<ProjectEnumVisPage/>}/>
+        <Route path="/project/:proj_id/calc/vis" element={<ProjectPlaceholderPage current_page={"Calculations"}/>}/>
+        <Route path="/project/:proj_id/import/vis"
+               element={<ProjectPlaceholderPage current_page={"Imports"}/>}/>
+        <Route path="/project/:proj_id/bset/vis" element={<ProjectPlaceholderPage current_page={"Basis sets"}/>}/>
+        <Route path="/project/:proj_id/fit/vis" element={<ProjectPlaceholderPage current_page={"Fits"}/>}/>
+        <Route path="/project/:proj_id/monte/vis" element={<ProjectPlaceholderPage current_page={"Monte Carlo"}/>}/>
+        <Route path="/project/find" element={<FindProjectPage/>}/>
         <Route path="/alloymanager" element={<AlloyManagerHomePage/>}/>
         <Route path="/twinfinder" element={<TwinfinderHomePage/>}/>
         <Route path="*" element={<NotFound/>}/>

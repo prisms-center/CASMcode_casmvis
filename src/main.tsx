@@ -40,7 +40,8 @@ function getDesignTokens(mode: string) {
             hover: '#fadb8b',
           },
           success: {
-            main: '#4D8B31',
+            // main: '#4D8B31',
+            main: '#00843f',
           },
           error: {
             main: '#d32f2f',
@@ -78,7 +79,7 @@ function getDesignTokens(mode: string) {
             hover: '#0c3e3a',
           },
           success: {
-            main: '#214032',
+            main: '#5fb488',
           },
           error: {
             main: '#e78894',

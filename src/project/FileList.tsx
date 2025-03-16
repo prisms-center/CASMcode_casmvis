@@ -1,5 +1,6 @@
 import axios from "axios";
 import {useEffect, useState} from "react";
+import {useNavigate} from "react-router-dom";
 import {DataGrid, GridColDef, GridRowSelectionModel} from "@mui/x-data-grid";
 import FolderIcon from "@mui/icons-material/Folder";
 import InsertDriveFileIcon from "@mui/icons-material/InsertDriveFile";
@@ -22,8 +23,10 @@ import {
   addCasmProject,
   handleProjectRemoval
 } from "./functions";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 
 export default function FileList() {
+  const navigate = useNavigate();
 
   // Data state:
   const [isLoading, setIsLoading] = useState(true);
@@ -385,6 +388,11 @@ export default function FileList() {
               disabled={rowSelectionModel.length === 0}
             >
               Add
+            </Button>
+          </Tooltip>
+          <Tooltip title={"Return to projects list"} enterDelay={700} placement="top-start">
+            <Button variant="contained" onClick={() => navigate("/project")}>
+              <ArrowBackIcon/>
             </Button>
           </Tooltip>
           <Tooltip title={"Refresh file list"} enterDelay={700} placement="top-start">
