@@ -19,7 +19,7 @@ import {DataGrid, GridColDef, GridRowSelectionModel} from "@mui/x-data-grid";
 import {ProjectData} from "../lib/model";
 import GridCellButton from "../components/GridCellButton";
 import LoadingMessage from "../components/LoadingMessage";
-import {DoFImageBox} from "../functions";
+import {getApiServerUrl, DoFImageBox} from "../functions";
 import {handleProjectRemoval} from "./functions";
 
 export default function ProjectList() {
@@ -43,8 +43,10 @@ export default function ProjectList() {
 
   const fetchProjects = async () => {
     try {
+      const apiServerUrl = await getApiServerUrl();
       const response = await axios.get(
-        'http://localhost:5000/casm/project/list/', {
+        `${apiServerUrl}/casm/project/list/`,
+        {
           headers: {
             'Content-Type': 'application/json',
           }
@@ -52,7 +54,7 @@ export default function ProjectList() {
       const project_data: ProjectData[] = response.data;
 
       const starred_response = await axios.get(
-        'http://localhost:5000/casm/project/starred/', {
+        `${apiServerUrl}/casm/project/starred/`, {
           headers: {
             'Content-Type': 'application/json',
           }
@@ -133,39 +135,36 @@ export default function ProjectList() {
     setSnackbarOpen(false);
   };
 
-  const handleStarClick = (proj_id: string) => {
-    setStarredProjects((prev) => {
-      const new_starred = {...prev};
-      const was_starred = proj_id in prev;
+  const handleStarClick = async (proj_id: string) => {
+    const was_starred = proj_id in starredProjects;
+    const new_starred = {...starredProjects};
 
-      if (was_starred) {
-        delete new_starred[proj_id];
-      } else {
-        new_starred[proj_id] = true;
-      }
+    if (was_starred) {
+      delete new_starred[proj_id];
+    } else {
+      new_starred[proj_id] = true;
+    }
 
-      // Create a list of starred projects - only those with value true:
-      const starred_only: string[] = Object.keys(new_starred).filter((key) => new_starred[key]);
+    // Create a list of starred projects - only those with value true:
+    const starred_only: string[] = Object.keys(new_starred).filter((key) => new_starred[key]);
 
-      // Send the updated starredProjects to the server
-      axios.put('http://localhost:5000/casm/project/starred/', starred_only, {
+    // Send the updated starredProjects to the server
+    try {
+      const apiServerUrl = await getApiServerUrl();
+      await axios.put(`${apiServerUrl}/casm/project/starred/`, starred_only, {
         headers: {
           'Content-Type': 'application/json',
         }
-      }).then(response => {
-        console.log('Starred projects updated:', response.data);
-      }).catch(error => {
-        console.error('Failed to update starred projects:', error);
-        // Revert to the previous state if the request fails
-        setStarredProjects(prev);
-        // Show the error message in a Snackbar
-        setSnackbarSeverity('error');
-        setSnackbarMessage('Failed to update starred projects: ' + error.message);
-        setSnackbarOpen(true);
       });
-
-      return new_starred;
-    });
+      setStarredProjects(new_starred);
+      console.log('Starred projects updated successfully');
+    } catch (error: any) {
+      console.error('Failed to update starred projects:', error);
+      // Show the error message in a Snackbar
+      setSnackbarSeverity('error');
+      setSnackbarMessage('Failed to update starred projects: ' + error.message);
+      setSnackbarOpen(true);
+    }
   };
 
   const handleProjectClick = (proj_id: string) => {

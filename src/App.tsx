@@ -4,6 +4,7 @@ import Home from './home';
 import ProjectHomePage from "./project/HomePage";
 import ProjectPrimVisPage from "./project/ProjectPrimVisPage";
 import ProjectEnumVisPage from "./project/ProjectEnumVisPage";
+import ProjectTwinfinderVisPage from "./project/ProjectTwinfinderVisPage";
 import ProjectPlaceholderPage from "./project/ProjectPlaceholderPage";
 import FindProjectPage from "./project/FindProjectPage.tsx";
 import AlloyManagerHomePage from "./alloymanager/HomePage.tsx";
@@ -22,6 +23,7 @@ function App() {
         <Route path="/project/:proj_id/order/vis"
                element={<ProjectPlaceholderPage current_page={"Order Parameters"}/>}/>
         <Route path="/project/:proj_id/enum/vis" element={<ProjectEnumVisPage/>}/>
+        <Route path="/project/:proj_id/twinfinder/vis" element={<ProjectTwinfinderVisPage/>}/>
         <Route path="/project/:proj_id/calc/vis" element={<ProjectPlaceholderPage current_page={"Calculations"}/>}/>
         <Route path="/project/:proj_id/import/vis"
                element={<ProjectPlaceholderPage current_page={"Imports"}/>}/>

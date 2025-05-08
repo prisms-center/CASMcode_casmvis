@@ -30,6 +30,48 @@ import dof_strain_image from './images/dof_strain.svg';
 import dof_strain_image_dark from './images/dof_strain_dark.svg';
 import {useColorMode} from "./ColorModeContext.tsx";
 
+export function getConfigVariable(variableName: string): Promise<string> {
+  console.log('Environment Variables:', import.meta.env);
+
+  if (import.meta.env.MODE === 'development') {
+    const serverUrl = import.meta.env[`VITE_${variableName}`];
+    console.log(`${variableName} URL (development):`, serverUrl);
+    if (!serverUrl) {
+      return Promise.reject(new Error(`VITE_${variableName} is not defined in the environment variables.`));
+    }
+    return Promise.resolve(serverUrl);
+  } else {
+    return fetch('/api/config')
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`Failed to fetch configuration: ${response.statusText}`);
+        }
+        return response.json();
+      })
+      .then((config) => {
+        const serverUrl = config[variableName];
+        console.log(`${variableName} URL (production):`, serverUrl);
+        if (!serverUrl) {
+          throw new Error(`${variableName} is not defined in the API configuration.`);
+        }
+        return serverUrl;
+      })
+      .catch((error) => {
+        console.error(`Error fetching ${variableName} URL:`, error);
+        throw error;
+      });
+  }
+}
+
+// Updated synchronous functions
+export function getBokehServerUrl(): Promise<string> {
+  return getConfigVariable('CASMVIS_BOKEH_SERVER');
+}
+
+export function getApiServerUrl(): Promise<string> {
+  return getConfigVariable('CASMVIS_API_SERVER');
+}
+
 export function getLogo() {
 
   // const prefersDarkMode = UseMediaQuery('(prefers-color-scheme: dark)');

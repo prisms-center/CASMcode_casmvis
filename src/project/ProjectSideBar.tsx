@@ -16,14 +16,15 @@ interface ProjectSidebarProps {
 
 const sidebar_items = [
   {text: 'Prim', url: (project_id: string) => `/project/${project_id}/prim/vis`},
-  {text: 'References', url: (project_id: string) => `/project/${project_id}/ref/vis`},
-  {text: 'Order Parameters', url: (project_id: string) => `/project/${project_id}/order/vis`},
+  // {text: 'References', url: (project_id: string) => `/project/${project_id}/ref/vis`},
+  // {text: 'Order Parameters', url: (project_id: string) => `/project/${project_id}/order/vis`},
   {text: 'Enumerations', url: (project_id: string) => `/project/${project_id}/enum/vis`},
-  {text: 'Calculations', url: (project_id: string) => `/project/${project_id}/calc/vis`},
-  {text: 'Imports', url: (project_id: string) => `/project/${project_id}/import/vis`},
-  {text: 'Basis sets', url: (project_id: string) => `/project/${project_id}/bset/vis`},
-  {text: 'Fits', url: (project_id: string) => `/project/${project_id}/fit/vis`},
-  {text: 'Monte Carlo', url: (project_id: string) => `/project/${project_id}/monte/vis`}
+  {text: 'Twinfinder', url: (project_id: string) => `/project/${project_id}/twinfinder/vis`},
+  // {text: 'Calculations', url: (project_id: string) => `/project/${project_id}/calc/vis`},
+  // {text: 'Imports', url: (project_id: string) => `/project/${project_id}/import/vis`},
+  // {text: 'Basis sets', url: (project_id: string) => `/project/${project_id}/bset/vis`},
+  // {text: 'Fits', url: (project_id: string) => `/project/${project_id}/fit/vis`},
+  // {text: 'Monte Carlo', url: (project_id: string) => `/project/${project_id}/monte/vis`}
 ]
 
 export default function ProjectSidebar(props: ProjectSidebarProps) {

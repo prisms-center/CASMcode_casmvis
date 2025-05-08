@@ -16,6 +16,7 @@ import {MenuItem} from "@mui/material";
 
 import Link from "@mui/material/Link";
 import axios from "axios";
+import {getApiServerUrl} from "../functions";
 import {FileItem} from "../lib/model.ts";
 import ConfirmationDialog from "../components/ConfirmationDialog.tsx";
 import {createRoot, Root} from "react-dom/client";
@@ -245,7 +246,8 @@ export const removeCasmProject = async (project_id: string) => {
   let errorMessage: string | undefined = undefined;
 
   try {
-    const response = await axios.put(`http://localhost:5000/casm/project/${project_id}/remove/`, {
+    const apiServerUrl = await getApiServerUrl();
+    const response = await axios.put(`${apiServerUrl}/casm/project/${project_id}/remove/`, {
       headers: {
         'Content-Type': 'application/json',
       }

@@ -7,6 +7,7 @@ import CenteredProjectLayout from "./CenteredProjectLayout";
 import ProjectAppBar from "./ProjectAppBar";
 import ProjectSidebar from "./ProjectSideBar";
 import {ProjectProvider, useProject} from "./ProjectContext";
+import {getBokehServerUrl} from "../functions";
 import NotFound from "../components/NotFound.tsx";
 import SelectForm from "../components/SelectForm.tsx";
 import {ProjectData} from "../lib/model.ts";
@@ -167,6 +168,11 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImpl) {
   const [objs, setObjs] = useState<{ id: string }[]>([]);
   const [objSelectForm, setObjSelectForm] = useState<React.ReactElement | null>(null);
 
+  // -- View selection state --
+  const [viewId, setViewId] = useState<string>('null');
+  const [views, setViews] = useState<{ id: string }[]>([]);
+  const [viewSelectForm, setViewSelectForm] = useState<React.ReactElement | null>(null);
+
   // -- Main content --
   const [main, setMain] = useState<ReactElement>(<div>Loading...</div>);
 
@@ -209,6 +215,7 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImpl) {
       const data = await fetchProjectObjects(proj_id, props.obj_type);
       if (data) {
         setObjs(data);
+        setViews([{"id": "configuration_set"}, {"id": "configuration_list"}])
       }
     };
     fetchData();
@@ -240,6 +247,33 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImpl) {
 
   }, [proj_id, objs, objId]);
 
+
+  // Make view SelectForm
+  useEffect(() => {
+    const items = views.map((item: { id: string }) => ({value: item.id}));
+    if (items.length === 0) {
+      items.push({value: '(None)'});
+    }
+    let initial_value: string = viewId;
+    if (items.length > 0 && !items.some((item: { value: string }) => item.value === initial_value)) {
+      initial_value = items[0].value;
+    }
+    setViewSelectForm(
+      <SelectForm
+        id={'views'}
+        labelID={'views-label'}
+        label={"Views"}
+        value={initial_value}
+        setValue={setViewId}
+        items={items}
+        handleChange={() => {
+        }}
+      />
+    );
+    setViewId(initial_value);
+
+  }, [proj_id, views, viewId]);
+
   // Make main content
   useEffect(() => {
     const makeMainContent = async () => {
@@ -257,10 +291,11 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImpl) {
         return;
       }
       const posId: string = `bk-${props.obj_type}-vis-configurations-position`;
+      const bokehServerUrl: string = await getBokehServerUrl();
       const f = new BokehScriptFactory(
-        "http://localhost:5006",
+        bokehServerUrl,
         `/casm/${props.obj_type}/vis/`,
-        {"proj_id": proj_id, "obj_id": objId},
+        {"proj_id": proj_id, "obj_id": objId, "view_id": viewId},
         posId,
       );
       const posElement = document.getElementById(posId);
@@ -275,7 +310,7 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImpl) {
       </>);
     };
     makeMainContent();
-  }, [objId]);
+  }, [objId, viewId]);
 
   return (
     <CenteredProjectLayout
@@ -283,6 +318,7 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImpl) {
         toolbar_height={toolbar_height}
         selectFormOne={projectSelectForm}
         selectFormTwo={objSelectForm}
+        selectFormThree={viewSelectForm}
       />}
       sidebar={
         <ProjectSidebar

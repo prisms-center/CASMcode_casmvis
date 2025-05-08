@@ -16,6 +16,7 @@ import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
+import {getApiServerUrl} from "../functions";
 import LoadingMessage from "../components/LoadingMessage";
 import GridCellButton from "../components/GridCellButton";
 import {ProjectData, FileItem} from "../lib/model.ts";
@@ -48,11 +49,14 @@ export default function FileList() {
 
   const fetchProjects = async () => {
     try {
-      const response = await axios.get('http://localhost:5000/casm/project/list/', {
-        headers: {
-          'Content-Type': 'application/json',
-        }
-      });
+      const apiServerUrl = await getApiServerUrl();
+      const response = await axios.get(
+        `${apiServerUrl}/casm/project/list/`,
+        {
+          headers: {
+            'Content-Type': 'application/json',
+          }
+        });
       setProjects(response.data.map((project: ProjectData) => project));
     } catch (error: any) {
       console.error('Failed to get updated projects:', error);
@@ -68,7 +72,8 @@ export default function FileList() {
     const request_data = parentPath ? {path: parentPath} : {};
 
     try {
-      const response = await axios.post('http://localhost:5000/files/', request_data, {
+      const apiServerUrl = await getApiServerUrl();
+      const response = await axios.post(`${apiServerUrl}/files/`, request_data, {
         headers: {
           'Content-Type': 'application/json',
         }

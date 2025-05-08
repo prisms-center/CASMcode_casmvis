@@ -1,6 +1,7 @@
 import {createContext, useContext, useState, ReactElement, ReactNode, Dispatch, SetStateAction} from 'react';
 import axios from "axios";
 import {AlertColor} from "@mui/material/Alert";
+import {getApiServerUrl} from "../functions";
 import {ProjectData} from "../lib/model.ts";
 import SelectForm from "../components/SelectForm";
 import {SelectChangeEvent} from "@mui/material/Select";
@@ -59,9 +60,10 @@ export const ProjectProvider = ({children}: { children: ReactNode }) => {
   const [snackbarMessage, setSnackbarMessage] = useState('');
   const [snackbarSeverity, setSnackbarSeverity] = useState<AlertColor>('success');
 
-  const baseUrl: string = 'http://localhost:5000/casm/project/';
-
   const fetchProjects = async (force: boolean = false) => {
+
+    const apiServerUrl: string = await getApiServerUrl();
+    const baseUrl: string = `${apiServerUrl}/casm/project/`;
 
     if (!force) {
       if (!projectsIsLoading && projectsIsValid) {
@@ -121,6 +123,9 @@ export const ProjectProvider = ({children}: { children: ReactNode }) => {
   // project ID, using GET ${baseUrl}:proj_id/:obj_type/list/. Each response is a list
   // of objects:
   const fetchProjectObjects = async (proj_id: string, obj_type: string, force: boolean = false) => {
+    const apiServerUrl: string = await getApiServerUrl();
+    const baseUrl: string = `${apiServerUrl}/casm/project/`;
+
     const cacheKey = `${proj_id}-${obj_type}`;
     if (!force && projectObjects[cacheKey]) {
       return projectObjects[cacheKey];
