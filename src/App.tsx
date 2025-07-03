@@ -7,8 +7,9 @@ import ProjectEnumVisPage from "./project/ProjectEnumVisPage";
 import ProjectTwinfinderVisPage from "./project/ProjectTwinfinderVisPage";
 import ProjectPlaceholderPage from "./project/ProjectPlaceholderPage";
 import FindProjectPage from "./project/FindProjectPage.tsx";
-import AlloyManagerHomePage from "./alloymanager/HomePage.tsx";
-import TwinfinderHomePage from "./twinfinder/HomePage.tsx";
+// import AlloyManagerHomePage from "./alloymanager/HomePage.tsx";
+// import TwinfinderHomePage from "./twinfinder/HomePage.tsx";
+import ToolsHomePage from "./tools/HomePage.tsx";
 
 
 function App() {
@@ -31,8 +32,9 @@ function App() {
         <Route path="/project/:proj_id/fit/vis" element={<ProjectPlaceholderPage current_page={"Fits"}/>}/>
         <Route path="/project/:proj_id/monte/vis" element={<ProjectPlaceholderPage current_page={"Monte Carlo"}/>}/>
         <Route path="/project/find" element={<FindProjectPage/>}/>
-        <Route path="/alloymanager" element={<AlloyManagerHomePage/>}/>
-        <Route path="/twinfinder" element={<TwinfinderHomePage/>}/>
+        {/*<Route path="/alloymanager" element={<AlloyManagerHomePage/>}/>*/}
+        {/*<Route path="/twinfinder" element={<TwinfinderHomePage/>}/>*/}
+        <Route path="/tools" element={<ToolsHomePage/>}/>
         <Route path="*" element={<NotFound/>}/>
       </Routes>
     </Router>

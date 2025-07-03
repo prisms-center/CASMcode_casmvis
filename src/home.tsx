@@ -69,18 +69,23 @@ export default function Home() {
         <List>
           <Link to="/project" className="no-underline-link">
             <CustomListItem disablePadding={true}>
-              <CustomListItemText primary="CASM Project"
-                                  secondary="Construct and use cluster expansions"/>
+              <CustomListItemText primary="CASM Projects"
+                // secondary="Construct and use cluster expansions"
+                // secondary="Visualize the prim, configurations, etc."
+              />
             </CustomListItem>
           </Link>
-          <Link to="/alloymanager" className="no-underline-link">
+          {/*<Link to="/alloymanager" className="no-underline-link">*/}
+          {/*  <CustomListItem disablePadding={true}>*/}
+          {/*    <CustomListItemText primary="CASM Alloy Manager" secondary="Construct phase diagrams"/>*/}
+          {/*  </CustomListItem>*/}
+          {/*</Link>*/}
+          <Link to="/tools" className="no-underline-link">
             <CustomListItem disablePadding={true}>
-              <CustomListItemText primary="CASM Alloy Manager" secondary="Construct phase diagrams"/>
-            </CustomListItem>
-          </Link>
-          <Link to="/twinfinder" className="no-underline-link">
-            <CustomListItem disablePadding={true}>
-              <CustomListItemText primary="CASM Twinfinder" secondary="Construct twin boundaries"/>
+              <CustomListItemText primary="CASM Tools"
+                // secondary="Mappings, etc."
+                // secondary="Visualize mappings, etc."
+              />
             </CustomListItem>
           </Link>
         </List>
