@@ -299,7 +299,8 @@ export const addCasmProject = async (selectedFile: FileItem) => {
   const project_path = selectedFile.path;
   console.log('Adding project:', project_path);
   try {
-    const response = await axios.put('http://localhost:5000/casm/project/add/', {"project_path": project_path}, {
+    const apiServerUrl = await getApiServerUrl();
+    const response = await axios.put(`${apiServerUrl}/casm/project/add/`, {"project_path": project_path}, {
       headers: {
         'Content-Type': 'application/json',
       }
