@@ -1,5 +1,5 @@
 import {useState, useEffect, ReactElement} from 'react';
-import {useNavigate, useParams} from "react-router-dom";
+import {useNavigate, useParams, useSearchParams} from "react-router-dom";
 import {useColorScheme} from "@mui/material/styles";
 import {SelectChangeEvent} from '@mui/material/Select';
 
@@ -13,16 +13,19 @@ import SelectForm from "../components/SelectForm.tsx";
 import BokehScriptFactory from "../lib/BokehScriptFactory.tsx";
 import {ProjectData} from "../lib/model.ts";
 import Typography from "@mui/material/Typography";
+import Alert, {AlertColor} from "@mui/material/Alert";
+import Snackbar from "@mui/material/Snackbar";
 
 
 interface ProjectObjectVisPageImplProps {
   obj_type: string;
   obj_label: string;
   obj_views: { id: string }[];
+  objId?: string;
+  viewId?: string;
 }
 
 export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
-  console.log("Trigger: begin ProjectEnumVisPageImpl");
   const {proj_id} = useParams<{ proj_id: string }>();
   if (!proj_id) {
     return <NotFound/>;
@@ -41,21 +44,37 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
   const [selectedProject, setSelectedProject] = useState<string>(proj_id);
   const [projectSelectForm, setProjectSelectForm] = useState<React.ReactElement | null>(null);
 
+  // -- URL parameters --
+  const [searchParams] = useSearchParams();
+  const [objId, setObjId] = useState(null);
+  const [viewId, setViewId] = useState(null);
+
   // -- Object selection state --
-  const [objId, setObjId] = useState<string>('null');
+  // const [objId, setObjId] = useState<string>('null');
   const [objs, setObjs] = useState<{ id: string }[]>([]);
   const [objSelectForm, setObjSelectForm] = useState<React.ReactElement | null>(null);
 
   // -- View selection state --
-  const [viewId, setViewId] = useState<string>('null');
+  // const [viewId, setViewId] = useState<string>('null');
   const [views, setViews] = useState<{ id: string }[]>([]);
   const [viewSelectForm, setViewSelectForm] = useState<React.ReactElement | null>(null);
 
   // -- Main content --
   const [main, setMain] = useState<ReactElement>(<div>Loading...</div>);
 
+  // Snackbar state:
+  const [snackbarOpen, setSnackbarOpen] = useState(false);
+  const [snackbarMessage, setSnackbarMessage] = useState('');
+  const [snackbarSeverity, setSnackbarSeverity] = useState<AlertColor>('success');
+  const handleSnackbarClose = () => {
+    setSnackbarOpen(false);
+  };
 
   const handleProjectChange = (event: SelectChangeEvent<string>) => {
+    setObjs([]);
+    setObjId(null);
+    setViews([]);
+    setViewId(null);
     setSelectedProject(event.target.value);
     navigate(`/project/${event.target.value}/${props.obj_type}/vis`);
   };
@@ -91,9 +110,54 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
   useEffect(() => {
     const fetchData = async () => {
       const data = await fetchProjectObjects(proj_id, props.obj_type);
-      if (data) {
+      if (data.length) {
+
         setObjs(data);
         setViews(props.obj_views);
+
+        // Get search params
+        const obj_id_param = searchParams.get("obj_id");
+        const view_id_param = searchParams.get("view_id");
+
+        // Validate and set from URL params if valid
+        let combinedMessage = "";
+        if (obj_id_param) {
+          if (data.some(obj => obj.id === obj_id_param)) {
+            setObjId(obj_id_param);
+          } else {
+            const newObjId = data[0]?.id ?? "(None)";
+            setObjId(newObjId);
+            combinedMessage += `Invalid obj_id: ${obj_id_param}, using: ${newObjId}.`;
+          }
+        } else {
+          const newObjId = data[0]?.id ?? "(None)";
+          setObjId(newObjId);
+        }
+        if (view_id_param) {
+          if (props.obj_views.some(view => view.id === view_id_param)) {
+            setViewId(view_id_param);
+          } else {
+            const newViewId = props.obj_views[0]?.id ?? "(None)";
+            setViewId(newViewId);
+            if (combinedMessage) {
+              combinedMessage += " ";
+            }
+            combinedMessage += `Invalid view_id: ${view_id_param}, using: ${newViewId}.`;
+          }
+        } else {
+          const newViewId = props.obj_views[0]?.id ?? "(None)";
+          setViewId(newViewId);
+        }
+        if (combinedMessage) {
+          setSnackbarMessage(combinedMessage);
+          setSnackbarSeverity("warning");
+          setSnackbarOpen(true);
+        }
+      } else {
+        setObjs([]);
+        setViews([]);
+        setObjId(null);
+        setViewId(null);
       }
     };
     fetchData();
@@ -101,10 +165,11 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
 
   // Make enum SelectForm
   useEffect(() => {
-    const items = objs.map((item: { id: string }) => ({value: item.id}));
-    if (items.length === 0) {
-      items.push({value: '(None)'});
+    if (objs.length === 0) {
+      setObjSelectForm(null);
+      return; // Wait for objects to load
     }
+    const items = objs.map((item: { id: string }) => ({value: item.id}));
     let initial_value: string = objId;
     if (items.length > 0 && !items.some((item: { value: string }) => item.value === initial_value)) {
       initial_value = items[0].value;
@@ -123,15 +188,16 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
     );
     setObjId(initial_value);
 
-  }, [proj_id, objs, objId]);
+  }, [objs, objId]);
 
 
   // Make view SelectForm
   useEffect(() => {
-    const items = views.map((item: { id: string }) => ({value: item.id}));
-    if (items.length === 0) {
-      items.push({value: '(None)'});
+    if (views.length === 0) {
+      setViewSelectForm(null);
+      return; // Wait for views to load
     }
+    const items = views.map((item: { id: string }) => ({value: item.id}));
     let initial_value: string = viewId;
     if (items.length > 0 && !items.some((item: { value: string }) => item.value === initial_value)) {
       initial_value = items[0].value;
@@ -150,13 +216,20 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
     );
     setViewId(initial_value);
 
-  }, [proj_id, views, viewId]);
+  }, [views, viewId]);
 
   // Make main content
   useEffect(() => {
     const makeMainContent = async () => {
+      const posId: string = `bk-${props.obj_type}-vis-position`;
+      const posElement = document.getElementById(posId);
+      if (posElement) {
+        while (posElement.firstChild) {
+          posElement.removeChild(posElement.firstChild);
+        }
+      }
       if (objs.length === 0) {
-        setMain(<div>No {props.obj_label}.</div>);
+        setMain(<div>No {props.obj_label} for project {proj_id}.</div>);
         return;
       }
       if (objId === '(None)') {
@@ -168,7 +241,6 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
         setMain(<div>Invalid selection</div>);
         return;
       }
-      const posId: string = `bk-${props.obj_type}-vis-position`;
       const bokehServerUrl: string = await getBokehServerUrl();
       const f = new BokehScriptFactory(
         bokehServerUrl,
@@ -176,7 +248,6 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
         {"proj_id": proj_id, "obj_id": objId, "view_id": viewId},
         posId,
       );
-      const posElement = document.getElementById(posId);
       if (posElement) {
         while (posElement.firstChild) {
           posElement.removeChild(posElement.firstChild);
@@ -188,31 +259,32 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
       </>);
     };
     makeMainContent();
-  }, [objId, viewId]);
+  }, [proj_id, objId, viewId]);
 
   return (
-    <CenteredProjectLayout
-      appbar={<ProjectAppBar
+    <div>
+      <CenteredProjectLayout
+        appbar={<ProjectAppBar
+          toolbar_height={toolbar_height}
+          selectFormOne={projectSelectForm}
+          selectFormTwo={objSelectForm}
+          selectFormThree={viewSelectForm}
+        />}
+        sidebar={
+          <ProjectSidebar
+            toolbarHeight={toolbar_height}
+            current_page={props.obj_label}
+            project_id={proj_id}/>
+        }
         toolbar_height={toolbar_height}
-        selectFormOne={projectSelectForm}
-        selectFormTwo={objSelectForm}
-        selectFormThree={viewSelectForm}
-      />}
-      sidebar={
-        <ProjectSidebar
-          toolbarHeight={toolbar_height}
-          current_page={props.obj_label}
-          project_id={proj_id}/>
-      }
-      toolbar_height={toolbar_height}
-    >
-      <Typography>
-        Project: {selectedProject}
-      </Typography>
-      <Typography>
-        Object: {objId}
-      </Typography>
-      {main}
-    </CenteredProjectLayout>
+      >
+        {main}
+      </CenteredProjectLayout>
+      <Snackbar open={snackbarOpen} autoHideDuration={6000} onClose={handleSnackbarClose}>
+        <Alert onClose={handleSnackbarClose} severity={snackbarSeverity} sx={{width: '100%'}}>
+          {snackbarMessage}
+        </Alert>
+      </Snackbar>
+    </div>
   );
 }

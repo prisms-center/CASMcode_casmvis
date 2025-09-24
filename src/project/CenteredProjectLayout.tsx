@@ -19,15 +19,19 @@ export default function CenteredProjectLayout(props: CenteredProjectLayoutProps)
       {props.appbar}
       {props.sidebar && props.sidebar}
       <Container
+        disableGutters
+        maxWidth={false}
         sx={{
           height: '100vh',
           overflow: 'auto',
           flex: 1,
-          flexDirection: 'row'
+          flexDirection: 'row',
         }}
       >
         <Box sx={{minHeight: props.toolbar_height}}/>
         <Container
+          disableGutters
+          maxWidth={false}
           sx={{
             display: 'flex',
             flexDirection: 'column',
