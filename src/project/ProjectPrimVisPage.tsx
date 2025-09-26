@@ -6,8 +6,8 @@ import {SelectChangeEvent} from '@mui/material/Select';
 import Snackbar from "@mui/material/Snackbar";
 import Alert, {AlertColor} from "@mui/material/Alert";
 
-import CenteredProjectLayout from "./CenteredProjectLayout";
-import ProjectAppBar from "./ProjectAppBar";
+import CenteredProjectLayout from "./CenteredProjectLayout.tsx";
+import ProjectAppBar from "./ProjectAppBar.tsx";
 import {ProjectProvider, useProject} from "./ProjectContext";
 import ProjectSidebar from "./ProjectSideBar";
 import NotFound from "../components/NotFound.tsx";
@@ -30,7 +30,7 @@ function ProjectPrimVisPageImpl() {
   }
 
   // -- Context from ProjectProvider --
-  const {fetchProjects, fetchProjectObjects} = useProject();
+  const {fetchProjects} = useProject();
 
   // -- Project selection state --
   const [projects, setProjects] = useState<ProjectData[]>([]);
@@ -42,8 +42,8 @@ function ProjectPrimVisPageImpl() {
 
   // Snackbar state:
   const [snackbarOpen, setSnackbarOpen] = useState(false);
-  const [snackbarMessage, setSnackbarMessage] = useState('');
-  const [snackbarSeverity, setSnackbarSeverity] = useState<AlertColor>('success');
+  const [snackbarMessage] = useState('');
+  const [snackbarSeverity] = useState<AlertColor>('success');
   const handleSnackbarClose = () => {
     setSnackbarOpen(false);
   };

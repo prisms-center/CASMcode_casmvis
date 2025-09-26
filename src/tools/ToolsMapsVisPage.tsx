@@ -3,10 +3,11 @@ import {useNavigate, useParams} from "react-router-dom";
 import {useColorScheme} from "@mui/material/styles";
 import {SelectChangeEvent} from '@mui/material/Select';
 
-import CenteredProjectLayout from "./CenteredProjectLayout";
-import ProjectAppBar from "./ProjectAppBar";
-import ProjectSidebar from "./ProjectSideBar";
-import {ProjectProvider, useProject} from "./ProjectContext";
+import CenteredProjectLayout from "../project/CenteredProjectLayout.tsx";
+import ProjectAppBar from "../project/ProjectAppBar.tsx";
+import ProjectSidebar from "../project/ProjectSideBar.tsx";
+import {ProjectProvider, useProject} from "../project/ProjectContext.tsx";
+import {ProjectObjectVisPageImpl} from "../project/ProjectObjectVisPageImpl.tsx";
 import {getBokehServerUrl} from "../functions";
 import NotFound from "../components/NotFound.tsx";
 import SelectForm from "../components/SelectForm.tsx";
@@ -223,6 +224,7 @@ export default function ToolsMapsVisPage() {
       <ProjectObjectVisPageImpl
         obj_type={"enum"}
         obj_label={"Enumerations"}
+        obj_views={[{id: "configuration_set"}, {id: "configuration_list"}]}
       />
     </ProjectProvider>);
 }

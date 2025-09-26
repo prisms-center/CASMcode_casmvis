@@ -12,7 +12,6 @@ import NotFound from "../components/NotFound.tsx";
 import SelectForm from "../components/SelectForm.tsx";
 import BokehScriptFactory from "../lib/BokehScriptFactory.tsx";
 import {ProjectData} from "../lib/model.ts";
-import Typography from "@mui/material/Typography";
 import Alert, {AlertColor} from "@mui/material/Alert";
 import Snackbar from "@mui/material/Snackbar";
 
@@ -46,8 +45,8 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
 
   // -- URL parameters --
   const [searchParams] = useSearchParams();
-  const [objId, setObjId] = useState(null);
-  const [viewId, setViewId] = useState(null);
+  const [objId, setObjId] = useState<string>('');
+  const [viewId, setViewId] = useState<string>('');
 
   // -- Object selection state --
   // const [objId, setObjId] = useState<string>('null');
@@ -72,9 +71,9 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
 
   const handleProjectChange = (event: SelectChangeEvent<string>) => {
     setObjs([]);
-    setObjId(null);
+    setObjId('');
     setViews([]);
-    setViewId(null);
+    setViewId('');
     setSelectedProject(event.target.value);
     navigate(`/project/${event.target.value}/${props.obj_type}/vis`);
   };
@@ -110,8 +109,7 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
   useEffect(() => {
     const fetchData = async () => {
       const data = await fetchProjectObjects(proj_id, props.obj_type);
-      if (data.length) {
-
+      if (data && data.length) {
         setObjs(data);
         setViews(props.obj_views);
 
@@ -156,8 +154,8 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
       } else {
         setObjs([]);
         setViews([]);
-        setObjId(null);
-        setViewId(null);
+        setObjId('');
+        setViewId('');
       }
     };
     fetchData();
@@ -170,7 +168,7 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
       return; // Wait for objects to load
     }
     const items = objs.map((item: { id: string }) => ({value: item.id}));
-    let initial_value: string = objId;
+    let initial_value: string = objId || items[0].value;
     if (items.length > 0 && !items.some((item: { value: string }) => item.value === initial_value)) {
       initial_value = items[0].value;
     }
@@ -198,7 +196,7 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
       return; // Wait for views to load
     }
     const items = views.map((item: { id: string }) => ({value: item.id}));
-    let initial_value: string = viewId;
+    let initial_value: string = viewId || items[0].value;
     if (items.length > 0 && !items.some((item: { value: string }) => item.value === initial_value)) {
       initial_value = items[0].value;
     }

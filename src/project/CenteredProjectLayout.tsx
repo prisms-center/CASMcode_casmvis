@@ -21,7 +21,7 @@ export default function CenteredProjectLayout(props: CenteredProjectLayoutProps)
       {props.sidebar && props.sidebar}
       <Container
         disableGutters
-        maxWidth={props.maxWidth === undefined ? 'false' : props.maxWidth}
+        maxWidth={props.maxWidth === undefined ? false : props.maxWidth}
         sx={{
           height: '100vh',
           overflow: 'auto',
@@ -32,7 +32,7 @@ export default function CenteredProjectLayout(props: CenteredProjectLayoutProps)
         <Box sx={{minHeight: props.toolbar_height}}/>
         <Container
           disableGutters
-          maxWidth={props.maxWidth === undefined ? 'false' : props.maxWidth}
+          maxWidth={props.maxWidth === undefined ? false : props.maxWidth}
           sx={{
             display: 'flex',
             flexDirection: 'column',
