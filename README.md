@@ -51,4 +51,4 @@ The following command builds the web application as a static site for use in `ca
 
     npm run build
 
-The output will be placed in the `src/dist` directory. When the built distribution is updated, it can be copied into the `CASMcode_project` repository as `casm/project/vis/dist`.  
+The output will be placed in the `src/dist` directory. When the built distribution is updated, it can be copied into the `CASMcode_project` repository as `casm/vis/dist`.  
