@@ -12,6 +12,7 @@ function FindProjectPage() {
     <CenteredProjectLayout
       appbar={<ProjectAppBar toolbar_height={toolbar_height}/>}
       toolbar_height={toolbar_height}
+      maxWidth="lg"
     >
       <FileList/>
     </CenteredProjectLayout>

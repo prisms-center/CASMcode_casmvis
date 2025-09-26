@@ -304,6 +304,7 @@ export default function ProjectList() {
 
   return (
     <div
+      id="project-list"
       style={{
         display: 'flex',
         flexDirection: 'column',

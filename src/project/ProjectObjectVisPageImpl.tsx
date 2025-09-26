@@ -1,4 +1,4 @@
-import {useState, useEffect, ReactElement} from 'react';
+import {useState, useEffect, ReactElement, useRef} from 'react';
 import {useNavigate, useParams, useSearchParams} from "react-router-dom";
 import {useColorScheme} from "@mui/material/styles";
 import {SelectChangeEvent} from '@mui/material/Select';
@@ -218,8 +218,12 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
 
   }, [views, viewId]);
 
+  const requestIdRef = useRef(0);
+
   // Make main content
   useEffect(() => {
+    let isActive = true;
+    const currentRequestId = ++requestIdRef.current;
     const makeMainContent = async () => {
       const posId: string = `bk-${props.obj_type}-vis-position`;
       const posElement = document.getElementById(posId);
@@ -253,10 +257,12 @@ export function ProjectObjectVisPageImpl(props: ProjectObjectVisPageImplProps) {
           posElement.removeChild(posElement.firstChild);
         }
       }
-      setMain(<>
-        <div id={posId}></div>
-        {f.make(`bk-${props.obj_type}-vis`)}
-      </>);
+      if (isActive && currentRequestId === requestIdRef.current) {
+        setMain(<>
+          <div id={posId}></div>
+          {f.make(`bk-${props.obj_type}-vis`)}
+        </>);
+      }
     };
     makeMainContent();
   }, [proj_id, objId, viewId]);

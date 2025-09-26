@@ -6,6 +6,7 @@ interface CenteredProjectLayoutProps {
   sidebar?: React.ReactNode;
   children: React.ReactNode;
   toolbar_height: number;
+  maxWidth?: false | 'lg' | 'md' | 'sm' | 'xl' | 'xs' | undefined;
 }
 
 export default function CenteredProjectLayout(props: CenteredProjectLayoutProps) {
@@ -20,7 +21,7 @@ export default function CenteredProjectLayout(props: CenteredProjectLayoutProps)
       {props.sidebar && props.sidebar}
       <Container
         disableGutters
-        maxWidth={false}
+        maxWidth={props.maxWidth === undefined ? 'false' : props.maxWidth}
         sx={{
           height: '100vh',
           overflow: 'auto',
@@ -31,7 +32,7 @@ export default function CenteredProjectLayout(props: CenteredProjectLayoutProps)
         <Box sx={{minHeight: props.toolbar_height}}/>
         <Container
           disableGutters
-          maxWidth={false}
+          maxWidth={props.maxWidth === undefined ? 'false' : props.maxWidth}
           sx={{
             display: 'flex',
             flexDirection: 'column',

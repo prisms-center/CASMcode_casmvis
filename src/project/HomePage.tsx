@@ -12,6 +12,7 @@ function ProjectHomePage() {
     <CenteredProjectLayout
       appbar={<ProjectAppBar toolbar_height={toolbar_height}/>}
       toolbar_height={toolbar_height}
+      maxWidth="lg"
     >
       <ProjectList/>
     </CenteredProjectLayout>
