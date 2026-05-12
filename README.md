@@ -29,6 +29,13 @@ Then run the web application in development mode:
 
 The web application will be available at `http://localhost:3000`.
 
+In development mode, the server URLs are read from a `.env.local` file in the project root (this file is gitignored and must be created manually). Create it with the server URLs matching your `~/.casmvis/config.json`:
+
+```
+VITE_CASMVIS_API_SERVER=http://localhost:3001
+VITE_CASMVIS_BOKEH_SERVER=http://localhost:3002
+```
+
 
 ### Configuration
 
