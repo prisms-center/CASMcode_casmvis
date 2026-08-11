@@ -10,6 +10,7 @@ import FindProjectPage from "./project/FindProjectPage.tsx";
 // import AlloyManagerHomePage from "./alloymanager/HomePage.tsx";
 // import TwinfinderHomePage from "./twinfinder/HomePage.tsx";
 import ToolsHomePage from "./tools/HomePage.tsx";
+import KPointVisDevPage from "./kpointdev/KPointVisDevPage.tsx";
 
 
 function App() {
@@ -35,6 +36,8 @@ function App() {
         {/*<Route path="/alloymanager" element={<AlloyManagerHomePage/>}/>*/}
         {/*<Route path="/twinfinder" element={<TwinfinderHomePage/>}/>*/}
         <Route path="/tools" element={<ToolsHomePage/>}/>
+        {/* Development page for the 3-D k-point view. */}
+        <Route path="/dev/kpoint" element={<KPointVisDevPage/>}/>
         <Route path="*" element={<NotFound/>}/>
       </Routes>
     </Router>
