@@ -52,6 +52,27 @@ The ports used for the servers can be configured by adding or modifying the `~/.
 Note that the `CASMVIS_SERVER` port only configures the port used by the web application when it is launched using `casm-vis`. If you run the web application using `npm run dev`, it will always use port 3000 as configured in `vite.config.ts`.
 
 
+### Tests
+
+    npm test
+
+Tests are run by the Node test runner, which reads TypeScript directly, so
+there is nothing to install beyond the packages the application already
+needs. Test files are named `*.test.ts` and sit beside the code they cover.
+
+    npm run typecheck
+
+Type checks without building, the same check `npm run build` runs first.
+
+Some tests compare against the Python implementation they were ported from,
+and so need `casm-project` installed -- as the application itself does, since
+every view in it is drawn from data a CASM project server sends. They call
+scripts in `tools/`, which drive the CASM code directly and report what it
+produces. Set `CASMVIS_PYTHON` to choose the interpreter:
+
+    CASMVIS_PYTHON=/path/to/python npm test
+
+
 ### Build
 
 The following command builds the web application as a static site for use in `casm-project`. 

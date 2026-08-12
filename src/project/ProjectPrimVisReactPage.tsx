@@ -37,6 +37,8 @@ import {
   getSiteAttribute,
   siteAttributeValues,
 } from "../lib/primGeometry";
+import ProjectionAxesControl from "../lib/ProjectionAxesControl";
+import {ViewAxes} from "../lib/viewAxes";
 import PrimStructureView, {
   CELL_LINES_LABELS,
   COLOR_BY_LABELS,
@@ -52,6 +54,7 @@ import PrimStructureView, {
   UNHIGHLIGHTED_SCALE_DEFAULT,
   UNHIGHLIGHTED_SCALE_MAX,
   UNHIGHLIGHTED_SCALE_MIN,
+  makeCameraOrientationLink,
 } from "../lib/PrimStructureView";
 
 const VIEW_CAPTION =
@@ -103,6 +106,11 @@ function ProjectPrimVisReactPageImpl() {
   const [cellLines, setCellLines] = useState<PrimCellLines>("all");
   const [latticeVectors, setLatticeVectors] =
     useState<PrimLatticeVectors>("origin");
+
+  // Aiming the view: the axes last asked for, and how the projection axes
+  // panel is told which axes the view is looking along now.
+  const [viewAxes, setViewAxes] = useState<ViewAxes | null>(null);
+  const orientationLink = useMemo(makeCameraOrientationLink, []);
   const [markerScale, setMarkerScale] = useState<number>(1.0);
   const [unhighlightedScale, setUnhighlightedScale] = useState<number>(
     UNHIGHLIGHTED_SCALE_DEFAULT,
@@ -437,6 +445,12 @@ function ProjectPrimVisReactPageImpl() {
         </Box>
       </Box>
 
+      <ProjectionAxesControl
+        geometry={geometry}
+        link={orientationLink}
+        onApply={setViewAxes}
+      />
+
       {error && (
         <Alert severity="error" sx={{marginBottom: 2}}>
           {error}
@@ -459,6 +473,8 @@ function ProjectPrimVisReactPageImpl() {
         markerScale={markerScale}
         unhighlightedScale={unhighlightedScale}
         height={560}
+        viewAxes={viewAxes}
+        orientationLink={orientationLink}
       />
 
       {geometry && (

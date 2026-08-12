@@ -40,6 +40,7 @@ import {
   siteRadius,
   siteSpeciesColor,
 } from "./primGeometry";
+import {ViewAxes} from "./viewAxes";
 
 // Unit cell edges, and the three lattice vectors of the cell at the origin.
 // The lattice vector colors are the axis colors of the orientation gizmo, so
@@ -465,29 +466,70 @@ function LatticeVectors({geometry}: { geometry: PrimGeometryData }) {
   );
 }
 
-// What carries the camera's orientation from inside the canvas, where it is
-// known, out to the a, b, c dial, which is an HTML overlay on top of it.
+// What carries the camera's orientation out of the canvas, where it is known,
+// to whatever is showing it: the a, b, c dial laid over the view, and the
+// page's readout of the current view axes.
 //
-// The dial is turned by writing to the DOM rather than through React state:
+// Those are redrawn by writing to the DOM rather than through React state:
 // `frameloop="demand"` draws a frame on every change of view, and re-rendering
 // at that rate would rebuild the whole block of sites alongside a widget the
-// size of a postage stamp.
-interface OrientationLink {
+// size of a postage stamp and nine numbers of text.
+//
+// The camera's orientation is all that is published, because it is all either
+// one needs: the view axes are its columns, which is to say the camera's own
+// right, up, and backward directions.
+export interface CameraOrientationLink {
   // The camera's orientation as of the last frame drawn.
   quaternion: THREE.Quaternion;
 
-  // Set by the dial while it is mounted.
-  draw: ((quaternion: THREE.Quaternion) => void) | null;
+  subscribers: Set<(quaternion: THREE.Quaternion) => void>;
 }
 
-// Reports the camera's orientation to the dial, once per frame in which it
-// changed. Draws nothing itself.
-function ReportCameraOrientation({link}: { link: OrientationLink }) {
+export function makeCameraOrientationLink(): CameraOrientationLink {
+  return {quaternion: new THREE.Quaternion(), subscribers: new Set()};
+}
+
+// Follow the camera's orientation, starting from where it is now.
+//
+// Returns the function that stops following, so this is the body of an effect:
+// `useEffect(() => subscribeToCameraOrientation(link, draw), [...])`.
+export function subscribeToCameraOrientation(
+  link: CameraOrientationLink,
+  subscriber: (quaternion: THREE.Quaternion) => void,
+): () => void {
+  link.subscribers.add(subscriber);
+  // The camera may not move again -- a new prim, or a panel opened while the
+  // view is left alone -- so do not wait for a frame to draw the first time.
+  subscriber(link.quaternion);
+  return () => {
+    link.subscribers.delete(subscriber);
+  };
+}
+
+// The view axes as the camera has them: b1 to the right on screen, b2 up, and
+// b3 out of the screen toward the viewer, in Cartesian coordinates.
+//
+// Read from the camera's orientation rather than from `camera.up`, which is
+// only the world direction OrbitControls keeps upright and is not the vertical
+// of the screen once the view has been orbited.
+export function viewAxesFromCamera(quaternion: THREE.Quaternion): ViewAxes {
+  const basis = new THREE.Matrix4().makeRotationFromQuaternion(quaternion);
+  const columns = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  basis.extractBasis(columns[0], columns[1], columns[2]);
+  const [b1, b2, b3] = columns.map(
+    (v) => [v.x, v.y, v.z] as [number, number, number],
+  );
+  return {b1, b2, b3};
+}
+
+// Publishes the camera's orientation, once per frame in which it changed.
+// Draws nothing itself.
+function ReportCameraOrientation({link}: { link: CameraOrientationLink }) {
   const camera = useThree((state) => state.camera);
   const invalidate = useThree((state) => state.invalidate);
 
-  // The dial is mounted with nothing drawn in it, so ask for the frame that
-  // fills it in. Every frame after this one comes from the view changing.
+  // A subscriber mounted with nothing drawn in it needs a frame to fill it in.
+  // Every frame after this one comes from the view changing.
   useEffect(() => {
     invalidate();
   }, [invalidate]);
@@ -497,7 +539,9 @@ function ReportCameraOrientation({link}: { link: OrientationLink }) {
       return;
     }
     link.quaternion.copy(camera.quaternion);
-    link.draw?.(link.quaternion);
+    for (const subscriber of link.subscribers) {
+      subscriber(link.quaternion);
+    }
   });
 
   return null;
@@ -516,7 +560,7 @@ function LatticeAxesDial({
   link,
 }: {
   geometry: PrimGeometryData;
-  link: OrientationLink;
+  link: CameraOrientationLink;
 }) {
   const labels = ["a", "b", "c"];
   const lineRefs = useRef<(SVGLineElement | null)[]>([null, null, null]);
@@ -568,14 +612,7 @@ function LatticeAxesDial({
       }
     };
 
-    link.draw = draw;
-    // The camera may not move again -- a new prim while the view is left
-    // alone -- so start from the orientation already reported.
-    draw(link.quaternion);
-
-    return () => {
-      link.draw = null;
-    };
+    return subscribeToCameraOrientation(link, draw);
   }, [spokes, link]);
 
   const center = DIAL_SIZE / 2;
@@ -850,6 +887,10 @@ function framing(
 // given the same direction, target, and apparent size on the camera that
 // replaces the old one.
 //
+// Axes waiting in `axesRef` are the third way in: they aim the view along
+// given directions while leaving what it is looking at, and how much of it it
+// takes in, alone.
+//
 // A layout effect, not an effect: a new camera from a projection switch starts
 // at its own default position, and this has to move it before anything is drawn
 // with it.
@@ -857,12 +898,17 @@ function FrameCamera({
   center,
   radius,
   fitKey,
+  applyToken,
+  axesRef,
   controlsRef,
   viewRef,
 }: {
   center: [number, number, number];
   radius: number;
   fitKey: string;
+  // Bumped to ask for axes waiting in `axesRef` to be applied.
+  applyToken: number;
+  axesRef: React.MutableRefObject<ViewAxes | null>;
   controlsRef: React.MutableRefObject<any>;
   viewRef: React.MutableRefObject<CameraView | null>;
 }) {
@@ -886,7 +932,7 @@ function FrameCamera({
     }
 
     const needsFit = fittedRef.current !== fitKey || viewRef.current === null;
-    const view = needsFit
+    let view = needsFit
       ? fitView(
           center,
           radius,
@@ -896,6 +942,21 @@ function FrameCamera({
         )
       : viewRef.current!;
     fittedRef.current = fitKey;
+
+    // Axes asked for turn the view to face them: b3 is where the camera looks
+    // from and b2 is which way is up, which leaves b1 running to the right.
+    // The target and the height taken in are kept, so aiming the view does not
+    // undo a pan or a zoom.
+    const axes = axesRef.current;
+    if (axes !== null) {
+      axesRef.current = null;
+      view = {
+        ...view,
+        direction: new THREE.Vector3(...axes.b3).normalize(),
+        up: new THREE.Vector3(...axes.b2).normalize(),
+      };
+    }
+
     viewRef.current = view;
 
     const perspective = camera as THREE.PerspectiveCamera;
@@ -947,6 +1008,8 @@ function FrameCamera({
     center[2],
     radius,
     fitKey,
+    applyToken,
+    axesRef,
     camera,
     controlsRef,
     viewRef,
@@ -969,6 +1032,19 @@ export interface PrimStructureViewProps {
 
   // Where the labeled lattice vectors a, b, c are shown.
   latticeVectors?: PrimLatticeVectors;
+
+  // Axes to aim the view along, applied whenever this is a different object:
+  // pass a new one to point the view again, even at axes it has had before.
+  // Null leaves the view where the mouse last put it.
+  //
+  // Only b2 and b3 are read -- which way is up, and where the camera looks
+  // from -- since b1 follows from those two.
+  viewAxes?: ViewAxes | null;
+
+  // Where the view publishes the axes it is currently looking along, for a
+  // readout outside it. Pass one made by `makeCameraOrientationLink` and
+  // follow it with `subscribeToCameraOrientation`.
+  orientationLink?: CameraOrientationLink;
 
   colorBy?: PrimColorBy;
 
@@ -1021,16 +1097,30 @@ export function PrimStructureView({
   selectedColorFactor = SELECTED_COLOR_FACTOR,
   height = 460,
   gutter = GUTTER_DEFAULT,
+  viewAxes = null,
+  orientationLink,
 }: PrimStructureViewProps) {
   const controlsRef = useRef<any>(null);
   const [resetToken, setResetToken] = useState(0);
   const [hovered, setHovered] = useState<number | null>(null);
 
-  // How the a, b, c dial is told which way the camera is facing.
-  const orientationLink = useMemo<OrientationLink>(
-    () => ({quaternion: new THREE.Quaternion(), draw: null}),
-    [],
-  );
+  // How the a, b, c dial, and anything watching from outside, is told which
+  // way the camera is facing.
+  const ownLink = useMemo(makeCameraOrientationLink, []);
+  const link = orientationLink ?? ownLink;
+
+  // Axes waiting to be applied, and what tells `FrameCamera` to apply them.
+  // Held in a ref rather than passed down, because they may arrive before the
+  // camera has been placed for the first time, and then have to wait.
+  const requestedAxesRef = useRef<ViewAxes | null>(null);
+  const [applyToken, setApplyToken] = useState(0);
+  useEffect(() => {
+    if (viewAxes === null) {
+      return;
+    }
+    requestedAxesRef.current = viewAxes;
+    setApplyToken((token) => token + 1);
+  }, [viewAxes]);
 
   // The view, as the user last left it. Recorded at the end of an interaction
   // rather than continuously, so it only ever holds a view the user chose --
@@ -1162,9 +1252,9 @@ export function PrimStructureView({
             skipOriginEdges={latticeVectors === "origin"}
           />
           {latticeVectors === "origin" && <LatticeVectors geometry={geometry}/>}
-          {latticeVectors === "cartesian" && (
-            <ReportCameraOrientation link={orientationLink}/>
-          )}
+          {/* Always: the dial is not the only thing that may be following the
+              camera, and a quaternion compared once a frame is not a cost. */}
+          <ReportCameraOrientation link={link}/>
           <Sites
             siteDraw={siteDraw}
             drawn={drawn}
@@ -1236,6 +1326,8 @@ export function PrimStructureView({
             // Reset view button. Not the number of cells, and not the
             // projection.
             fitKey={`${geometry.proj_id}|${resetToken}`}
+            applyToken={applyToken}
+            axesRef={requestedAxesRef}
             controlsRef={controlsRef}
             viewRef={viewRef}
           />
@@ -1247,7 +1339,7 @@ export function PrimStructureView({
           </GizmoHelper>
         </Canvas>
         {latticeVectors === "cartesian" && (
-          <LatticeAxesDial geometry={geometry} link={orientationLink}/>
+          <LatticeAxesDial geometry={geometry} link={link}/>
         )}
       </div>
       <div style={{marginTop: 6}}>
