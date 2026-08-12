@@ -38,10 +38,10 @@ import {
   siteAttributeValues,
 } from "../lib/primGeometry";
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
+import SettingsPanel from "../lib/SettingsPanel";
 import {ViewAxes} from "../lib/viewAxes";
 import PrimStructureView, {
   CELL_LINES_LABELS,
-  COLOR_BY_LABELS,
   LATTICE_VECTORS_LABELS,
   MARKER_SCALE_MAX,
   MARKER_SCALE_MIN,
@@ -65,6 +65,11 @@ const VIEW_CAPTION =
 
 // The "no highlight" option, which is the default.
 const NO_HIGHLIGHT = "none";
+
+// How sites are colored. The view can color them three ways, but the picker
+// for it is gone for now: sites are drawn as their first allowed occupant, in
+// the color of that occupant's chemical name.
+const COLOR_BY: PrimColorBy = "default_chemical_name";
 
 // Smallest number of unit cells to draw along a lattice vector, and smallest
 // multiplier. There is no largest: the Bokeh view's own spinners are
@@ -99,7 +104,6 @@ function ProjectPrimVisReactPageImpl() {
   // Multiplies all three, as the Bokeh view's "Mult." does: the block drawn is
   // `diag(a, b, c) * m` unit cells.
   const [mult, setMult] = useState<number>(1);
-  const [colorBy, setColorBy] = useState<PrimColorBy>("default_occ");
   const [highlightKey, setHighlightKey] = useState<string>(NO_HIGHLIGHT);
   const [highlightValue, setHighlightValue] = useState<string>("");
   const [projection, setProjection] = useState<PrimProjection>("single-point");
@@ -250,200 +254,179 @@ function ProjectPrimVisReactPageImpl() {
         Prim
       </Typography>
 
-      <Box
-        sx={{
-          display: "flex",
-          gap: 2,
-          alignItems: "center",
-          marginBottom: 2,
-          flexWrap: "wrap",
-        }}
-      >
-        <FormControl sx={{minWidth: 200}} size="small">
-          <InputLabel id="prim-color-by-label">Color by</InputLabel>
-          <Select
-            labelId="prim-color-by-label"
-            label="Color by"
-            value={colorBy}
-            onChange={(event: SelectChangeEvent<string>) =>
-              setColorBy(event.target.value as PrimColorBy)
-            }
-          >
-            {(Object.keys(COLOR_BY_LABELS) as PrimColorBy[]).map((key) => (
-              <MenuItem key={key} value={key}>
-                {COLOR_BY_LABELS[key]}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
+      <SettingsPanel title="Markers">
+        <Box sx={{display: "flex", gap: 4, flexWrap: "wrap"}}>
+          <Box sx={{width: 220}}>
+            <Typography variant="caption" color="text.secondary">
+              Site size
+            </Typography>
+            <Slider
+              value={markerScale}
+              onChange={(_event, value) => setMarkerScale(value as number)}
+              min={MARKER_SCALE_MIN}
+              max={MARKER_SCALE_MAX}
+              step={0.05}
+              marks={[{value: 1.0, label: "1x"}]}
+              valueLabelDisplay="auto"
+              size="small"
+            />
+          </Box>
 
-        <FormControl sx={{minWidth: 240}} size="small" disabled={!geometry}>
-          <InputLabel id="prim-highlight-label">Highlight</InputLabel>
-          <Select
-            labelId="prim-highlight-label"
-            label="Highlight"
-            value={highlightKey}
-            onChange={handleHighlightKeyChange}
-          >
-            <MenuItem value={NO_HIGHLIGHT}>(None)</MenuItem>
-            {SITE_ATTRIBUTES.map((attribute) => (
-              <MenuItem key={attribute.key} value={attribute.key}>
-                {attribute.label}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
+          <Box sx={{width: 220}}>
+            <Typography variant="caption" color="text.secondary">
+              Unhighlighted size
+            </Typography>
+            <Slider
+              value={unhighlightedScale}
+              onChange={(_event, value) => setUnhighlightedScale(value as number)}
+              min={UNHIGHLIGHTED_SCALE_MIN}
+              max={UNHIGHLIGHTED_SCALE_MAX}
+              step={0.05}
+              marks={[{value: UNHIGHLIGHTED_SCALE_MAX, label: "same"}]}
+              valueLabelDisplay="auto"
+              size="small"
+              disabled={highlight === null}
+            />
+          </Box>
+        </Box>
+      </SettingsPanel>
 
-        <FormControl
-          sx={{minWidth: 160}}
-          size="small"
-          disabled={highlightAttribute === null}
-        >
-          <InputLabel id="prim-highlight-value-label">Value</InputLabel>
-          <Select
-            labelId="prim-highlight-value-label"
-            label="Value"
-            value={highlightValues.includes(highlightValue) ? highlightValue : ""}
-            onChange={(event: SelectChangeEvent<string>) =>
-              setHighlightValue(event.target.value)
-            }
-          >
-            {highlightValues.map((value) => (
-              <MenuItem key={value} value={value}>
-                {value}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-      </Box>
+      {/* The block of cells drawn: `diag(a, b, c) * m` of them. */}
+      <SettingsPanel title="Supercell">
+        <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
+          {["a", "b", "c"].map((label, index) => (
+            <TextField
+              key={label}
+              label={`Cells along ${label}`}
+              type="number"
+              size="small"
+              value={repeats[index]}
+              onChange={(event) => setRepeat(index, Number(event.target.value))}
+              inputProps={{min: MIN_REPEAT, step: 1}}
+              sx={{width: 130}}
+            />
+          ))}
 
-      {/* How the prim is drawn, rather than what is picked out in it. */}
-      <Box
-        sx={{
-          display: "flex",
-          gap: 2,
-          alignItems: "center",
-          marginBottom: 2,
-          flexWrap: "wrap",
-        }}
-      >
-        <FormControl sx={{minWidth: 180}} size="small">
-          <InputLabel id="prim-projection-label">Projection</InputLabel>
-          <Select
-            labelId="prim-projection-label"
-            label="Projection"
-            value={projection}
-            onChange={(event: SelectChangeEvent<string>) =>
-              setProjection(event.target.value as PrimProjection)
-            }
-          >
-            {(Object.keys(PROJECTION_LABELS) as PrimProjection[]).map((key) => (
-              <MenuItem key={key} value={key}>
-                {PROJECTION_LABELS[key]}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-
-        <FormControl sx={{minWidth: 180}} size="small">
-          <InputLabel id="prim-cell-lines-label">Cell lines</InputLabel>
-          <Select
-            labelId="prim-cell-lines-label"
-            label="Cell lines"
-            value={cellLines}
-            onChange={(event: SelectChangeEvent<string>) =>
-              setCellLines(event.target.value as PrimCellLines)
-            }
-          >
-            {(Object.keys(CELL_LINES_LABELS) as PrimCellLines[]).map((key) => (
-              <MenuItem key={key} value={key}>
-                {CELL_LINES_LABELS[key]}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-
-        <FormControl sx={{minWidth: 190}} size="small">
-          <InputLabel id="prim-lattice-vectors-label">Lattice vectors</InputLabel>
-          <Select
-            labelId="prim-lattice-vectors-label"
-            label="Lattice vectors"
-            value={latticeVectors}
-            onChange={(event: SelectChangeEvent<string>) =>
-              setLatticeVectors(event.target.value as PrimLatticeVectors)
-            }
-          >
-            {(Object.keys(LATTICE_VECTORS_LABELS) as PrimLatticeVectors[]).map(
-              (key) => (
-                <MenuItem key={key} value={key}>
-                  {LATTICE_VECTORS_LABELS[key]}
-                </MenuItem>
-              ),
-            )}
-          </Select>
-        </FormControl>
-
-        {["a", "b", "c"].map((label, index) => (
           <TextField
-            key={label}
-            label={`Cells along ${label}`}
+            label="Mult."
             type="number"
             size="small"
-            value={repeats[index]}
-            onChange={(event) => setRepeat(index, Number(event.target.value))}
+            value={mult}
+            onChange={(event) => {
+              const count = asCount(Number(event.target.value));
+              if (count !== null) {
+                setMult(count);
+              }
+            }}
             inputProps={{min: MIN_REPEAT, step: 1}}
-            sx={{width: 130}}
-          />
-        ))}
-
-        <TextField
-          label="Mult."
-          type="number"
-          size="small"
-          value={mult}
-          onChange={(event) => {
-            const count = asCount(Number(event.target.value));
-            if (count !== null) {
-              setMult(count);
-            }
-          }}
-          inputProps={{min: MIN_REPEAT, step: 1}}
-          sx={{width: 100}}
-        />
-
-        <Box sx={{width: 180}}>
-          <Typography variant="caption" color="text.secondary">
-            Site size
-          </Typography>
-          <Slider
-            value={markerScale}
-            onChange={(_event, value) => setMarkerScale(value as number)}
-            min={MARKER_SCALE_MIN}
-            max={MARKER_SCALE_MAX}
-            step={0.05}
-            marks={[{value: 1.0, label: "1x"}]}
-            valueLabelDisplay="auto"
-            size="small"
+            sx={{width: 100}}
           />
         </Box>
+      </SettingsPanel>
 
-        <Box sx={{width: 180}}>
-          <Typography variant="caption" color="text.secondary">
-            Unhighlighted size
-          </Typography>
-          <Slider
-            value={unhighlightedScale}
-            onChange={(_event, value) => setUnhighlightedScale(value as number)}
-            min={UNHIGHLIGHTED_SCALE_MIN}
-            max={UNHIGHLIGHTED_SCALE_MAX}
-            step={0.05}
-            marks={[{value: UNHIGHLIGHTED_SCALE_MAX, label: "same"}]}
-            valueLabelDisplay="auto"
-            size="small"
-            disabled={highlight === null}
-          />
+      {/* How the prim is drawn, rather than what is picked out in it. */}
+      <SettingsPanel title="View options">
+        <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
+          <FormControl sx={{minWidth: 180}} size="small">
+            <InputLabel id="prim-projection-label">Projection</InputLabel>
+            <Select
+              labelId="prim-projection-label"
+              label="Projection"
+              value={projection}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setProjection(event.target.value as PrimProjection)
+              }
+            >
+              {(Object.keys(PROJECTION_LABELS) as PrimProjection[]).map((key) => (
+                <MenuItem key={key} value={key}>
+                  {PROJECTION_LABELS[key]}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <FormControl sx={{minWidth: 180}} size="small">
+            <InputLabel id="prim-cell-lines-label">Cell lines</InputLabel>
+            <Select
+              labelId="prim-cell-lines-label"
+              label="Cell lines"
+              value={cellLines}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setCellLines(event.target.value as PrimCellLines)
+              }
+            >
+              {(Object.keys(CELL_LINES_LABELS) as PrimCellLines[]).map((key) => (
+                <MenuItem key={key} value={key}>
+                  {CELL_LINES_LABELS[key]}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <FormControl sx={{minWidth: 190}} size="small">
+            <InputLabel id="prim-lattice-vectors-label">Lattice vectors</InputLabel>
+            <Select
+              labelId="prim-lattice-vectors-label"
+              label="Lattice vectors"
+              value={latticeVectors}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setLatticeVectors(event.target.value as PrimLatticeVectors)
+              }
+            >
+              {(Object.keys(LATTICE_VECTORS_LABELS) as PrimLatticeVectors[]).map(
+                (key) => (
+                  <MenuItem key={key} value={key}>
+                    {LATTICE_VECTORS_LABELS[key]}
+                  </MenuItem>
+                ),
+              )}
+            </Select>
+          </FormControl>
         </Box>
-      </Box>
+      </SettingsPanel>
+
+      <SettingsPanel title="Highlighting">
+        <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
+          <FormControl sx={{minWidth: 240}} size="small" disabled={!geometry}>
+            <InputLabel id="prim-highlight-label">Highlight</InputLabel>
+            <Select
+              labelId="prim-highlight-label"
+              label="Highlight"
+              value={highlightKey}
+              onChange={handleHighlightKeyChange}
+            >
+              <MenuItem value={NO_HIGHLIGHT}>(None)</MenuItem>
+              {SITE_ATTRIBUTES.map((attribute) => (
+                <MenuItem key={attribute.key} value={attribute.key}>
+                  {attribute.label}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <FormControl
+            sx={{minWidth: 160}}
+            size="small"
+            disabled={highlightAttribute === null}
+          >
+            <InputLabel id="prim-highlight-value-label">Value</InputLabel>
+            <Select
+              labelId="prim-highlight-value-label"
+              label="Value"
+              value={highlightValues.includes(highlightValue) ? highlightValue : ""}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setHighlightValue(event.target.value)
+              }
+            >
+              {highlightValues.map((value) => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </Box>
+      </SettingsPanel>
 
       <ProjectionAxesControl
         geometry={geometry}
@@ -467,7 +450,7 @@ function ProjectPrimVisReactPageImpl() {
         repeats={drawnRepeats}
         cellLines={cellLines}
         latticeVectors={latticeVectors}
-        colorBy={colorBy}
+        colorBy={COLOR_BY}
         highlight={highlight}
         projection={projection}
         markerScale={markerScale}

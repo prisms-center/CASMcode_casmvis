@@ -13,9 +13,6 @@
 
 import {useEffect, useMemo, useRef, useState} from "react";
 
-import Accordion from "@mui/material/Accordion";
-import AccordionDetails from "@mui/material/AccordionDetails";
-import AccordionSummary from "@mui/material/AccordionSummary";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -25,8 +22,9 @@ import MenuItem from "@mui/material/MenuItem";
 import Select, {SelectChangeEvent} from "@mui/material/Select";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import * as THREE from "three";
+
+import SettingsPanel from "./SettingsPanel";
 
 import {
   CameraOrientationLink,
@@ -387,287 +385,277 @@ export function ProjectionAxesControl({
   };
 
   return (
-    <Accordion
-      expanded={expanded}
-      onChange={(_event, isExpanded) => setExpanded(isExpanded)}
-      disableGutters={true}
-      sx={{marginBottom: 2}}
-    >
-      <AccordionSummary expandIcon={<ExpandMoreIcon/>}>
-        <Typography>Projection axes</Typography>
-      </AccordionSummary>
-      <AccordionDetails>
-        <Box
-          sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}
-        >
-          <FormControl sx={{minWidth: 180}} size="small">
-            <InputLabel id="prim-axes-mode-label">Mode</InputLabel>
-            <Select
-              labelId="prim-axes-mode-label"
-              label="Mode"
-              value={mode}
-              onChange={(event: SelectChangeEvent<string>) =>
-                setMode(event.target.value as ViewAxesMode)
-              }
-            >
-              {(Object.keys(VIEW_AXES_MODE_LABELS) as ViewAxesMode[]).map((key) => (
-                <MenuItem key={key} value={key}>
-                  {VIEW_AXES_MODE_LABELS[key]}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-
-          <FormControl sx={{minWidth: 150}} size="small">
-            <InputLabel id="prim-axes-order-label">Axes to set</InputLabel>
-            <Select
-              labelId="prim-axes-order-label"
-              label="Axes to set"
-              value={order}
-              onChange={(event: SelectChangeEvent<string>) =>
-                setOrder(event.target.value as ViewAxesOrder)
-              }
-            >
-              {(Object.keys(VIEW_AXES_ORDERS) as ViewAxesOrder[]).map((key) => (
-                <MenuItem key={key} value={key}>
-                  {key}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-
-        </Box>
-
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{display: "block", marginTop: 1}}
-        >
-          {ORDER_HELP}
-        </Typography>
-
-        {error && (
-          <Alert severity="warning" sx={{marginTop: 1}}>
-            {error}
-          </Alert>
-        )}
-
-        {/* One row per axis, so that each is read across: where it points now,
-            the nearest direction with whole indices and how far off that is,
-            and the box it is typed into. Scrolls sideways rather than
-            wrapping, which would break the rows apart. */}
-        {/* `overflow-x` other than visible makes the cross axis clip too, and
-            the floating label of the field in the heading stands above it, so
-            the scrolling box is given room for it. */}
-        <Box sx={{marginTop: 2, paddingTop: "10px", overflowX: "auto"}}>
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: `${SECTION_GAP}px`,
-              minWidth: "fit-content",
-              marginBottom: 1,
-            }}
+    <SettingsPanel title="Projection axes" onExpandedChange={setExpanded}>
+      <Box
+        sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}
+      >
+        <FormControl sx={{minWidth: 180}} size="small">
+          <InputLabel id="prim-axes-mode-label">Mode</InputLabel>
+          <Select
+            labelId="prim-axes-mode-label"
+            label="Mode"
+            value={mode}
+            onChange={(event: SelectChangeEvent<string>) =>
+              setMode(event.target.value as ViewAxesMode)
+            }
           >
-            <Box sx={{width: LABEL_WIDTH}}/>
-            <Typography variant="subtitle2" sx={{width: currentWidth}}>
-              Current axes
-            </Typography>
-            <Box
-              sx={{
-                width: nearbyWidth,
-                display: "flex",
-                alignItems: "center",
-                gap: 1,
-              }}
-            >
-              <Typography variant="subtitle2">Nearby axes</Typography>
-              <TextField
-                label="Max index"
-                type="number"
-                size="small"
-                value={maxIndexText}
-                onChange={(event) => setMaxIndexText(event.target.value)}
-                inputProps={{min: MAX_INDEX_MIN, max: MAX_INDEX_LIMIT, step: 1}}
-                sx={{width: MAX_INDEX_WIDTH}}
-              />
-            </Box>
-            <Typography variant="subtitle2" sx={{width: newWidth}}>
-              New axes
-            </Typography>
-          </Box>
+            {(Object.keys(VIEW_AXES_MODE_LABELS) as ViewAxesMode[]).map((key) => (
+              <MenuItem key={key} value={key}>
+                {VIEW_AXES_MODE_LABELS[key]}
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
 
-          {[1, 2, 3].map((axis) => {
-            const isSet = axis === priority[0] || axis === priority[1];
-            return (
-              <Box
-                key={axis}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: `${SECTION_GAP}px`,
-                  minWidth: "fit-content",
-                  // Room for the input fields, so the rows are evenly spaced
-                  // whether or not this one has any.
-                  height: 52,
-                }}
-              >
-                <Typography
-                  variant="body2"
-                  sx={{width: LABEL_WIDTH, fontWeight: 600}}
-                >
-                  {`b${axis}`}
-                </Typography>
-
-                <Box sx={{display: "flex", gap: `${CELL_GAP}px`, width: currentWidth}}>
-                  {Array.from({length: size}, (_unused, i) => (
-                    <Cell
-                      key={i}
-                      width={CELL_WIDTH}
-                      innerRef={(node) => {
-                        currentRefs.current[axis - 1][i] = node;
-                      }}
-                    />
-                  ))}
-                </Box>
-
-                <Box sx={{display: "flex", gap: `${CELL_GAP}px`, width: nearbyWidth}}>
-                  {Array.from({length: size}, (_unused, i) => (
-                    <Cell
-                      key={i}
-                      width={NEARBY_CELL_WIDTH}
-                      innerRef={(node) => {
-                        nearbyRefs.current[axis - 1][i] = node;
-                      }}
-                    />
-                  ))}
-                  <Cell
-                    width={ANGLE_WIDTH}
-                    dim={true}
-                    innerRef={(node) => {
-                      angleRefs.current[axis - 1] = node;
-                    }}
-                  />
-                </Box>
-
-                <Box sx={{display: "flex", gap: `${CELL_GAP}px`, width: newWidth}}>
-                  {isSet ? (
-                    Array.from({length: size}, (_unused, i) => (
-                      <TextField
-                        key={i}
-                        label={`b${axis}${i + 1}`}
-                        type="number"
-                        size="small"
-                        value={input[mode][axis - 1][i] ?? "0"}
-                        onChange={(event) =>
-                          setComponent(axis, i, event.target.value)
-                        }
-                        inputProps={{step: mode === "cart" ? 0.1 : 1}}
-                        sx={{width: INPUT_WIDTH}}
-                      />
-                    ))
-                  ) : (
-                    <Typography variant="caption" color="text.secondary">
-                      set by the other two
-                    </Typography>
-                  )}
-                </Box>
-              </Box>
-            );
-          })}
-
-          {/* Each button under the section it acts on, and both in the same
-              style: neither is the lesser way to set the view. */}
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: `${SECTION_GAP}px`,
-              minWidth: "fit-content",
-              marginTop: 1,
-            }}
+        <FormControl sx={{minWidth: 150}} size="small">
+          <InputLabel id="prim-axes-order-label">Axes to set</InputLabel>
+          <Select
+            labelId="prim-axes-order-label"
+            label="Axes to set"
+            value={order}
+            onChange={(event: SelectChangeEvent<string>) =>
+              setOrder(event.target.value as ViewAxesOrder)
+            }
           >
-            <Box sx={{width: LABEL_WIDTH + SECTION_GAP + currentWidth}}/>
-            <Box sx={{width: nearbyWidth}}>
-              <Button
-                variant="contained"
-                onClick={snap}
-                disabled={geometry === null || L === null}
-              >
-                Snap view
-              </Button>
-            </Box>
-            <Box sx={{width: newWidth}}>
-              <Button
-                variant="contained"
-                onClick={apply}
-                disabled={geometry === null || L_inv === null}
-              >
-                Update view
-              </Button>
-            </Box>
-          </Box>
-        </Box>
+            {(Object.keys(VIEW_AXES_ORDERS) as ViewAxesOrder[]).map((key) => (
+              <MenuItem key={key} value={key}>
+                {key}
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
 
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{display: "block", marginTop: 1}}
-        >
-          Nearby axes are the nearest direction with whole indices to each axis
-          on its own, and how far away it is. Snapping sets the two axes named
-          above and squares up the third.
-        </Typography>
+      </Box>
 
-        {/* Turning the view a step at a time, about its own axes. */}
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{display: "block", marginTop: 1}}
+      >
+        {ORDER_HELP}
+      </Typography>
+
+      {error && (
+        <Alert severity="warning" sx={{marginTop: 1}}>
+          {error}
+        </Alert>
+      )}
+
+      {/* One row per axis, so that each is read across: where it points now,
+          the nearest direction with whole indices and how far off that is,
+          and the box it is typed into. Scrolls sideways rather than
+          wrapping, which would break the rows apart. */}
+      {/* `overflow-x` other than visible makes the cross axis clip too, and
+          the floating label of the field in the heading stands above it, so
+          the scrolling box is given room for it. */}
+      <Box sx={{marginTop: 2, paddingTop: "10px", overflowX: "auto"}}>
         <Box
           sx={{
             display: "flex",
-            gap: 2,
             alignItems: "center",
-            marginTop: 2,
-            flexWrap: "wrap",
+            gap: `${SECTION_GAP}px`,
+            minWidth: "fit-content",
+            marginBottom: 1,
           }}
         >
-          <Typography variant="subtitle2">Rotate</Typography>
-          <TextField
-            label="Angle (°)"
-            type="number"
-            size="small"
-            value={angleText}
-            onChange={(event) => setAngleText(event.target.value)}
-            inputProps={{step: 1}}
-            sx={{width: 110}}
-          />
-          {[1, 2, 3].map((about) => (
-            <Box
-              key={about}
-              sx={{display: "flex", alignItems: "center", gap: 0.5}}
-            >
-              <Typography variant="body2" sx={{fontWeight: 600, width: 24}}>
-                {`b${about}`}
-              </Typography>
-              {[-1, 1].map((sign) => (
-                <Button
-                  key={sign}
-                  variant="outlined"
-                  size="small"
-                  onClick={() => rotate(about, sign)}
-                  disabled={geometry === null}
-                  sx={{minWidth: 36, paddingX: 0}}
-                >
-                  {sign < 0 ? "−" : "+"}
-                </Button>
-              ))}
-            </Box>
-          ))}
-          <Typography variant="caption" color="text.secondary">
-            Right-handed about the axis named, which stays where it is: about
-            b3, the view turns in the plane of the screen.
+          <Box sx={{width: LABEL_WIDTH}}/>
+          <Typography variant="subtitle2" sx={{width: currentWidth}}>
+            Current axes
+          </Typography>
+          <Box
+            sx={{
+              width: nearbyWidth,
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+            }}
+          >
+            <Typography variant="subtitle2">Nearby axes</Typography>
+            <TextField
+              label="Max index"
+              type="number"
+              size="small"
+              value={maxIndexText}
+              onChange={(event) => setMaxIndexText(event.target.value)}
+              inputProps={{min: MAX_INDEX_MIN, max: MAX_INDEX_LIMIT, step: 1}}
+              sx={{width: MAX_INDEX_WIDTH}}
+            />
+          </Box>
+          <Typography variant="subtitle2" sx={{width: newWidth}}>
+            New axes
           </Typography>
         </Box>
-      </AccordionDetails>
-    </Accordion>
+
+        {[1, 2, 3].map((axis) => {
+          const isSet = axis === priority[0] || axis === priority[1];
+          return (
+            <Box
+              key={axis}
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: `${SECTION_GAP}px`,
+                minWidth: "fit-content",
+                // Room for the input fields, so the rows are evenly spaced
+                // whether or not this one has any.
+                height: 52,
+              }}
+            >
+              <Typography
+                variant="body2"
+                sx={{width: LABEL_WIDTH, fontWeight: 600}}
+              >
+                {`b${axis}`}
+              </Typography>
+
+              <Box sx={{display: "flex", gap: `${CELL_GAP}px`, width: currentWidth}}>
+                {Array.from({length: size}, (_unused, i) => (
+                  <Cell
+                    key={i}
+                    width={CELL_WIDTH}
+                    innerRef={(node) => {
+                      currentRefs.current[axis - 1][i] = node;
+                    }}
+                  />
+                ))}
+              </Box>
+
+              <Box sx={{display: "flex", gap: `${CELL_GAP}px`, width: nearbyWidth}}>
+                {Array.from({length: size}, (_unused, i) => (
+                  <Cell
+                    key={i}
+                    width={NEARBY_CELL_WIDTH}
+                    innerRef={(node) => {
+                      nearbyRefs.current[axis - 1][i] = node;
+                    }}
+                  />
+                ))}
+                <Cell
+                  width={ANGLE_WIDTH}
+                  dim={true}
+                  innerRef={(node) => {
+                    angleRefs.current[axis - 1] = node;
+                  }}
+                />
+              </Box>
+
+              <Box sx={{display: "flex", gap: `${CELL_GAP}px`, width: newWidth}}>
+                {isSet ? (
+                  Array.from({length: size}, (_unused, i) => (
+                    <TextField
+                      key={i}
+                      label={`b${axis}${i + 1}`}
+                      type="number"
+                      size="small"
+                      value={input[mode][axis - 1][i] ?? "0"}
+                      onChange={(event) =>
+                        setComponent(axis, i, event.target.value)
+                      }
+                      inputProps={{step: mode === "cart" ? 0.1 : 1}}
+                      sx={{width: INPUT_WIDTH}}
+                    />
+                  ))
+                ) : (
+                  <Typography variant="caption" color="text.secondary">
+                    set by the other two
+                  </Typography>
+                )}
+              </Box>
+            </Box>
+          );
+        })}
+
+        {/* Each button under the section it acts on, and both in the same
+            style: neither is the lesser way to set the view. */}
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: `${SECTION_GAP}px`,
+            minWidth: "fit-content",
+            marginTop: 1,
+          }}
+        >
+          <Box sx={{width: LABEL_WIDTH + SECTION_GAP + currentWidth}}/>
+          <Box sx={{width: nearbyWidth}}>
+            <Button
+              variant="contained"
+              onClick={snap}
+              disabled={geometry === null || L === null}
+            >
+              Snap view
+            </Button>
+          </Box>
+          <Box sx={{width: newWidth}}>
+            <Button
+              variant="contained"
+              onClick={apply}
+              disabled={geometry === null || L_inv === null}
+            >
+              Update view
+            </Button>
+          </Box>
+        </Box>
+      </Box>
+
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{display: "block", marginTop: 1}}
+      >
+        Nearby axes are the nearest direction with whole indices to each axis
+        on its own, and how far away it is. Snapping sets the two axes named
+        above and squares up the third.
+      </Typography>
+
+      {/* Turning the view a step at a time, about its own axes. */}
+      <Box
+        sx={{
+          display: "flex",
+          gap: 2,
+          alignItems: "center",
+          marginTop: 2,
+          flexWrap: "wrap",
+        }}
+      >
+        <Typography variant="subtitle2">Rotate</Typography>
+        <TextField
+          label="Angle (°)"
+          type="number"
+          size="small"
+          value={angleText}
+          onChange={(event) => setAngleText(event.target.value)}
+          inputProps={{step: 1}}
+          sx={{width: 110}}
+        />
+        {[1, 2, 3].map((about) => (
+          <Box
+            key={about}
+            sx={{display: "flex", alignItems: "center", gap: 0.5}}
+          >
+            <Typography variant="body2" sx={{fontWeight: 600, width: 24}}>
+              {`b${about}`}
+            </Typography>
+            {[-1, 1].map((sign) => (
+              <Button
+                key={sign}
+                variant="outlined"
+                size="small"
+                onClick={() => rotate(about, sign)}
+                disabled={geometry === null}
+                sx={{minWidth: 36, paddingX: 0}}
+              >
+                {sign < 0 ? "−" : "+"}
+              </Button>
+            ))}
+          </Box>
+        ))}
+        <Typography variant="caption" color="text.secondary">
+          Right-handed about the axis named, which stays where it is: about
+          b3, the view turns in the plane of the screen.
+        </Typography>
+      </Box>
+    </SettingsPanel>
   );
 }
 
