@@ -38,12 +38,16 @@ import {
   siteAttributeValues,
 } from "../lib/primGeometry";
 import PrimStructureView, {
+  CELL_LINES_LABELS,
   COLOR_BY_LABELS,
+  LATTICE_VECTORS_LABELS,
   MARKER_SCALE_MAX,
   MARKER_SCALE_MIN,
   PROJECTION_LABELS,
+  PrimCellLines,
   PrimColorBy,
   PrimHighlight,
+  PrimLatticeVectors,
   PrimProjection,
   UNHIGHLIGHTED_SCALE_DEFAULT,
   UNHIGHLIGHTED_SCALE_MAX,
@@ -96,6 +100,9 @@ function ProjectPrimVisReactPageImpl() {
   const [highlightKey, setHighlightKey] = useState<string>(NO_HIGHLIGHT);
   const [highlightValue, setHighlightValue] = useState<string>("");
   const [projection, setProjection] = useState<PrimProjection>("single-point");
+  const [cellLines, setCellLines] = useState<PrimCellLines>("all");
+  const [latticeVectors, setLatticeVectors] =
+    useState<PrimLatticeVectors>("origin");
   const [markerScale, setMarkerScale] = useState<number>(1.0);
   const [unhighlightedScale, setUnhighlightedScale] = useState<number>(
     UNHIGHLIGHTED_SCALE_DEFAULT,
@@ -330,6 +337,44 @@ function ProjectPrimVisReactPageImpl() {
           </Select>
         </FormControl>
 
+        <FormControl sx={{minWidth: 180}} size="small">
+          <InputLabel id="prim-cell-lines-label">Cell lines</InputLabel>
+          <Select
+            labelId="prim-cell-lines-label"
+            label="Cell lines"
+            value={cellLines}
+            onChange={(event: SelectChangeEvent<string>) =>
+              setCellLines(event.target.value as PrimCellLines)
+            }
+          >
+            {(Object.keys(CELL_LINES_LABELS) as PrimCellLines[]).map((key) => (
+              <MenuItem key={key} value={key}>
+                {CELL_LINES_LABELS[key]}
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+
+        <FormControl sx={{minWidth: 190}} size="small">
+          <InputLabel id="prim-lattice-vectors-label">Lattice vectors</InputLabel>
+          <Select
+            labelId="prim-lattice-vectors-label"
+            label="Lattice vectors"
+            value={latticeVectors}
+            onChange={(event: SelectChangeEvent<string>) =>
+              setLatticeVectors(event.target.value as PrimLatticeVectors)
+            }
+          >
+            {(Object.keys(LATTICE_VECTORS_LABELS) as PrimLatticeVectors[]).map(
+              (key) => (
+                <MenuItem key={key} value={key}>
+                  {LATTICE_VECTORS_LABELS[key]}
+                </MenuItem>
+              ),
+            )}
+          </Select>
+        </FormControl>
+
         {["a", "b", "c"].map((label, index) => (
           <TextField
             key={label}
@@ -356,11 +401,6 @@ function ProjectPrimVisReactPageImpl() {
           }}
           inputProps={{min: MIN_REPEAT, step: 1}}
           sx={{width: 100}}
-          helperText={
-            mult === 1
-              ? undefined
-              : `${drawnRepeats[0]}x${drawnRepeats[1]}x${drawnRepeats[2]} cells`
-          }
         />
 
         <Box sx={{width: 180}}>
@@ -411,6 +451,8 @@ function ProjectPrimVisReactPageImpl() {
       <PrimStructureView
         geometry={geometry}
         repeats={drawnRepeats}
+        cellLines={cellLines}
+        latticeVectors={latticeVectors}
         colorBy={colorBy}
         highlight={highlight}
         projection={projection}

@@ -15,7 +15,7 @@
 
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
 
-import {Canvas, ThreeEvent, useThree} from "@react-three/fiber";
+import {Canvas, ThreeEvent, useFrame, useThree} from "@react-three/fiber";
 import {
   GizmoHelper,
   GizmoViewport,
@@ -99,6 +99,23 @@ export const UNHIGHLIGHTED_SCALE_DEFAULT = 1.0;
 
 // Fraction of the view the drawn cells are framed to fill.
 const FRAMING_MARGIN = 1.3;
+
+// The orientation gizmo, and the a, b, c dial that can be drawn beside it.
+//
+// `GizmoHelper` places the gizmo by the offset from the corner of the view to
+// its center, and it takes `GIZMO_RADIUS` around that: `GizmoViewport` draws
+// itself at a scale of 40 with an axis head, half a head wide, centered at
+// each end of a unit axis. The dial is an overlay placed from the same corner,
+// clear of the gizmo and level with it. All in pixels.
+const GIZMO_MARGIN = 60;
+const GIZMO_RADIUS = 60;
+const DIAL_SIZE = 78;
+const DIAL_GAP = 12;
+
+// Length of the longest lattice vector in the dial, and how far past the tip
+// of a spoke its label sits.
+const DIAL_RADIUS = 25;
+const DIAL_LABEL_OFFSET = 9;
 
 // Default for `gutter`. Wide enough to put the pointer in without aiming.
 export const GUTTER_DEFAULT = 60;
@@ -244,6 +261,27 @@ export interface PrimHighlight {
   value: string;
 }
 
+// Which cell edges to draw: every unit cell, only the block of cells as a
+// whole -- the supercell the drawn cells make up -- or none of them.
+export type PrimCellLines = "all" | "supercell" | "none";
+
+export const CELL_LINES_LABELS: Record<PrimCellLines, string> = {
+  all: "All unit cells",
+  supercell: "Supercell only",
+  none: "None",
+};
+
+// Where the lattice vectors a, b, c are shown: drawn to scale in the scene
+// from the origin of the first cell, not shown, or as a dial in the corner of
+// the view, beside the Cartesian axes.
+export type PrimLatticeVectors = "origin" | "none" | "cartesian";
+
+export const LATTICE_VECTORS_LABELS: Record<PrimLatticeVectors, string> = {
+  origin: "At the origin",
+  none: "None",
+  cartesian: "With the Cartesian axes",
+};
+
 function baseColor(
   geometry: PrimGeometryData,
   occupantColors: Record<string, string>,
@@ -299,16 +337,25 @@ function makeSiteDrawParams(
   });
 }
 
-// The edges of every unit cell drawn.
+// The cell edges: those of every unit cell drawn, or only the twelve of the
+// block as a whole, according to `cellLines`.
 //
-// The three edges at the origin of the first cell are drawn separately, as the
-// lattice vectors, so they are left out here.
+// Where the lattice vectors are drawn in the scene they already cover the
+// three edges leaving the origin, so those are left out -- but only where they
+// coincide, which for the block outline is only when the block is one cell
+// deep along that direction. Dropping a longer edge would leave the outline
+// open. With the vectors shown elsewhere or not at all, nothing else draws
+// them and `skipOriginEdges` is false.
 function CellEdges({
   geometry,
   repeats,
+  cellLines,
+  skipOriginEdges,
 }: {
   geometry: PrimGeometryData;
   repeats: [number, number, number];
+  cellLines: PrimCellLines;
+  skipOriginEdges: boolean;
 }) {
   const points = useMemo(() => {
     const [a, b, c] = geometry.lattice_vectors;
@@ -318,37 +365,51 @@ function CellEdges({
       i * a[2] + j * b[2] + k * c[2],
     ];
 
+    if (cellLines === "none") {
+      return [];
+    }
+
+    // The grid the edges run on: one unit cell at a time for "all", the whole
+    // block in one step for "supercell", which leaves just its outer corners.
+    const step: [number, number, number] =
+      cellLines === "all" ? [1, 1, 1] : repeats;
+    const counts: [number, number, number] = [
+      repeats[0] / step[0],
+      repeats[1] / step[1],
+      repeats[2] / step[2],
+    ];
+
     // One edge per (corner, direction) pair, rather than 12 per cell: cells
     // that share a face would otherwise draw its edges twice each, and a
     // translucent line drawn twice is darker than one drawn once.
     const pts: [number, number, number][] = [];
-    for (let i = 0; i <= repeats[0]; i++) {
-      for (let j = 0; j <= repeats[1]; j++) {
-        for (let k = 0; k <= repeats[2]; k++) {
+    for (let i = 0; i <= counts[0]; i++) {
+      for (let j = 0; j <= counts[1]; j++) {
+        for (let k = 0; k <= counts[2]; k++) {
           for (const [di, dj, dk] of [
             [1, 0, 0],
             [0, 1, 0],
             [0, 0, 1],
           ]) {
-            if (
-              i + di > repeats[0] ||
-              j + dj > repeats[1] ||
-              k + dk > repeats[2]
-            ) {
+            if (i + di > counts[0] || j + dj > counts[1] || k + dk > counts[2]) {
               continue;
             }
-            // The three edges leaving the origin are the lattice vectors,
-            // which are drawn on their own.
-            if (i === 0 && j === 0 && k === 0) {
+            // An edge leaving the origin that is one lattice vector long is
+            // that lattice vector, which may already be drawn on its own.
+            const length = di * step[0] + dj * step[1] + dk * step[2];
+            if (skipOriginEdges && i === 0 && j === 0 && k === 0 && length === 1) {
               continue;
             }
-            pts.push(corner(i, j, k), corner(i + di, j + dj, k + dk));
+            pts.push(
+              corner(i * step[0], j * step[1], k * step[2]),
+              corner((i + di) * step[0], (j + dj) * step[1], (k + dk) * step[2]),
+            );
           }
         }
       }
     }
     return pts;
-  }, [geometry, repeats[0], repeats[1], repeats[2]]);
+  }, [geometry, repeats[0], repeats[1], repeats[2], cellLines, skipOriginEdges]);
 
   if (points.length === 0) {
     return null;
@@ -401,6 +462,181 @@ function LatticeVectors({geometry}: { geometry: PrimGeometryData }) {
         </group>
       ))}
     </>
+  );
+}
+
+// What carries the camera's orientation from inside the canvas, where it is
+// known, out to the a, b, c dial, which is an HTML overlay on top of it.
+//
+// The dial is turned by writing to the DOM rather than through React state:
+// `frameloop="demand"` draws a frame on every change of view, and re-rendering
+// at that rate would rebuild the whole block of sites alongside a widget the
+// size of a postage stamp.
+interface OrientationLink {
+  // The camera's orientation as of the last frame drawn.
+  quaternion: THREE.Quaternion;
+
+  // Set by the dial while it is mounted.
+  draw: ((quaternion: THREE.Quaternion) => void) | null;
+}
+
+// Reports the camera's orientation to the dial, once per frame in which it
+// changed. Draws nothing itself.
+function ReportCameraOrientation({link}: { link: OrientationLink }) {
+  const camera = useThree((state) => state.camera);
+  const invalidate = useThree((state) => state.invalidate);
+
+  // The dial is mounted with nothing drawn in it, so ask for the frame that
+  // fills it in. Every frame after this one comes from the view changing.
+  useEffect(() => {
+    invalidate();
+  }, [invalidate]);
+
+  useFrame(() => {
+    if (link.quaternion.equals(camera.quaternion)) {
+      return;
+    }
+    link.quaternion.copy(camera.quaternion);
+    link.draw?.(link.quaternion);
+  });
+
+  return null;
+}
+
+// The lattice vectors a, b, c as a dial in the corner of the view, next to the
+// Cartesian axes drawn there by `GizmoHelper`.
+//
+// Each vector is drawn as a spoke pointing the way it points on screen: its
+// direction in the camera's frame, dropping the depth component, so it
+// foreshortens as it turns toward or away from the viewer just as the
+// Cartesian axes beside it do. Lengths are to scale with each other, with the longest vector
+// filling the dial, so a cell that is long in one direction looks it.
+function LatticeAxesDial({
+  geometry,
+  link,
+}: {
+  geometry: PrimGeometryData;
+  link: OrientationLink;
+}) {
+  const labels = ["a", "b", "c"];
+  const lineRefs = useRef<(SVGLineElement | null)[]>([null, null, null]);
+  const labelRefs = useRef<(SVGTextElement | null)[]>([null, null, null]);
+
+  // The three vectors in the dial's own units: direction from the prim,
+  // length relative to the longest of them. Changes only with the prim.
+  const spokes = useMemo(() => {
+    const vectors = geometry.lattice_vectors.map(
+      (v) => new THREE.Vector3(v[0], v[1], v[2]),
+    );
+    const longest = Math.max(...vectors.map((v) => v.length()));
+    return vectors.map((v) =>
+      v.clone().multiplyScalar(longest > 0 ? DIAL_RADIUS / longest : 0),
+    );
+  }, [geometry]);
+
+  useLayoutEffect(() => {
+    const center = DIAL_SIZE / 2;
+    const inverse = new THREE.Quaternion();
+    const spoke = new THREE.Vector3();
+
+    const draw = (quaternion: THREE.Quaternion) => {
+      // Into the camera's frame, where +x is right and +y is up on screen.
+      // SVG's y runs the other way.
+      inverse.copy(quaternion).invert();
+
+      for (let i = 0; i < spokes.length; i++) {
+        spoke.copy(spokes[i]).applyQuaternion(inverse);
+        const x = center + spoke.x;
+        const y = center - spoke.y;
+
+        // The label sits past the tip, further out along the same direction on
+        // screen. A vector pointing straight at the viewer has no direction on
+        // screen, and its label stays at the tip.
+        const onScreen = Math.hypot(spoke.x, spoke.y);
+        const offset = onScreen > 1e-6 ? DIAL_LABEL_OFFSET / onScreen : 0;
+
+        const line = lineRefs.current[i];
+        if (line) {
+          line.setAttribute("x2", String(x));
+          line.setAttribute("y2", String(y));
+        }
+        const label = labelRefs.current[i];
+        if (label) {
+          label.setAttribute("x", String(x + offset * spoke.x));
+          label.setAttribute("y", String(y - offset * spoke.y));
+        }
+      }
+    };
+
+    link.draw = draw;
+    // The camera may not move again -- a new prim while the view is left
+    // alone -- so start from the orientation already reported.
+    draw(link.quaternion);
+
+    return () => {
+      link.draw = null;
+    };
+  }, [spokes, link]);
+
+  const center = DIAL_SIZE / 2;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        // Clear of the gizmo, and centered on it.
+        right: GIZMO_MARGIN + GIZMO_RADIUS + DIAL_GAP,
+        bottom: GIZMO_MARGIN - DIAL_SIZE / 2,
+        width: DIAL_SIZE,
+        height: DIAL_SIZE,
+        // The view is dragged to rotate, and the dial is in the way of that.
+        pointerEvents: "none",
+        userSelect: "none",
+      }}
+    >
+      <svg width={DIAL_SIZE} height={DIAL_SIZE}>
+        {/* The extent the longest vector reaches, so a spoke can be seen to
+            be foreshortened rather than short. */}
+        <circle
+          cx={center}
+          cy={center}
+          r={DIAL_RADIUS}
+          fill="none"
+          stroke={CELL_COLOR}
+          strokeOpacity={0.3}
+        />
+        {spokes.map((_, i) => (
+          <g key={i}>
+            <line
+              ref={(node) => {
+                lineRefs.current[i] = node;
+              }}
+              x1={center}
+              y1={center}
+              x2={center}
+              y2={center}
+              stroke={LATTICE_VECTOR_COLORS[i]}
+              strokeWidth={2}
+              strokeLinecap="round"
+            />
+            <text
+              ref={(node) => {
+                labelRefs.current[i] = node;
+              }}
+              x={center}
+              y={center}
+              fill={LATTICE_VECTOR_COLORS[i]}
+              fontSize={12}
+              fontWeight={600}
+              textAnchor="middle"
+              dominantBaseline="central"
+            >
+              {labels[i]}
+            </text>
+          </g>
+        ))}
+      </svg>
+    </div>
   );
 }
 
@@ -728,6 +964,12 @@ export interface PrimStructureViewProps {
   // Unit cells to draw along a, b, and c.
   repeats?: [number, number, number];
 
+  // Which cell edges to draw.
+  cellLines?: PrimCellLines;
+
+  // Where the labeled lattice vectors a, b, c are shown.
+  latticeVectors?: PrimLatticeVectors;
+
   colorBy?: PrimColorBy;
 
   // Sites to highlight; null highlights every site.
@@ -767,6 +1009,8 @@ export interface PrimStructureViewProps {
 export function PrimStructureView({
   geometry,
   repeats = [1, 1, 1],
+  cellLines = "all",
+  latticeVectors = "origin",
   colorBy = "default_occ",
   highlight = null,
   projection = "single-point",
@@ -781,6 +1025,12 @@ export function PrimStructureView({
   const controlsRef = useRef<any>(null);
   const [resetToken, setResetToken] = useState(0);
   const [hovered, setHovered] = useState<number | null>(null);
+
+  // How the a, b, c dial is told which way the camera is facing.
+  const orientationLink = useMemo<OrientationLink>(
+    () => ({quaternion: new THREE.Quaternion(), draw: null}),
+    [],
+  );
 
   // The view, as the user last left it. Recorded at the end of an interaction
   // rather than continuously, so it only ever holds a view the user chose --
@@ -879,7 +1129,15 @@ export function PrimStructureView({
         {highlight === null ? "" : `, ${n_highlighted} highlighted`}
         {`)`}
       </div>
-      <div style={{height, width: "100%", border: "1px solid #dddddd"}}>
+      {/* Positioned, so the a, b, c dial can be laid over the canvas. */}
+      <div
+        style={{
+          position: "relative",
+          height,
+          width: "100%",
+          border: "1px solid #dddddd",
+        }}
+      >
         {/* Drawn only when something changes: a prim sits still most of the
             time, and redrawing a large block sixty times a second to show the
             same picture is the view's largest cost when nothing is happening.
@@ -897,8 +1155,16 @@ export function PrimStructureView({
           <directionalLight position={[0.6, -1.0, 0.8]} intensity={1.6}/>
           <directionalLight position={[-0.5, 0.8, -0.4]} intensity={0.5}/>
 
-          <CellEdges geometry={geometry} repeats={repeats}/>
-          <LatticeVectors geometry={geometry}/>
+          <CellEdges
+            geometry={geometry}
+            repeats={repeats}
+            cellLines={cellLines}
+            skipOriginEdges={latticeVectors === "origin"}
+          />
+          {latticeVectors === "origin" && <LatticeVectors geometry={geometry}/>}
+          {latticeVectors === "cartesian" && (
+            <ReportCameraOrientation link={orientationLink}/>
+          )}
           <Sites
             siteDraw={siteDraw}
             drawn={drawn}
@@ -973,10 +1239,16 @@ export function PrimStructureView({
             controlsRef={controlsRef}
             viewRef={viewRef}
           />
-          <GizmoHelper alignment="bottom-right" margin={[60, 60]}>
+          <GizmoHelper
+            alignment="bottom-right"
+            margin={[GIZMO_MARGIN, GIZMO_MARGIN]}
+          >
             <GizmoViewport labelColor="white" axisHeadScale={1}/>
           </GizmoHelper>
         </Canvas>
+        {latticeVectors === "cartesian" && (
+          <LatticeAxesDial geometry={geometry} link={orientationLink}/>
+        )}
       </div>
       <div style={{marginTop: 6}}>
         {/* Bumping the token changes the fit key, which is what starts the
