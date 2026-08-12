@@ -16,6 +16,7 @@ interface ProjectSidebarProps {
 
 const sidebar_items = [
   {text: 'Prim', url: (project_id: string) => `/project/${project_id}/prim/vis`},
+  {text: 'Prim (react)', url: (project_id: string) => `/project/${project_id}/prim/react/vis`},
   // {text: 'References', url: (project_id: string) => `/project/${project_id}/ref/vis`},
   // {text: 'Order Parameters', url: (project_id: string) => `/project/${project_id}/order/vis`},
   {text: 'Enumerations', url: (project_id: string) => `/project/${project_id}/enum/vis`},

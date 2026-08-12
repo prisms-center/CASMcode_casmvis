@@ -3,6 +3,7 @@ import NotFound from './components/NotFound';
 import Home from './home';
 import ProjectHomePage from "./project/HomePage";
 import ProjectPrimVisPage from "./project/ProjectPrimVisPage";
+import ProjectPrimVisReactPage from "./project/ProjectPrimVisReactPage";
 import ProjectEnumVisPage from "./project/ProjectEnumVisPage";
 import ProjectTwinfinderVisPage from "./project/ProjectTwinfinderVisPage";
 import ProjectPlaceholderPage from "./project/ProjectPlaceholderPage";
@@ -21,6 +22,7 @@ function App() {
         <Route path="/" element={<Home/>}/>
         <Route path="/project" element={<ProjectHomePage/>}/>
         <Route path="/project/:proj_id/prim/vis" element={<ProjectPrimVisPage/>}/>
+        <Route path="/project/:proj_id/prim/react/vis" element={<ProjectPrimVisReactPage/>}/>
         <Route path="/project/:proj_id/ref/vis" element={<ProjectPlaceholderPage current_page={"References"}/>}/>
         <Route path="/project/:proj_id/order/vis"
                element={<ProjectPlaceholderPage current_page={"Order Parameters"}/>}/>
