@@ -15,6 +15,10 @@
 
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
 
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Typography from "@mui/material/Typography";
+
 import {Canvas, ThreeEvent, useFrame, useThree} from "@react-three/fiber";
 import {
   GizmoHelper,
@@ -1186,16 +1190,18 @@ export function PrimStructureView({
 
   if (!geometry) {
     return (
-      <div
-        style={{
+      <Box
+        sx={{
           height,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
         }}
       >
-        No prim.
-      </div>
+        <Typography variant="body2" color="text.secondary">
+          No prim.
+        </Typography>
+      </Box>
     );
   }
 
@@ -1212,13 +1218,17 @@ export function PrimStructureView({
 
   return (
     <div style={{marginLeft: gutter, marginRight: gutter}}>
-      <div style={{fontSize: 13, marginBottom: 4}}>
+      <Typography
+        variant="body2"
+        color="text.secondary"
+        sx={{marginBottom: 0.5}}
+      >
         {`${geometry.sites.length} basis site(s) in `}
         {`${repeats[0]}x${repeats[1]}x${repeats[2]} unit cell(s) `}
         {`(${drawn.length} site(s) drawn`}
         {highlight === null ? "" : `, ${n_highlighted} highlighted`}
         {`)`}
-      </div>
+      </Typography>
       {/* Positioned, so the a, b, c dial can be laid over the canvas. */}
       <div
         style={{
@@ -1342,16 +1352,24 @@ export function PrimStructureView({
           <LatticeAxesDial geometry={geometry} link={link}/>
         )}
       </div>
-      <div style={{marginTop: 6}}>
+      <Box
+        sx={{display: "flex", alignItems: "center", gap: 1.5, marginTop: 1}}
+      >
         {/* Bumping the token changes the fit key, which is what starts the
             view over rather than restoring it. */}
-        <button onClick={() => setResetToken((v) => v + 1)}>Reset view</button>
-        <span style={{fontSize: 12, marginLeft: 10, color: "#666666"}}>
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={() => setResetToken((v) => v + 1)}
+        >
+          Reset view
+        </Button>
+        <Typography variant="caption" color="text.secondary">
           {hoverEnabled
             ? "drag to rotate, scroll to zoom, hover a site for its data"
             : `drag to rotate, scroll to zoom, no hover above ${HOVER_LIMIT.toLocaleString()} sites`}
-        </span>
-      </div>
+        </Typography>
+      </Box>
     </div>
   );
 }
