@@ -17,6 +17,8 @@ import MenuItem from "@mui/material/MenuItem";
 import Select, {SelectChangeEvent} from "@mui/material/Select";
 import Slider from "@mui/material/Slider";
 import Snackbar from "@mui/material/Snackbar";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import {useColorScheme} from "@mui/material/styles";
@@ -38,7 +40,6 @@ import {
   siteAttributeValues,
 } from "../lib/primGeometry";
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
-import SettingsPanel from "../lib/SettingsPanel";
 import {ViewAxes} from "../lib/viewAxes";
 import PrimStructureView, {
   CELL_LINES_LABELS,
@@ -77,6 +78,39 @@ const COLOR_BY: PrimColorBy = "default_chemical_name";
 // judge -- the view reports how many sites it is drawing.
 const MIN_REPEAT = 1;
 
+// The groups the settings are divided into, in the order they are shown.
+const SETTINGS_TABS = [
+  {value: "markers", label: "Markers"},
+  {value: "supercell", label: "Supercell"},
+  {value: "view", label: "View options"},
+  {value: "highlighting", label: "Highlighting"},
+  {value: "axes", label: "Projection axes"},
+];
+
+// The settings of one tab.
+//
+// Hidden rather than left out while another tab is showing, so that what has
+// been typed into it is still there on the way back.
+function TabPanel({
+  value,
+  active,
+  children,
+}: {
+  value: string;
+  active: string | false;
+  children: React.ReactNode;
+}) {
+  return (
+    <Box
+      role="tabpanel"
+      hidden={value !== active}
+      sx={{paddingTop: 2, paddingBottom: 1}}
+    >
+      {children}
+    </Box>
+  );
+}
+
 function ProjectPrimVisReactPageImpl() {
   useColorScheme();
   const navigate = useNavigate();
@@ -110,6 +144,12 @@ function ProjectPrimVisReactPageImpl() {
   const [cellLines, setCellLines] = useState<PrimCellLines>("all");
   const [latticeVectors, setLatticeVectors] =
     useState<PrimLatticeVectors>("origin");
+
+  // Which group of settings is showing, if any: clicking the open tab closes
+  // it again, leaving only the strip itself above the view.
+  const [tab, setTab] = useState<string | false>(false);
+  const toggleTab = (value: string) =>
+    setTab((current) => (current === value ? false : value));
 
   // Aiming the view: the axes last asked for, and how the projection axes
   // panel is told which axes the view is looking along now.
@@ -254,7 +294,27 @@ function ProjectPrimVisReactPageImpl() {
         Prim
       </Typography>
 
-      <SettingsPanel title="Markers">
+      {/* The settings, as a strip of tabs rather than a stack of panels: only
+          the group being used takes any room, and what it costs does not
+          depend on how many groups there are. Clicking the open tab closes
+          it, which gives the view the whole page. */}
+      <Box sx={{borderBottom: 1, borderColor: "divider"}}>
+        {/* Selection is handled by each tab's own click, not by `onChange`:
+            both fire for a click, and the toggle below would then see the
+            selection `onChange` had just made and undo it. */}
+        <Tabs value={tab} variant="scrollable" scrollButtons="auto">
+          {SETTINGS_TABS.map(({value, label}) => (
+            <Tab
+              key={value}
+              value={value}
+              label={label}
+              onClick={() => toggleTab(value)}
+            />
+          ))}
+        </Tabs>
+      </Box>
+
+      <TabPanel value="markers" active={tab}>
         <Box sx={{display: "flex", gap: 4, flexWrap: "wrap"}}>
           <Box sx={{width: 220}}>
             <Typography variant="caption" color="text.secondary">
@@ -289,10 +349,10 @@ function ProjectPrimVisReactPageImpl() {
             />
           </Box>
         </Box>
-      </SettingsPanel>
+      </TabPanel>
 
       {/* The block of cells drawn: `diag(a, b, c) * m` of them. */}
-      <SettingsPanel title="Supercell">
+      <TabPanel value="supercell" active={tab}>
         <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
           {["a", "b", "c"].map((label, index) => (
             <TextField
@@ -322,10 +382,10 @@ function ProjectPrimVisReactPageImpl() {
             sx={{width: 100}}
           />
         </Box>
-      </SettingsPanel>
+      </TabPanel>
 
       {/* How the prim is drawn, rather than what is picked out in it. */}
-      <SettingsPanel title="View options">
+      <TabPanel value="view" active={tab}>
         <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
           <FormControl sx={{minWidth: 180}} size="small">
             <InputLabel id="prim-projection-label">Projection</InputLabel>
@@ -383,9 +443,9 @@ function ProjectPrimVisReactPageImpl() {
             </Select>
           </FormControl>
         </Box>
-      </SettingsPanel>
+      </TabPanel>
 
-      <SettingsPanel title="Highlighting">
+      <TabPanel value="highlighting" active={tab}>
         <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
           <FormControl sx={{minWidth: 240}} size="small" disabled={!geometry}>
             <InputLabel id="prim-highlight-label">Highlight</InputLabel>
@@ -426,13 +486,16 @@ function ProjectPrimVisReactPageImpl() {
             </Select>
           </FormControl>
         </Box>
-      </SettingsPanel>
+      </TabPanel>
 
-      <ProjectionAxesControl
-        geometry={geometry}
-        link={orientationLink}
-        onApply={setViewAxes}
-      />
+      <TabPanel value="axes" active={tab}>
+        <ProjectionAxesControl
+          geometry={geometry}
+          visible={tab === "axes"}
+          link={orientationLink}
+          onApply={setViewAxes}
+        />
+      </TabPanel>
 
       {error && (
         <Alert severity="error" sx={{marginBottom: 2}}>

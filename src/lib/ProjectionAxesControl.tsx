@@ -24,8 +24,6 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import * as THREE from "three";
 
-import SettingsPanel from "./SettingsPanel";
-
 import {
   CameraOrientationLink,
   subscribeToCameraOrientation,
@@ -132,6 +130,11 @@ function Cell({
 export interface ProjectionAxesControlProps {
   geometry: PrimGeometryData | null;
 
+  // Whether the control can be seen. It is kept mounted while it cannot --
+  // so that a typed but unapplied set of axes survives a look at something
+  // else -- but there is no point following the camera into a hidden readout.
+  visible?: boolean;
+
   // Where the view publishes the axes it is looking along.
   link: CameraOrientationLink;
 
@@ -142,10 +145,10 @@ export interface ProjectionAxesControlProps {
 
 export function ProjectionAxesControl({
   geometry,
+  visible = true,
   link,
   onApply,
 }: ProjectionAxesControlProps) {
-  const [expanded, setExpanded] = useState(false);
   const [mode, setMode] = useState<ViewAxesMode>("cart");
   const [order, setOrder] = useState<ViewAxesOrder>("b1, b2");
   const [input, setInput] = useState<AxesInput>(emptyInput);
@@ -213,7 +216,7 @@ export function ProjectionAxesControl({
   const angleRefs = useRef<(HTMLSpanElement | null)[]>([null, null, null]);
 
   useEffect(() => {
-    if (!expanded || L_inv === null) {
+    if (!visible || L_inv === null) {
       return;
     }
     const draw = (quaternion: THREE.Quaternion) => {
@@ -244,7 +247,7 @@ export function ProjectionAxesControl({
       }
     };
     return subscribeToCameraOrientation(link, draw);
-  }, [expanded, link, mode, size, L_inv, candidates]);
+  }, [visible, link, mode, size, L_inv, candidates]);
 
   // -- The axes to set --
   //
@@ -270,12 +273,12 @@ export function ProjectionAxesControl({
   };
 
   useEffect(() => {
-    if (!expanded) {
+    if (!visible) {
       return;
     }
     fill(viewAxesFromCamera(link.quaternion));
     setError(null);
-  }, [expanded, mode, order, geometry, link]);
+  }, [visible, mode, order, geometry, link]);
 
   // The same, from indices already worked out rather than from axes.
   const fillIndices = (byAxis: [number, number[]][]) => {
@@ -385,7 +388,7 @@ export function ProjectionAxesControl({
   };
 
   return (
-    <SettingsPanel title="Projection axes" onExpandedChange={setExpanded}>
+    <>
       <Box
         sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}
       >
@@ -655,7 +658,7 @@ export function ProjectionAxesControl({
           b3, the view turns in the plane of the screen.
         </Typography>
       </Box>
-    </SettingsPanel>
+    </>
   );
 }
 
