@@ -107,7 +107,55 @@ function getDesignTokens(mode: string) {
         '"Segoe UI Emoji"',
         '"Segoe UI Symbol"',
       ].join(','),
-      fontSize: 14,
+      // One step down from the Material default of 14, which scales every
+      // variant by 13/14: labels and buttons land at 13px and captions at
+      // 11px. Further than that and the captions -- of which this interface
+      // has many -- fall below what is comfortable to read.
+      fontSize: 13,
+    },
+    components: {
+      // The settings of a view are many and are read at a glance, so the
+      // controls are drawn tight: most of what a default MUI control spends
+      // is padding rather than type, and tightening it costs no legibility.
+      MuiButton: {
+        defaultProps: {size: 'small'},
+      },
+      MuiTextField: {
+        defaultProps: {size: 'small'},
+      },
+      MuiFormControl: {
+        defaultProps: {size: 'small'},
+      },
+      MuiOutlinedInput: {
+        styleOverrides: {
+          inputSizeSmall: {
+            paddingTop: '5.5px',
+            paddingBottom: '5.5px',
+          },
+        },
+      },
+      MuiAccordionSummary: {
+        styleOverrides: {
+          root: {
+            minHeight: 40,
+            '&.Mui-expanded': {minHeight: 40},
+          },
+          content: {
+            margin: '8px 0',
+            '&.Mui-expanded': {margin: '8px 0'},
+          },
+        },
+      },
+      MuiAccordionDetails: {
+        styleOverrides: {
+          root: {padding: '4px 12px 12px'},
+        },
+      },
+      MuiListItemButton: {
+        styleOverrides: {
+          root: {paddingTop: 6, paddingBottom: 6},
+        },
+      },
     },
   };
 }
