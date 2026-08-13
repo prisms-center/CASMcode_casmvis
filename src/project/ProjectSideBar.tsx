@@ -1,10 +1,14 @@
 import {Link as RouterLink} from 'react-router-dom';
 
 import Box from '@mui/material/Box';
+import Divider from '@mui/material/Divider';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
+
+import BrandBlock from './BrandBlock';
+import {PEEK_PX, REVEAL_ELEVATION, SIDEBAR_WIDTH, useChrome} from './chrome';
 
 // import Link from '@mui/material/Link';
 
@@ -28,19 +32,59 @@ const sidebar_items = [
   // {text: 'Monte Carlo', url: (project_id: string) => `/project/${project_id}/monte/vis`}
 ]
 
+// The list of a project's pages, down the left of the window.
+//
+// Away until the pointer is brought to the left edge, so that a page has the
+// width it would otherwise take. The corner logo stays behind: the wordmark
+// and the links slide out from under it, and slide back beneath it.
 export default function ProjectSidebar(props: ProjectSidebarProps) {
 
-  const {toolbarHeight, current_page} = props;
-  return (
-    <Box
-      height='100vh'
-      flexShrink={0}
-    >
+  const {current_page} = props;
+  const {sidebar} = useChrome();
 
+  return (
+    <>
+      {/* The sidebar tucked just off the left, below the logo. */}
       <Box
         sx={{
-          minHeight: toolbarHeight + 20
-        }}/>
+          position: 'fixed',
+          top: 0,
+          bottom: 0,
+          left: 0,
+          width: PEEK_PX,
+          backgroundColor: 'background.navbar',
+          zIndex: (theme) => theme.zIndex.appBar - 2,
+        }}
+      />
+
+      <Box
+        ref={sidebar.panelRef}
+        sx={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          bottom: 0,
+          width: SIDEBAR_WIDTH,
+          backgroundColor: 'background.default',
+          // The same lift the bar has: what hides and reveals itself casts a
+          // shadow, so it reads as having come from the edge.
+          boxShadow: (theme) => theme.shadows[REVEAL_ELEVATION],
+          overflowY: 'auto',
+          transform: sidebar.shown ? 'none' : 'translateX(-100%)',
+          transition: (theme) =>
+            theme.transitions.create('transform', {
+              duration: theme.transitions.duration.shorter,
+            }),
+          '&:hover, &:focus-within': {
+            transform: 'none',
+          },
+          // Under the bar, which stands over it when both are out.
+          zIndex: (theme) => theme.zIndex.appBar - 1,
+        }}
+      >
+        <BrandBlock/>
+        <Divider/>
+
       <List>
         {sidebar_items.map(({text, url}) => (
           <RouterLink
@@ -83,6 +127,7 @@ export default function ProjectSidebar(props: ProjectSidebarProps) {
           </RouterLink>
         ))}
       </List>
-    </Box>
+      </Box>
+    </>
   );
 };
