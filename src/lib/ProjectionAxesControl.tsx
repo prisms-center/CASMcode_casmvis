@@ -73,31 +73,46 @@ function formatInput(x: number): string {
   return Number.isInteger(x) ? String(x) : String(Number(x.toFixed(4)));
 }
 
-// The axes are laid out as a table, one row per axis, so that b1 as it is,
-// b1 as it could be, and b1 as it is being typed all sit on one line. Every
-// column is a fixed width, in pixels, so the headings stand over what they
-// name however many indices the mode takes.
-const LABEL_WIDTH = 32;
-const CELL_WIDTH = 72;
-const NEARBY_CELL_WIDTH = 52;
-const ANGLE_WIDTH = 52;
+// Widths in pixels, chosen to fit four indices across a rail: an axis is a
+// row of cells, and the rows line up under one another within a section.
+const LABEL_WIDTH = 26;
+const CELL_WIDTH = 62;
+const NEARBY_CELL_WIDTH = 40;
+const ANGLE_WIDTH = 44;
 // Wide enough for a negative index with four decimals, which is what an axis
 // that cannot be reduced to whole indices is written back as. A number field
 // spends about 17px of that on its stepper arrows.
-const INPUT_WIDTH = 116;
-const CELL_GAP = 8;
+const INPUT_WIDTH = 112;
+const CELL_GAP = 6;
+const MAX_INDEX_WIDTH = 100;
 
-// Between the three sections, which want telling apart at a glance rather
-// than reading as one long row of numbers.
-const SECTION_GAP = 36;
-
-// The nearby section carries its index limit in the heading, so it is at
-// least wide enough for that.
-const NEARBY_MIN_WIDTH = 250;
-const MAX_INDEX_WIDTH = 104;
-
-function groupWidth(count: number, cell: number): number {
-  return count * cell + (count - 1) * CELL_GAP;
+// One titled block of the control, with an optional widget in its heading.
+function Section({
+  title,
+  action,
+  children,
+}: {
+  title: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 0.5,
+        // Room above for the floating label of a field in the heading.
+        marginTop: 2.5,
+      }}
+    >
+      <Box sx={{display: "flex", alignItems: "center", gap: 1, marginBottom: 0.5}}>
+        <Typography variant="subtitle2">{title}</Typography>
+        {action}
+      </Box>
+      {children}
+    </Box>
+  );
 }
 
 // A number written into the DOM as the view turns, rather than rendered.
@@ -120,7 +135,9 @@ function Cell({
         width,
         textAlign: "right",
         fontFamily: "monospace",
-        fontSize: 13,
+        // A step down with the rest of the interface; still the largest of
+        // the small sizes, since these are the numbers being read.
+        fontSize: 12,
         opacity: dim ? 0.6 : 1,
       }}
     />
@@ -158,14 +175,6 @@ export function ProjectionAxesControl({
 
   const size = modeSize(mode);
   const priority = VIEW_AXES_ORDERS[order];
-
-  // The table's columns, which are as wide as the mode makes them.
-  const currentWidth = groupWidth(size, CELL_WIDTH);
-  const nearbyWidth = Math.max(
-    groupWidth(size, NEARBY_CELL_WIDTH) + CELL_GAP + ANGLE_WIDTH,
-    NEARBY_MIN_WIDTH,
-  );
-  const newWidth = groupWidth(size, INPUT_WIDTH);
 
   // How large an index the nearby axes may have. Held as text so the field
   // can be cleared and retyped, and read as a number within the limits.
@@ -389,10 +398,8 @@ export function ProjectionAxesControl({
 
   return (
     <>
-      <Box
-        sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}
-      >
-        <FormControl sx={{minWidth: 180}} size="small">
+      <Box sx={{display: "flex", flexDirection: "column", gap: 2}}>
+        <FormControl size="small" fullWidth={true}>
           <InputLabel id="prim-axes-mode-label">Mode</InputLabel>
           <Select
             labelId="prim-axes-mode-label"
@@ -410,7 +417,7 @@ export function ProjectionAxesControl({
           </Select>
         </FormControl>
 
-        <FormControl sx={{minWidth: 150}} size="small">
+        <FormControl size="small" fullWidth={true}>
           <InputLabel id="prim-axes-order-label">Axes to set</InputLabel>
           <Select
             labelId="prim-axes-order-label"
@@ -427,7 +434,6 @@ export function ProjectionAxesControl({
             ))}
           </Select>
         </FormControl>
-
       </Box>
 
       <Typography
@@ -444,184 +450,129 @@ export function ProjectionAxesControl({
         </Alert>
       )}
 
-      {/* One row per axis, so that each is read across: where it points now,
-          the nearest direction with whole indices and how far off that is,
-          and the box it is typed into. Scrolls sideways rather than
-          wrapping, which would break the rows apart. */}
-      {/* `overflow-x` other than visible makes the cross axis clip too, and
-          the floating label of the field in the heading stands above it, so
-          the scrolling box is given room for it. */}
-      <Box sx={{marginTop: 2, paddingTop: "10px", overflowX: "auto"}}>
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: `${SECTION_GAP}px`,
-            minWidth: "fit-content",
-            marginBottom: 1,
-          }}
-        >
-          <Box sx={{width: LABEL_WIDTH}}/>
-          <Typography variant="subtitle2" sx={{width: currentWidth}}>
-            Current axes
-          </Typography>
-          <Box
-            sx={{
-              width: nearbyWidth,
-              display: "flex",
-              alignItems: "center",
-              gap: 1,
-            }}
-          >
-            <Typography variant="subtitle2">Nearby axes</Typography>
-            <TextField
-              label="Max index"
-              type="number"
-              size="small"
-              value={maxIndexText}
-              onChange={(event) => setMaxIndexText(event.target.value)}
-              inputProps={{min: MAX_INDEX_MIN, max: MAX_INDEX_LIMIT, step: 1}}
-              sx={{width: MAX_INDEX_WIDTH}}
+      {/* The three sections stack down the rail rather than sitting side by
+          side: one axis per row within each, so b1, b2, b3 still line up
+          under one another, but the rail is too narrow to put where an axis
+          points, where it could point, and what is typed for it on one line. */}
+      <Section title="Current axes">
+        {[1, 2, 3].map((axis) => (
+          <Box key={axis} sx={{display: "flex", alignItems: "center", gap: `${CELL_GAP}px`}}>
+            <Typography variant="body2" sx={{width: LABEL_WIDTH, fontWeight: 600}}>
+              {`b${axis}`}
+            </Typography>
+            {Array.from({length: size}, (_unused, i) => (
+              <Cell
+                key={i}
+                width={CELL_WIDTH}
+                innerRef={(node) => {
+                  currentRefs.current[axis - 1][i] = node;
+                }}
+              />
+            ))}
+          </Box>
+        ))}
+      </Section>
+
+      <Section
+        title="Nearby axes"
+        action={
+          <TextField
+            label="Max index"
+            type="number"
+            size="small"
+            value={maxIndexText}
+            onChange={(event) => setMaxIndexText(event.target.value)}
+            inputProps={{min: MAX_INDEX_MIN, max: MAX_INDEX_LIMIT, step: 1}}
+            sx={{width: MAX_INDEX_WIDTH}}
+          />
+        }
+      >
+        {[1, 2, 3].map((axis) => (
+          <Box key={axis} sx={{display: "flex", alignItems: "center", gap: `${CELL_GAP}px`}}>
+            <Typography variant="body2" sx={{width: LABEL_WIDTH, fontWeight: 600}}>
+              {`b${axis}`}
+            </Typography>
+            {Array.from({length: size}, (_unused, i) => (
+              <Cell
+                key={i}
+                width={NEARBY_CELL_WIDTH}
+                innerRef={(node) => {
+                  nearbyRefs.current[axis - 1][i] = node;
+                }}
+              />
+            ))}
+            <Cell
+              width={ANGLE_WIDTH}
+              dim={true}
+              innerRef={(node) => {
+                angleRefs.current[axis - 1] = node;
+              }}
             />
           </Box>
-          <Typography variant="subtitle2" sx={{width: newWidth}}>
-            New axes
-          </Typography>
-        </Box>
+        ))}
+        <Button
+          variant="contained"
+          onClick={snap}
+          disabled={geometry === null || L === null}
+          sx={{marginTop: 1, alignSelf: "flex-start"}}
+        >
+          Snap view
+        </Button>
+        <Typography variant="caption" color="text.secondary">
+          The nearest direction with whole indices to each axis on its own, and
+          how far away it is. Snapping sets the two axes named above and
+          squares up the third.
+        </Typography>
+      </Section>
 
-        {[1, 2, 3].map((axis) => {
-          const isSet = axis === priority[0] || axis === priority[1];
-          return (
+      <Section title="New axes">
+        {[priority[0], priority[1]].map((axis) => (
+          <Box
+            key={axis}
+            sx={{display: "flex", gap: `${CELL_GAP}px`, alignItems: "flex-start"}}
+          >
+            <Typography
+              variant="body2"
+              // Beside the first row of fields rather than centered on all of
+              // them, which for two rows leaves the label against the second.
+              sx={{width: LABEL_WIDTH, fontWeight: 600, marginTop: "10px"}}
+            >
+              {`b${axis}`}
+            </Typography>
+            {/* Two to a row: four indices do not fit across the rail. */}
             <Box
-              key={axis}
               sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: `${SECTION_GAP}px`,
-                minWidth: "fit-content",
-                // Room for the input fields, so the rows are evenly spaced
-                // whether or not this one has any.
-                height: 52,
+                display: "grid",
+                gridTemplateColumns: `repeat(2, ${INPUT_WIDTH}px)`,
+                gap: `${CELL_GAP}px`,
               }}
             >
-              <Typography
-                variant="body2"
-                sx={{width: LABEL_WIDTH, fontWeight: 600}}
-              >
-                {`b${axis}`}
-              </Typography>
-
-              <Box sx={{display: "flex", gap: `${CELL_GAP}px`, width: currentWidth}}>
-                {Array.from({length: size}, (_unused, i) => (
-                  <Cell
-                    key={i}
-                    width={CELL_WIDTH}
-                    innerRef={(node) => {
-                      currentRefs.current[axis - 1][i] = node;
-                    }}
-                  />
-                ))}
-              </Box>
-
-              <Box sx={{display: "flex", gap: `${CELL_GAP}px`, width: nearbyWidth}}>
-                {Array.from({length: size}, (_unused, i) => (
-                  <Cell
-                    key={i}
-                    width={NEARBY_CELL_WIDTH}
-                    innerRef={(node) => {
-                      nearbyRefs.current[axis - 1][i] = node;
-                    }}
-                  />
-                ))}
-                <Cell
-                  width={ANGLE_WIDTH}
-                  dim={true}
-                  innerRef={(node) => {
-                    angleRefs.current[axis - 1] = node;
-                  }}
+              {Array.from({length: size}, (_unused, i) => (
+                <TextField
+                  key={i}
+                  label={`b${axis}${i + 1}`}
+                  type="number"
+                  size="small"
+                  value={input[mode][axis - 1][i] ?? "0"}
+                  onChange={(event) => setComponent(axis, i, event.target.value)}
+                  inputProps={{step: mode === "cart" ? 0.1 : 1}}
                 />
-              </Box>
-
-              <Box sx={{display: "flex", gap: `${CELL_GAP}px`, width: newWidth}}>
-                {isSet ? (
-                  Array.from({length: size}, (_unused, i) => (
-                    <TextField
-                      key={i}
-                      label={`b${axis}${i + 1}`}
-                      type="number"
-                      size="small"
-                      value={input[mode][axis - 1][i] ?? "0"}
-                      onChange={(event) =>
-                        setComponent(axis, i, event.target.value)
-                      }
-                      inputProps={{step: mode === "cart" ? 0.1 : 1}}
-                      sx={{width: INPUT_WIDTH}}
-                    />
-                  ))
-                ) : (
-                  <Typography variant="caption" color="text.secondary">
-                    set by the other two
-                  </Typography>
-                )}
-              </Box>
+              ))}
             </Box>
-          );
-        })}
-
-        {/* Each button under the section it acts on, and both in the same
-            style: neither is the lesser way to set the view. */}
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: `${SECTION_GAP}px`,
-            minWidth: "fit-content",
-            marginTop: 1,
-          }}
+          </Box>
+        ))}
+        <Button
+          variant="contained"
+          onClick={apply}
+          disabled={geometry === null || L_inv === null}
+          sx={{marginTop: 1, alignSelf: "flex-start"}}
         >
-          <Box sx={{width: LABEL_WIDTH + SECTION_GAP + currentWidth}}/>
-          <Box sx={{width: nearbyWidth}}>
-            <Button
-              variant="contained"
-              onClick={snap}
-              disabled={geometry === null || L === null}
-            >
-              Snap view
-            </Button>
-          </Box>
-          <Box sx={{width: newWidth}}>
-            <Button
-              variant="contained"
-              onClick={apply}
-              disabled={geometry === null || L_inv === null}
-            >
-              Update view
-            </Button>
-          </Box>
-        </Box>
-      </Box>
-
-      <Typography
-        variant="caption"
-        color="text.secondary"
-        sx={{display: "block", marginTop: 1}}
-      >
-        Nearby axes are the nearest direction with whole indices to each axis
-        on its own, and how far away it is. Snapping sets the two axes named
-        above and squares up the third.
-      </Typography>
+          Update view
+        </Button>
+      </Section>
 
       {/* Turning the view a step at a time, about its own axes. */}
-      <Box
-        sx={{
-          display: "flex",
-          gap: 2,
-          alignItems: "center",
-          marginTop: 2,
-          flexWrap: "wrap",
-        }}
-      >
-        <Typography variant="subtitle2">Rotate</Typography>
+      <Section title="Rotate">
         <TextField
           label="Angle (°)"
           type="number"
@@ -629,35 +580,36 @@ export function ProjectionAxesControl({
           value={angleText}
           onChange={(event) => setAngleText(event.target.value)}
           inputProps={{step: 1}}
-          sx={{width: 110}}
+          sx={{width: 110, marginBottom: 1}}
         />
-        {[1, 2, 3].map((about) => (
-          <Box
-            key={about}
-            sx={{display: "flex", alignItems: "center", gap: 0.5}}
-          >
-            <Typography variant="body2" sx={{fontWeight: 600, width: 24}}>
-              {`b${about}`}
-            </Typography>
-            {[-1, 1].map((sign) => (
-              <Button
-                key={sign}
-                variant="outlined"
-                size="small"
-                onClick={() => rotate(about, sign)}
-                disabled={geometry === null}
-                sx={{minWidth: 36, paddingX: 0}}
-              >
-                {sign < 0 ? "−" : "+"}
-              </Button>
-            ))}
-          </Box>
-        ))}
+        {/* All three on one line below the angle, rather than the first of
+            them stranded beside it. */}
+        <Box sx={{display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap"}}>
+          {[1, 2, 3].map((about) => (
+            <Box key={about} sx={{display: "flex", alignItems: "center", gap: 0.5}}>
+              <Typography variant="body2" sx={{fontWeight: 600, width: 24}}>
+                {`b${about}`}
+              </Typography>
+              {[-1, 1].map((sign) => (
+                <Button
+                  key={sign}
+                  variant="outlined"
+                  size="small"
+                  onClick={() => rotate(about, sign)}
+                  disabled={geometry === null}
+                  sx={{minWidth: 34, paddingX: 0}}
+                >
+                  {sign < 0 ? "−" : "+"}
+                </Button>
+              ))}
+            </Box>
+          ))}
+        </Box>
         <Typography variant="caption" color="text.secondary">
-          Right-handed about the axis named, which stays where it is: about
-          b3, the view turns in the plane of the screen.
+          Right-handed about the axis named, which stays where it is: about b3,
+          the view turns in the plane of the screen.
         </Typography>
-      </Box>
+      </Section>
     </>
   );
 }

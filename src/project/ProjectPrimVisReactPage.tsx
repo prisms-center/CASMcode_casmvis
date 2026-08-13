@@ -11,14 +11,13 @@ import {useNavigate, useParams} from "react-router-dom";
 
 import Alert, {AlertColor} from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Divider from "@mui/material/Divider";
 import FormControl from "@mui/material/FormControl";
 import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Select, {SelectChangeEvent} from "@mui/material/Select";
 import Slider from "@mui/material/Slider";
 import Snackbar from "@mui/material/Snackbar";
-import Tab from "@mui/material/Tab";
-import Tabs from "@mui/material/Tabs";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import {useColorScheme} from "@mui/material/styles";
@@ -40,6 +39,7 @@ import {
   siteAttributeValues,
 } from "../lib/primGeometry";
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
+import SettingsPanel from "../lib/SettingsPanel";
 import {ViewAxes} from "../lib/viewAxes";
 import PrimStructureView, {
   CELL_LINES_LABELS,
@@ -78,38 +78,9 @@ const COLOR_BY: PrimColorBy = "default_chemical_name";
 // judge -- the view reports how many sites it is drawing.
 const MIN_REPEAT = 1;
 
-// The groups the settings are divided into, in the order they are shown.
-const SETTINGS_TABS = [
-  {value: "markers", label: "Markers"},
-  {value: "supercell", label: "Supercell"},
-  {value: "view", label: "View options"},
-  {value: "highlighting", label: "Highlighting"},
-  {value: "axes", label: "Projection axes"},
-];
-
-// The settings of one tab.
-//
-// Hidden rather than left out while another tab is showing, so that what has
-// been typed into it is still there on the way back.
-function TabPanel({
-  value,
-  active,
-  children,
-}: {
-  value: string;
-  active: string | false;
-  children: React.ReactNode;
-}) {
-  return (
-    <Box
-      role="tabpanel"
-      hidden={value !== active}
-      sx={{paddingTop: 2, paddingBottom: 1}}
-    >
-      {children}
-    </Box>
-  );
-}
+// How wide the settings rail is. Enough for four Miller-Bravais indices
+// across, which is the widest thing in it.
+const RAIL_WIDTH = 372;
 
 function ProjectPrimVisReactPageImpl() {
   useColorScheme();
@@ -145,11 +116,9 @@ function ProjectPrimVisReactPageImpl() {
   const [latticeVectors, setLatticeVectors] =
     useState<PrimLatticeVectors>("origin");
 
-  // Which group of settings is showing, if any: clicking the open tab closes
-  // it again, leaving only the strip itself above the view.
-  const [tab, setTab] = useState<string | false>(false);
-  const toggleTab = (value: string) =>
-    setTab((current) => (current === value ? false : value));
+  // Whether the projection axes section is open, which is when its readouts
+  // are worth keeping up with the camera.
+  const [axesOpen, setAxesOpen] = useState(false);
 
   // Aiming the view: the axes last asked for, and how the projection axes
   // panel is told which axes the view is looking along now.
@@ -288,33 +257,30 @@ function ProjectPrimVisReactPageImpl() {
     repeats[2] * mult,
   ];
 
-  const main = (
-    <Box sx={{padding: 3}}>
-      <Typography variant="h5" gutterBottom>
-        Prim
+  // The settings, in a rail down the right-hand side: they cost the view
+  // width, which it has to spare, rather than height, which is what a tall
+  // block of cells wants. Scrolls on its own, so a long rail never pushes the
+  // view off the page.
+  const rail = (
+    <Box
+      sx={{
+        width: RAIL_WIDTH,
+        flexShrink: 0,
+        height: "100%",
+        overflowY: "auto",
+        borderLeft: 1,
+        borderColor: "divider",
+        paddingLeft: 2,
+      }}
+    >
+      {/* Titled, like the sidebar on the other side of the page, so the rail
+          reads as a panel rather than a stack of loose sections. */}
+      <Typography variant="subtitle2" sx={{paddingY: 1}}>
+        Settings
       </Typography>
+      <Divider sx={{marginBottom: 1}}/>
 
-      {/* The settings, as a strip of tabs rather than a stack of panels: only
-          the group being used takes any room, and what it costs does not
-          depend on how many groups there are. Clicking the open tab closes
-          it, which gives the view the whole page. */}
-      <Box sx={{borderBottom: 1, borderColor: "divider"}}>
-        {/* Selection is handled by each tab's own click, not by `onChange`:
-            both fire for a click, and the toggle below would then see the
-            selection `onChange` had just made and undo it. */}
-        <Tabs value={tab} variant="scrollable" scrollButtons="auto">
-          {SETTINGS_TABS.map(({value, label}) => (
-            <Tab
-              key={value}
-              value={value}
-              label={label}
-              onClick={() => toggleTab(value)}
-            />
-          ))}
-        </Tabs>
-      </Box>
-
-      <TabPanel value="markers" active={tab}>
+      <SettingsPanel title="Markers">
         <Box sx={{display: "flex", gap: 4, flexWrap: "wrap"}}>
           <Box sx={{width: 220}}>
             <Typography variant="caption" color="text.secondary">
@@ -349,10 +315,10 @@ function ProjectPrimVisReactPageImpl() {
             />
           </Box>
         </Box>
-      </TabPanel>
+      </SettingsPanel>
 
       {/* The block of cells drawn: `diag(a, b, c) * m` of them. */}
-      <TabPanel value="supercell" active={tab}>
+      <SettingsPanel title="Supercell">
         <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
           {["a", "b", "c"].map((label, index) => (
             <TextField
@@ -382,10 +348,10 @@ function ProjectPrimVisReactPageImpl() {
             sx={{width: 100}}
           />
         </Box>
-      </TabPanel>
+      </SettingsPanel>
 
       {/* How the prim is drawn, rather than what is picked out in it. */}
-      <TabPanel value="view" active={tab}>
+      <SettingsPanel title="View options">
         <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
           <FormControl sx={{minWidth: 180}} size="small">
             <InputLabel id="prim-projection-label">Projection</InputLabel>
@@ -443,9 +409,9 @@ function ProjectPrimVisReactPageImpl() {
             </Select>
           </FormControl>
         </Box>
-      </TabPanel>
+      </SettingsPanel>
 
-      <TabPanel value="highlighting" active={tab}>
+      <SettingsPanel title="Highlighting">
         <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
           <FormControl sx={{minWidth: 240}} size="small" disabled={!geometry}>
             <InputLabel id="prim-highlight-label">Highlight</InputLabel>
@@ -486,57 +452,73 @@ function ProjectPrimVisReactPageImpl() {
             </Select>
           </FormControl>
         </Box>
-      </TabPanel>
+      </SettingsPanel>
 
-      <TabPanel value="axes" active={tab}>
+      <SettingsPanel title="Projection axes" onExpandedChange={setAxesOpen}>
         <ProjectionAxesControl
           geometry={geometry}
-          visible={tab === "axes"}
+          visible={axesOpen}
           link={orientationLink}
           onApply={setViewAxes}
         />
-      </TabPanel>
+      </SettingsPanel>
+    </Box>
+  );
 
-      {error && (
-        <Alert severity="error" sx={{marginBottom: 2}}>
-          {error}
-        </Alert>
-      )}
-      {loading && (
-        <Typography variant="body2" sx={{marginBottom: 1}}>
-          Loading…
-        </Typography>
-      )}
-
-      <PrimStructureView
-        geometry={geometry}
-        repeats={drawnRepeats}
-        cellLines={cellLines}
-        latticeVectors={latticeVectors}
-        colorBy={COLOR_BY}
-        highlight={highlight}
-        projection={projection}
-        markerScale={markerScale}
-        unhighlightedScale={unhighlightedScale}
-        height={560}
-        viewAxes={viewAxes}
-        orientationLink={orientationLink}
-      />
-
-      {geometry && (
-        <Typography variant="body2" sx={{marginTop: 1, color: "text.secondary"}}>
-          {`${geometry.sites.length} basis site(s), `}
-          {`${new Set(geometry.sites.map((site) => site.site_name)).size} `}
-          {`asymmetric unit(s), species: ${Object.keys(geometry.species).join(", ")}`}
-        </Typography>
-      )}
-
-      <Typography
-        variant="body2"
-        sx={{marginTop: 2, fontStyle: "italic", color: "text.secondary"}}
+  const main = (
+    <Box sx={{display: "flex", height: "100vh", overflow: "hidden"}}>
+      <Box
+        sx={{
+          flex: 1,
+          minWidth: 0,
+          overflowY: "auto",
+          padding: 2,
+        }}
       >
-        {VIEW_CAPTION}
-      </Typography>
+        {error && (
+          <Alert severity="error" sx={{marginBottom: 2}}>
+            {error}
+          </Alert>
+        )}
+        {loading && (
+          <Typography variant="body2" sx={{marginBottom: 1}}>
+            Loading…
+          </Typography>
+        )}
+
+        <PrimStructureView
+          geometry={geometry}
+          repeats={drawnRepeats}
+          cellLines={cellLines}
+          latticeVectors={latticeVectors}
+          colorBy={COLOR_BY}
+          highlight={highlight}
+          projection={projection}
+          markerScale={markerScale}
+          unhighlightedScale={unhighlightedScale}
+          height={620}
+          gutter={0}
+          viewAxes={viewAxes}
+          orientationLink={orientationLink}
+        />
+
+        {geometry && (
+          <Typography variant="body2" sx={{marginTop: 1, color: "text.secondary"}}>
+            {`${geometry.sites.length} basis site(s), `}
+            {`${new Set(geometry.sites.map((site) => site.site_name)).size} `}
+            {`asymmetric unit(s), species: ${Object.keys(geometry.species).join(", ")}`}
+          </Typography>
+        )}
+
+        <Typography
+          variant="body2"
+          sx={{marginTop: 2, fontStyle: "italic", color: "text.secondary"}}
+        >
+          {VIEW_CAPTION}
+        </Typography>
+      </Box>
+
+      {rail}
     </Box>
   );
 
