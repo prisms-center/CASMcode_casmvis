@@ -1,43 +1,60 @@
-// The landing-page intro: a machine taking the CASM wordmark over, converting
-// the printed logo's Helvetica type to the site's Roboto Mono.
+// The landing-page intro: a terminal writing the CASM wordmark.
+//
+// The lattice is there from the start. A block cursor waits in the first
+// character cell, blinking; "CASM" is typed into it; then the signal drops and
+// a takeover sweep crosses the mark, writing the tagline as it goes.
 //
 // Everything here is pure -- given a play's seed and a time in milliseconds it
 // says what should be on screen -- so the choreography can be read, tuned and
 // tested without a browser. `CasmWordmark` is what turns the answers into SVG.
 //
-// The sweep is the whole schedule. A takeover edge crosses the wordmark left
-// to right and a character converts when the edge reaches it, so nothing here
-// needs a per-character timetable: the tagline starts converting before "CASM"
-// does, and both finish together, because that is where the two lines sit.
+// The type is the site's Roboto Mono throughout. Nothing converts from the
+// printed logo's Helvetica; the wordmark is not there to be changed, it is
+// there to be written.
 
-// The beats, in milliseconds from the start of a play.
+// The beats, in milliseconds from the start of a play. The typing figures
+// assume the four characters of "CASM": `typeEndMs` is `typeStartMs` plus four
+// times `typeCharMs`, and `typeStartMs` is `holdMs` plus three full blinks.
 export const INTRO = {
-  // The wordmark first sits in Helvetica, unchanged, so the takeover has a
-  // "before" to be seen against.
-  holdMs: 380,
+  // The lattice alone, with nothing written beside it.
+  holdMs: 500,
 
-  // The takeover edge crosses the wordmark. It starts just after the signal
-  // drops at `holdMs`, so the drop reads as the cause.
-  sweepStartMs: 520,
-  sweepEndMs: 1480,
+  // Then the cursor, blinking at a terminal's rate -- half a period lit, half
+  // dark -- in the cell the "C" will land in.
+  blinkMs: 250,
+  openingBlinks: 3,
+
+  // "CASM" is typed, a character at a time. The cursor stops blinking while
+  // the keys land, as a terminal's does, and moves on with each one.
+  typeStartMs: 2000,
+  typeCharMs: 150,
+  typeEndMs: 2600,
+
+  // A beat to read it, then the signal drops.
+  dropMs: 2750,
+
+  // The takeover edge crosses the mark: it scrambles the typed wordmark in
+  // passing, and writes the tagline, which was never there before it.
+  sweepStartMs: 2900,
+  sweepEndMs: 3860,
 
   // Characters ahead of the edge scramble once it is within this far of them
   // (viewBox units), so the noise rides as a band of fixed width in front of
-  // the conversion -- and stalls with the edge when the edge stalls.
+  // the edge -- and stalls with it when it stalls.
   leadX: 95,
 
   // How often a scrambling character draws a new glyph. Faster than this and
   // it reads as a smear rather than as characters.
   rollMs: 45,
 
-  // The glitch layers are gone by here.
-  settleEndMs: 1700,
+  // The glitch layers are gone by here, and the wordmark is at rest.
+  settleEndMs: 4080,
 
-  // A block cursor blinks twice over the last character, then the wordmark is
-  // done and the page takes over.
-  blinkMs: 170,
-  cursorEndMs: 2160,
-  totalMs: 2200,
+  // The cursor returns at the end of the tagline and blinks twice. The app
+  // list is released at `settleEndMs` rather than here, so the page fills in
+  // while the cursor finishes rather than after it.
+  cursorEndMs: 4860,
+  totalMs: 5000,
 } as const;
 
 // The reveal of the app list, in milliseconds from the end of the intro.
@@ -66,6 +83,35 @@ export function hash01(seed: number, n: number): number {
   h = Math.imul(h ^ (h >>> 15), 0x2545f491);
   h ^= h >>> 13;
   return (h >>> 0) / 4294967296;
+}
+
+// How many characters of the wordmark have been typed by time t. The first
+// lands the instant the typing starts, as the first keystroke of a line does.
+export function typedCount(t: number, n: number): number {
+  if (t < INTRO.typeStartMs) return 0;
+  return Math.min(n, Math.floor((t - INTRO.typeStartMs) / INTRO.typeCharMs) + 1);
+}
+
+export interface TypingCursor {
+  // Which character cell of the wordmark the cursor sits in.
+  cell: number;
+  lit: boolean;
+}
+
+// The cursor that writes the wordmark: waiting and blinking in the first cell,
+// then solid, moving to the cell each keystroke is about to fill. Null once
+// the word is complete -- there is no cell past the last one to sit in -- and
+// null again once the signal drops, the takeover having claimed the mark.
+export function typingCursorAt(t: number, n: number): TypingCursor | null {
+  if (t < INTRO.holdMs || t >= INTRO.dropMs) return null;
+
+  if (t < INTRO.typeStartMs) {
+    return {cell: 0, lit: Math.floor((t - INTRO.holdMs) / INTRO.blinkMs) % 2 === 0};
+  }
+
+  const typed = typedCount(t, n);
+  if (typed >= n) return null;
+  return {cell: typed, lit: true};
 }
 
 // Where the takeover edge stalls, as [start, width] fractions of the sweep.
@@ -107,25 +153,15 @@ export function sweepX(t: number, x0: number, x1: number): number {
   return left + (x1 - left) * sweepProgress(t);
 }
 
-export type CharPhase = "helvetica" | "scrambling" | "mono";
+// Where a character stands relative to the edge: still ahead of it, caught in
+// the band of noise in front of it, or through and settled.
+export type CharPhase = "before" | "scrambling" | "after";
 
-export interface CharState {
-  phase: CharPhase;
-
-  // How far the character has slid from its Helvetica anchor to its monospace
-  // one, in [0, 1]. The two anchors differ, since the two fonts set the line
-  // differently, and sliding rather than jumping keeps the band from tearing.
-  slide: number;
-}
-
-// What one character is doing, given where the edge is. The character is
-// placed by its Helvetica anchor throughout, so that a character does not
-// change its own trigger distance as it slides.
-export function charStateAt(edgeX: number, helveticaCenter: number, leadX: number): CharState {
-  const ahead = helveticaCenter - edgeX;
-  if (ahead <= 0) return {phase: "mono", slide: 1};
-  if (ahead >= leadX) return {phase: "helvetica", slide: 0};
-  return {phase: "scrambling", slide: 1 - ahead / leadX};
+export function charPhaseAt(edgeX: number, center: number, leadX: number): CharPhase {
+  const ahead = center - edgeX;
+  if (ahead <= 0) return "after";
+  if (ahead >= leadX) return "before";
+  return "scrambling";
 }
 
 // The glyph a scrambling character draws at time t.
@@ -157,18 +193,16 @@ export interface SliceBurst {
 
 // The bands that slip sideways during a play. The first lands on the signal
 // drop, before the sweep starts, so the drop is what sets the takeover off;
-// the rest are spread over the sweep and land anywhere, converted text and
-// unconverted alike, since a tear that only ever hit converted text would
-// read as a consequence of the sweep rather than as the same fault.
+// the rest are spread over the sweep and land anywhere, written text and
+// unwritten alike, since a tear that only ever hit written text would read as
+// a consequence of the sweep rather than as the same fault.
 export function makeSlices(seed: number, viewHeight: number): SliceBurst[] {
   const count = 7;
   const slices: SliceBurst[] = [];
   for (let i = 0; i < count; i++) {
     const r = (k: number) => hash01(seed, i * 131 + k);
     const t0 =
-      i === 0
-        ? INTRO.holdMs
-        : INTRO.sweepStartMs + r(1) * (INTRO.settleEndMs - INTRO.sweepStartMs);
+      i === 0 ? INTRO.dropMs : INTRO.sweepStartMs + r(1) * (INTRO.settleEndMs - INTRO.sweepStartMs);
     const height = 7 + r(2) * 22;
     slices.push({
       t0,
@@ -181,21 +215,12 @@ export function makeSlices(seed: number, viewHeight: number): SliceBurst[] {
   return slices;
 }
 
-// The two moments the mark goes negative, both short. Colors invert rather
-// than the whole frame flashing, so nothing on the page ever goes white.
-export function makeFlashes(seed: number): {t0: number; t1: number}[] {
-  return [0, 1].map((i) => {
-    const t0 = INTRO.sweepStartMs + hash01(seed, 700 + i) * (INTRO.sweepEndMs - INTRO.sweepStartMs);
-    return {t0, t1: t0 + 55};
-  });
-}
-
 // Channel separation at time t, in viewBox units: nothing before the drop, a
 // spike on it, a hum through the sweep, gone by the time the mark settles.
 export function chromaAt(seed: number, t: number): number {
-  if (t < INTRO.holdMs || t > INTRO.settleEndMs) return 0;
+  if (t < INTRO.dropMs || t > INTRO.settleEndMs) return 0;
 
-  const spike = 7 * Math.max(0, 1 - (t - INTRO.holdMs) / 220);
+  const spike = 7 * Math.max(0, 1 - (t - INTRO.dropMs) / 220);
   const fade =
     t <= INTRO.sweepEndMs
       ? 1
@@ -208,7 +233,7 @@ export function chromaAt(seed: number, t: number): number {
 // How far the whole mark is knocked off its position at time t, in viewBox
 // units. Re-rolled a few times a second, and zero once the mark settles.
 export function jitterAt(seed: number, t: number): [number, number] {
-  if (t < INTRO.holdMs || t > INTRO.settleEndMs) return [0, 0];
+  if (t < INTRO.dropMs || t > INTRO.settleEndMs) return [0, 0];
   const tick = Math.floor(t / 60);
   return [
     (hash01(seed, 5000 + tick) - 0.5) * 2.6,
@@ -219,8 +244,8 @@ export function jitterAt(seed: number, t: number): [number, number] {
 // Scanline opacity at time t: they come up with the drop and go out with the
 // rest of the glitch layers.
 export function scanlineOpacity(t: number): number {
-  if (t < INTRO.holdMs || t > INTRO.settleEndMs) return 0;
-  const rise = clamp((t - INTRO.holdMs) / 160, 0, 1);
+  if (t < INTRO.dropMs || t > INTRO.settleEndMs) return 0;
+  const rise = clamp((t - INTRO.dropMs) / 160, 0, 1);
   const fall =
     t <= INTRO.sweepEndMs
       ? 1
@@ -231,35 +256,34 @@ export function scanlineOpacity(t: number): number {
 // Whether one of the mark's nine circles is dropping out at time t. The
 // lattice is part of the takeover rather than a bystander watching it.
 export function circleDropout(seed: number, index: number, t: number): boolean {
-  if (t < INTRO.holdMs || t > INTRO.settleEndMs) return false;
+  if (t < INTRO.dropMs || t > INTRO.settleEndMs) return false;
   const tick = Math.floor(t / 80);
   return hash01(seed, index * 617 + tick * 29) < 0.07;
 }
 
-// Whether the block cursor is lit at time t. It appears when the sweep lands
-// and blinks twice, which is what `cursorEndMs` is measured to allow.
+// Whether the closing cursor is lit at time t. It takes up the tagline's last
+// cell once the sweep lands and blinks twice, which is what `cursorEndMs` is
+// measured to allow. The end is exclusive: it falls exactly on a blink
+// boundary, and including it lights the cursor for one last frame.
 export function cursorVisible(t: number): boolean {
-  // The end is exclusive: `cursorEndMs` falls exactly on a blink boundary, and
-  // including it lights the cursor for one last frame -- a third blink, half a
-  // frame long, right as the wordmark is supposed to be at rest.
   if (t < INTRO.sweepEndMs || t >= INTRO.cursorEndMs) return false;
   return Math.floor((t - INTRO.sweepEndMs) / INTRO.blinkMs) % 2 === 0;
 }
 
 // Evenly spaced character centers, filling `width` from `left`. Monospace
-// advances are all equal, so spreading them to the width the Helvetica line
-// occupied is the same as tracking the line out (or, where the monospace line
-// was the wider of the two, as setting it at the size that fits).
+// advances are all equal, so spreading them to the width the printed logo
+// gives the line is the same as tracking the line out (or, where the line
+// would otherwise overrun, as setting it at the size that fits).
 export function evenCenters(left: number, width: number, n: number): number[] {
   const advance = width / n;
   return Array.from({length: n}, (_, i) => left + advance * (i + 0.5));
 }
 
-// The size to set a monospace line at so it never runs past where the
-// Helvetica line ended. A line already narrower keeps its size and is tracked
-// out instead -- "CASM" is much narrower in Roboto Mono than in Helvetica,
-// and shrinking it further would break the cap height it shares with the
-// lattice square beside it.
+// The size to set a line at so it never runs past where the printed logo ends
+// it. A line already narrower keeps its size and is tracked out instead --
+// "CASM" is much narrower in Roboto Mono than the printed logo sets it, and
+// shrinking it further would break the cap height it shares with the lattice
+// square beside it.
 export function fitFontSize(nominal: number, measured: number, target: number): number {
   if (measured <= 0) return nominal;
   return measured <= target ? nominal : (nominal * target) / measured;

@@ -139,7 +139,7 @@ export function SmallLogoBox(props: SmallLogoBoxProps) {
         margin: '0px 10px',
       }}
     >
-      <a href={'/'}>
+      <Link to={'/'}>
         <Button
           {...rest}
           sx={{
@@ -154,7 +154,7 @@ export function SmallLogoBox(props: SmallLogoBoxProps) {
         >
           <SmallLogoImage height={props.toolbar_height}/>
         </Button>
-      </a>
+      </Link>
       <Link to={'/project'}>
         <Button
           {...rest}

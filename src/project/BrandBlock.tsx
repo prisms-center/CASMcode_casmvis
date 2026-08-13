@@ -26,8 +26,8 @@ export default function BrandBlock() {
       }}
     >
       <Box
-        component="a"
-        href="/"
+        component={Link}
+        to="/"
         sx={{
           width: LOGO_SIZE,
           height: CHROME_HEIGHT,

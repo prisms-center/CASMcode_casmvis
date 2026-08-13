@@ -1,10 +1,11 @@
 // The landing-page intro's choreography, checked without a browser.
 //
 // What is worth pinning down here is not how the effect looks but that it
-// always finishes: the sweep reaches the far side, every character ends up
-// converted, and every layer that is switched on is switched off again by the
-// time the wordmark is supposed to be at rest. A play that stalls halfway
-// leaves the logo in nonsense, and nothing on the page would say so.
+// always finishes: the cursor blinks the number of times it is meant to, every
+// character of the wordmark gets typed, the sweep reaches the far side and
+// writes the tagline, and every layer that is switched on is switched off
+// again by the time the mark is supposed to be at rest. A play that stalls
+// halfway leaves the logo in nonsense, and nothing on the page would say so.
 
 import {describe, it} from "node:test";
 import assert from "node:assert/strict";
@@ -12,7 +13,7 @@ import assert from "node:assert/strict";
 import {
   INTRO,
   SCRAMBLE_GLYPHS,
-  charStateAt,
+  charPhaseAt,
   chromaAt,
   circleDropout,
   clamp,
@@ -22,18 +23,114 @@ import {
   hash01,
   jitterAt,
   lockedCount,
-  makeFlashes,
   makeSlices,
   scanlineOpacity,
   scrambleGlyph,
   sweepProgress,
   sweepX,
+  typedCount,
+  typingCursorAt,
 } from "./glitch.ts";
 
 const SEED = 20260813;
 
+// The wordmark, which is what the typing beats are measured against.
+const WORDMARK_CHARS = 4;
+
 // Times spanning a whole play, including the moments before and after it.
-const TIMELINE = Array.from({length: 241}, (_, i) => (i * INTRO.totalMs) / 200 - 100);
+const TIMELINE = Array.from({length: 261}, (_, i) => (i * INTRO.totalMs) / 250 - 100);
+
+describe("the beats", () => {
+  it("run in order", () => {
+    const beats = [
+      INTRO.holdMs,
+      INTRO.typeStartMs,
+      INTRO.typeEndMs,
+      INTRO.dropMs,
+      INTRO.sweepStartMs,
+      INTRO.sweepEndMs,
+      INTRO.settleEndMs,
+      INTRO.cursorEndMs,
+      INTRO.totalMs,
+    ];
+    for (let i = 1; i < beats.length; i++) {
+      assert.ok(beats[i] > beats[i - 1], `beat ${i} does not follow beat ${i - 1}`);
+    }
+  });
+
+  it("allows exactly the opening blinks before the typing starts", () => {
+    // Every blink is a lit half-period and a dark one.
+    assert.equal(INTRO.typeStartMs - INTRO.holdMs, 2 * INTRO.blinkMs * INTRO.openingBlinks);
+  });
+
+  it("allows exactly the wordmark's characters before the drop", () => {
+    assert.equal(INTRO.typeEndMs - INTRO.typeStartMs, WORDMARK_CHARS * INTRO.typeCharMs);
+    assert.ok(INTRO.dropMs > INTRO.typeEndMs, "the drop lands before the typing is finished");
+  });
+});
+
+describe("typedCount", () => {
+  it("has nothing typed before the typing starts", () => {
+    assert.equal(typedCount(0, WORDMARK_CHARS), 0);
+    assert.equal(typedCount(INTRO.typeStartMs - 1, WORDMARK_CHARS), 0);
+  });
+
+  it("lands the first character on the first keystroke", () => {
+    assert.equal(typedCount(INTRO.typeStartMs, WORDMARK_CHARS), 1);
+  });
+
+  it("types one character per interval and then stops", () => {
+    for (let i = 0; i < WORDMARK_CHARS; i++) {
+      assert.equal(typedCount(INTRO.typeStartMs + i * INTRO.typeCharMs, WORDMARK_CHARS), i + 1);
+    }
+    assert.equal(typedCount(INTRO.typeEndMs, WORDMARK_CHARS), WORDMARK_CHARS);
+    assert.equal(typedCount(INTRO.totalMs, WORDMARK_CHARS), WORDMARK_CHARS);
+  });
+});
+
+describe("typingCursorAt", () => {
+  const at = (t: number) => typingCursorAt(t, WORDMARK_CHARS);
+
+  it("is absent before the lattice has had its moment alone", () => {
+    assert.equal(at(0), null);
+    assert.equal(at(INTRO.holdMs - 1), null);
+  });
+
+  it("waits in the first cell", () => {
+    assert.deepEqual(at(INTRO.holdMs), {cell: 0, lit: true});
+  });
+
+  it("blinks the opening blinks and no more", () => {
+    let blinks = 0;
+    let previous = false;
+    for (let t = INTRO.holdMs; t < INTRO.typeStartMs; t += 5) {
+      const lit = at(t)?.lit ?? false;
+      if (lit && !previous) blinks++;
+      previous = lit;
+    }
+    assert.equal(blinks, INTRO.openingBlinks);
+  });
+
+  it("stops blinking and moves along as the keys land", () => {
+    // A terminal's cursor is solid while it is being typed into, and sits in
+    // the cell the next character will fill.
+    for (let i = 0; i < WORDMARK_CHARS - 1; i++) {
+      assert.deepEqual(at(INTRO.typeStartMs + i * INTRO.typeCharMs), {cell: i + 1, lit: true});
+    }
+  });
+
+  it("goes out when the word is complete", () => {
+    // There is no cell past the last one for it to sit in.
+    assert.equal(at(INTRO.typeStartMs + (WORDMARK_CHARS - 1) * INTRO.typeCharMs), null);
+    assert.equal(at(INTRO.typeEndMs), null);
+  });
+
+  it("is gone once the takeover has the mark", () => {
+    for (let t = INTRO.dropMs; t <= INTRO.totalMs; t += 25) {
+      assert.equal(at(t), null, `typing cursor still there at t = ${t}`);
+    }
+  });
+});
 
 describe("sweepProgress", () => {
   it("is zero until the sweep starts and one after it ends", () => {
@@ -65,9 +162,9 @@ describe("sweepProgress", () => {
 });
 
 describe("sweepX", () => {
-  it("starts a full scramble band clear of the wordmark", () => {
-    // Otherwise characters at the left edge would already be rolling when the
-    // sweep begins, and the "before" beat would not be still.
+  it("starts a full scramble band clear of the mark", () => {
+    // Otherwise the tagline's first characters would already be rolling when
+    // the sweep begins, and the typed wordmark would not be still before it.
     assert.equal(sweepX(INTRO.sweepStartMs, 0, 564.44), -INTRO.leadX);
   });
 
@@ -76,33 +173,29 @@ describe("sweepX", () => {
   });
 });
 
-describe("charStateAt", () => {
+describe("charPhaseAt", () => {
   const lead = INTRO.leadX;
 
-  it("converts a character once the edge has passed it", () => {
-    assert.deepEqual(charStateAt(200, 150, lead), {phase: "mono", slide: 1});
+  it("settles a character once the edge has passed it", () => {
+    assert.equal(charPhaseAt(200, 150, lead), "after");
   });
 
   it("leaves a character alone until the edge is within the band", () => {
-    assert.deepEqual(charStateAt(0, lead + 1, lead), {phase: "helvetica", slide: 0});
+    assert.equal(charPhaseAt(0, lead + 1, lead), "before");
   });
 
-  it("slides a character across the band, ending on its monospace anchor", () => {
-    const entering = charStateAt(0, lead - 1, lead);
-    const leaving = charStateAt(0, 1, lead);
-    assert.equal(entering.phase, "scrambling");
-    assert.equal(leaving.phase, "scrambling");
-    assert.ok(entering.slide < 0.05);
-    assert.ok(leaving.slide > 0.95);
+  it("scrambles a character inside the band", () => {
+    assert.equal(charPhaseAt(0, lead - 1, lead), "scrambling");
+    assert.equal(charPhaseAt(0, 1, lead), "scrambling");
   });
 
-  it("has converted every character of a line by the end of the sweep", () => {
-    // The tagline is the line that starts furthest left and ends furthest
-    // right, so if its characters are all through, so is everything.
+  it("has written every character of the tagline by the end of the sweep", () => {
+    // The tagline starts furthest left and ends furthest right, so if its
+    // characters are all through, so is everything.
     const centers = evenCenters(0.67, 563.77, 43);
     const edge = sweepX(INTRO.sweepEndMs, 0, 564.44);
     for (const center of centers) {
-      assert.equal(charStateAt(edge, center, INTRO.leadX).phase, "mono");
+      assert.equal(charPhaseAt(edge, center, INTRO.leadX), "after");
     }
   });
 });
@@ -153,8 +246,20 @@ describe("hash01", () => {
 });
 
 describe("the glitch layers", () => {
-  it("are all off before the drop and after the mark settles", () => {
-    for (const t of [-50, 0, INTRO.holdMs - 1, INTRO.settleEndMs + 1, INTRO.totalMs]) {
+  it("are all off through the typing and after the mark settles", () => {
+    // Nothing glitches while the wordmark is being typed: the drop is what
+    // starts the takeover, and it comes after.
+    const quiet = [
+      -50,
+      0,
+      INTRO.holdMs,
+      INTRO.typeStartMs,
+      INTRO.typeEndMs,
+      INTRO.dropMs - 1,
+      INTRO.settleEndMs + 1,
+      INTRO.totalMs,
+    ];
+    for (const t of quiet) {
       assert.equal(chromaAt(SEED, t), 0, `chroma at t = ${t}`);
       assert.deepEqual(jitterAt(SEED, t), [0, 0], `jitter at t = ${t}`);
       assert.equal(scanlineOpacity(t), 0, `scanlines at t = ${t}`);
@@ -175,19 +280,13 @@ describe("the glitch layers", () => {
   it("land the slices inside the frame and inside the play", () => {
     const height = 189.58;
     const slices = makeSlices(SEED, height);
-    assert.equal(slices[0].t0, INTRO.holdMs, "the first slice is the signal drop");
+    assert.equal(slices[0].t0, INTRO.dropMs, "the first slice is the signal drop");
     for (const slice of slices) {
+      assert.ok(slice.t0 >= INTRO.dropMs, "slice lands before the drop");
       assert.ok(slice.y >= 0 && slice.y + slice.height <= height, "slice outside the frame");
       assert.ok(slice.t1 > slice.t0);
       assert.ok(slice.t1 < INTRO.settleEndMs + 100, "slice outlasts the glitch");
       assert.ok(Math.abs(slice.dx) >= 5, "slice displacement too small to read");
-    }
-  });
-
-  it("put both inversions inside the sweep", () => {
-    for (const flash of makeFlashes(SEED)) {
-      assert.ok(flash.t0 >= INTRO.sweepStartMs);
-      assert.ok(flash.t1 <= INTRO.sweepEndMs + 55);
     }
   });
 });
@@ -195,7 +294,7 @@ describe("the glitch layers", () => {
 describe("cursorVisible", () => {
   it("is dark until the sweep lands and after the intro", () => {
     assert.equal(cursorVisible(INTRO.sweepEndMs - 1), false);
-    assert.equal(cursorVisible(INTRO.cursorEndMs + 1), false);
+    assert.equal(cursorVisible(INTRO.cursorEndMs), false);
     assert.equal(cursorVisible(INTRO.totalMs), false);
   });
 
@@ -217,8 +316,7 @@ describe("evenCenters", () => {
     assert.deepEqual(centers, [105, 115, 125, 135]);
   });
 
-  it("spans the same ground the Helvetica line did", () => {
-    // First and last advance edges, which is what a line's width means.
+  it("spans the ground the printed logo gives the line", () => {
     const n = 4;
     const centers = evenCenters(122.04, 442.4, n);
     const advance = 442.4 / n;
@@ -229,7 +327,7 @@ describe("evenCenters", () => {
 
 describe("fitFontSize", () => {
   it("leaves a line that already fits at its nominal size", () => {
-    // "CASM" in Roboto Mono is much narrower than in Helvetica.
+    // "CASM" in Roboto Mono is much narrower than the printed logo sets it.
     assert.equal(fitFontSize(156.16, 374.8, 442.4), 156.16);
   });
 

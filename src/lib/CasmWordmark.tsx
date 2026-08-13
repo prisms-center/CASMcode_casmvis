@@ -1,6 +1,7 @@
 // The CASM wordmark, drawn rather than imported, so that the landing page can
-// play the intro: the mark arrives in Helvetica, as the printed logo is set,
-// and a glitch sweeps across it converting the type to the site's Roboto Mono.
+// play the intro: the lattice arrives on its own, a terminal cursor blinks
+// beside it, "CASM" is typed in, and a glitch then sweeps the mark and writes
+// the tagline.
 //
 // The logo files cannot do this. `logo.svg` does have live <text>, but
 // `logo_dark_outline.svg` carries the same words as <path> outlines, and an
@@ -10,7 +11,10 @@
 //
 // The lattice is transcribed from `logo.svg` -- same viewBox, same coordinates
 // -- with the palette from `logo_dark_outline.svg` for dark mode, which
-// recolors navy to lime and gold to teal.
+// recolors navy to lime and gold to teal. What is not taken from the logo file
+// is its type: both lines are set in the site's Roboto Mono, fitted to the
+// widths the printed logo gives them, so the mark keeps its proportions while
+// the words are written in the face the rest of the site is set in.
 //
 // Every character is its own <text> element, in both the playing and the
 // resting state, so that the two share one geometry and the wordmark cannot
@@ -22,18 +26,19 @@ import {useCallback, useEffect, useId, useMemo, useRef, useState} from "react";
 import {useColorMode} from "../ColorModeContext";
 import {
   INTRO,
-  charStateAt,
+  charPhaseAt,
   chromaAt,
   circleDropout,
   cursorVisible,
   evenCenters,
   fitFontSize,
   jitterAt,
-  makeFlashes,
   makeSlices,
   scanlineOpacity,
   scrambleGlyph,
   sweepX,
+  typedCount,
+  typingCursorAt,
 } from "./glitch";
 
 export const VIEW_WIDTH = 564.44;
@@ -41,30 +46,41 @@ export const VIEW_HEIGHT = 189.58;
 
 const TAGLINE = "A Clusters Approach to Statistical Mechanics";
 
+// How a line arrives. The wordmark is typed into the cursor's cell before the
+// takeover; the tagline is written by the takeover itself, out of the noise
+// under its edge, and is not on screen at all until then.
+type LineArrival = "typed" | "written";
+
 interface LineSpec {
   text: string;
 
-  // Left edge of the line's advance box, and its baseline, as the printed
-  // logo sets them.
+  // Left edge of the line, and its baseline, as the printed logo sets them.
+  // Both lines run from there to the right edge of the frame.
   x: number;
   baseline: number;
 
-  // The size the printed logo sets the line in Helvetica. The monospace size
-  // is measured from it rather than given.
+  // The size the printed logo sets the line at. It is what the monospace
+  // setting starts from: kept where the line fits, reduced where it would
+  // otherwise overrun.
   size: number;
+
+  arrival: LineArrival;
 }
 
 const LINES: LineSpec[] = [
-  {text: "CASM", x: 122.04, baseline: 134.14, size: 156.16},
-  {text: TAGLINE, x: 0.67, baseline: 170.04, size: 28.58},
+  {text: "CASM", x: 122.04, baseline: 134.14, size: 156.16, arrival: "typed"},
+  {text: TAGLINE, x: 0.67, baseline: 170.04, size: 28.58, arrival: "written"},
 ];
 
-// The printed logo asks for Helvetica Light; the site is set in the Roboto
-// Mono it loads from Typekit, the same stack the MUI theme names.
-const HELVETICA = '"Helvetica Neue", Helvetica, Arial, sans-serif';
-const HELVETICA_WEIGHT = 300;
+// The site's face, as the MUI theme names it: Roboto Mono, from Typekit, which
+// ships it at 400 and 700 only.
 const MONO = '"roboto-mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 const MONO_WEIGHT = 400;
+
+// Cap height as a fraction of the font size, near enough for Roboto Mono. It
+// sets how tall the block cursor is drawn: a cursor is the height of the
+// capitals it sits beside, not of the em.
+const CAP_HEIGHT = 0.72;
 
 // The lattice, from `logo.svg`. Lines first, then the two circles that are
 // clipped to the square -- the lattice continuing past the edge of the frame
@@ -149,58 +165,96 @@ function paletteFor(mode: string): Palette {
 interface LineLayout {
   chars: string[];
 
-  // Character centers in each font. They differ: the two fonts set the same
-  // line differently, and a character slides from one to the other as it
-  // converts.
-  helveticaCenters: number[];
-  monoCenters: number[];
+  // Character centers. Monospace advances are all equal, so the line is laid
+  // out by spreading its characters evenly across the width the printed logo
+  // gives it -- which tracks "CASM" out, since Roboto Mono sets it narrower
+  // than the logo does.
+  centers: number[];
 
-  monoSize: number;
+  size: number;
 
-  // The Helvetica line's advance width, which the monospace line is made to
-  // fill exactly -- so the mark's footprint never changes and nothing on the
-  // page moves when the type does.
+  // The glyph advance at the size actually used. Narrower than a cell
+  // wherever the line is tracked out, and it is the glyph the cursor is
+  // drawn to, not the cell.
+  advance: number;
+
   width: number;
 }
 
-function measureLine(helvetica: SVGTextElement, mono: SVGTextElement, spec: LineSpec): LineLayout {
+function measureLine(mono: SVGTextElement, spec: LineSpec): LineLayout {
   const chars = Array.from(spec.text);
   const n = chars.length;
-  const width = helvetica.getComputedTextLength();
-  const starts = chars.map((_, i) => helvetica.getStartPositionOfChar(i).x);
-  const helveticaCenters = starts.map(
-    (start, i) => (start + (i + 1 < n ? starts[i + 1] : spec.x + width)) / 2,
-  );
+
+  // The printed logo runs both lines to the right edge of the frame, so that
+  // is what the type is fitted to. The mark's proportions come from the logo
+  // rather than from whatever the browser makes of a font.
+  const width = VIEW_WIDTH - spec.x;
+  const measured = mono.getComputedTextLength();
+  const size = fitFontSize(spec.size, measured, width);
 
   return {
     chars,
-    helveticaCenters,
-    monoCenters: evenCenters(spec.x, width, n),
-    monoSize: fitFontSize(spec.size, mono.getComputedTextLength(), width),
+    centers: evenCenters(spec.x, width, n),
+    size,
+    advance: (measured / n) * (size / spec.size),
     width,
   };
 }
 
-// Whether the intro has run yet in this page load.
-//
-// A module-level flag, and deliberately so: it is exactly the distinction
-// wanted. Returning to the landing page from inside the site is quiet, because
-// the router never left the page and this module was never re-evaluated, while
-// a refresh loads the page afresh and plays the intro again.
+// Whether the intro has run yet in this page load. Moving around the site
+// through the router never re-evaluates this module, so returning to the
+// landing page that way is quiet on this count alone.
 let introPlayed = false;
 
+// Whether the page was loaded on the landing page rather than somewhere else
+// in the site. HashRouter keeps the route in the fragment, so this is what the
+// fragment said before any in-app navigation moved it: arriving at a project
+// page and then walking back to the landing page is not an arrival at the
+// site, whatever the referrer says about where the tab came from.
+const LOADED_ON_HOME =
+  typeof window === "undefined" || ["", "#", "#/"].includes(window.location.hash);
+
+function wasReloaded(): boolean {
+  const [entry] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  return entry?.type === "reload";
+}
+
+// Whether the page that sent us here was one of ours. An empty referrer means
+// nobody did: a new tab, a typed address, a bookmark.
+function cameFromThisSite(): boolean {
+  if (!document.referrer) return false;
+  try {
+    return new URL(document.referrer).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+// The intro plays when the site is arrived at, and not when it is merely moved
+// around in. That means a new tab, a link from somewhere else, or a refresh of
+// the landing page -- but not the app bar's logo, which is a plain link and so
+// loads the page afresh even though it never left the site. Referrers are what
+// tell those apart, since to the browser they are the same kind of load.
+//
 // Anyone who has asked for less motion never sees it.
 export function shouldPlayIntro(): boolean {
   if (typeof window === "undefined") return false;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
-  return !introPlayed;
+  if (introPlayed || !LOADED_ON_HOME) return false;
+
+  // Refreshing the landing page plays it again: it is the one case where being
+  // sent here by this site is not a reason to stay quiet.
+  if (wasReloaded()) return true;
+
+  return !cameFromThisSite();
 }
 
 interface CasmWordmarkProps {
   width?: number;
 
-  // Play the takeover once the type has been measured, then call
-  // `onIntroDone`. When false the wordmark simply rests in its monospace form.
+  // Play the intro once the type has been measured. `onIntroDone` is called
+  // when the wordmark settles, which is before the closing cursor has finished
+  // blinking: the page fills in alongside it rather than waiting for it.
   intro?: boolean;
   onIntroDone?: () => void;
 }
@@ -218,11 +272,9 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
   const [layout, setLayout] = useState<LineLayout[] | null>(null);
   const [playing, setPlaying] = useState(false);
 
-  // Which font React draws the wordmark in. An intro has to start from the
-  // printed logo's Helvetica -- drawing it in monospace and letting the first
-  // animation frame correct it would show the answer before the question --
-  // and a play leaves it converted.
-  const [converted, setConverted] = useState(!intro);
+  // Whether React draws the words at all. A play starts from a bare lattice
+  // and writes them; everything else has them already written.
+  const [written, setWritten] = useState(!intro);
 
   // One seed per play, so that a replay is not a repeat of the same accidents.
   // It is state rather than a local, since the bands the slices are clipped to
@@ -233,17 +285,17 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
   const charRefs = useRef<(SVGTextElement | null)[][]>(LINES.map(() => []));
   const markRef = useRef<SVGGElement>(null);
   const mainRef = useRef<SVGUseElement>(null);
-  const invertedRef = useRef<SVGUseElement>(null);
   const sliceRefs = useRef<(SVGUseElement | null)[]>([]);
   const scanRef = useRef<SVGRectElement>(null);
   const beamRef = useRef<SVGGElement>(null);
-  const caretRef = useRef<SVGRectElement>(null);
+  const typingCaretRef = useRef<SVGRectElement>(null);
+  const closingCaretRef = useRef<SVGRectElement>(null);
   const siteRefs = useRef<(SVGCircleElement | null)[]>([]);
 
   const onIntroDoneRef = useRef(onIntroDone);
   onIntroDoneRef.current = onIntroDone;
 
-  // Measure once the fonts are in hand. Measuring before they load reads the
+  // Measure once the font is in hand. Measuring before it loads reads the
   // fallback's metrics, and every position in the mark is derived from them.
   useEffect(() => {
     let cancelled = false;
@@ -251,12 +303,8 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
     const measure = () => {
       if (cancelled) return;
       const elements = measureRefs.current;
-      if (elements.length < 2 * LINES.length || elements.some((el) => !el)) return;
-      setLayout(
-        LINES.map((spec, i) =>
-          measureLine(elements[2 * i] as SVGTextElement, elements[2 * i + 1] as SVGTextElement, spec),
-        ),
-      );
+      if (elements.length < LINES.length || elements.some((el) => !el)) return;
+      setLayout(LINES.map((spec, i) => measureLine(elements[i] as SVGTextElement, spec)));
     };
 
     const fonts = document.fonts;
@@ -265,13 +313,11 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
       return;
     }
 
-    // Loading them explicitly matters: a font that is declared but not yet
-    // used is not fetched, and `fonts.ready` can resolve before the request
-    // for it has even gone out.
-    Promise.all([
-      fonts.load(`${MONO_WEIGHT} ${LINES[0].size}px "roboto-mono"`),
-      fonts.load(`${HELVETICA_WEIGHT} ${LINES[0].size}px "Helvetica Neue"`),
-    ])
+    // Loading it explicitly matters: a font that is declared but not yet used
+    // is not fetched, and `fonts.ready` can resolve before the request for it
+    // has even gone out.
+    fonts
+      .load(`${MONO_WEIGHT} ${LINES[0].size}px "roboto-mono"`)
       .catch(() => undefined)
       .then(() => fonts.ready)
       .then(measure);
@@ -286,6 +332,7 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
     // Marked on the way in rather than on the way out: an intro that was
     // walked out on partway through has still been seen.
     introPlayed = true;
+    setWritten(false);
     setPlaySeed(Math.floor(Math.random() * 0x7fffffff));
     setPlaying(true);
   }, [layout]);
@@ -303,16 +350,22 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
 
     const seed = playSeed;
     const slices = makeSlices(seed, VIEW_HEIGHT);
-    const flashes = makeFlashes(seed);
+    const wordmark = layout[0];
 
     // What each character was last set to, so that a character that is not
     // changing costs nothing: only the band under the sweep edge is written.
+    // Nothing is known until the first frame -- starting this at `false` would
+    // let a replay skip the write that hides a character the last play left
+    // visible, since the cache would already agree with what it wants.
     const drawn = LINES.map((_, i) =>
-      layout[i].chars.map(() => ({phase: "", x: NaN, text: ""})),
+      layout[i].chars.map(() => ({visible: null as boolean | null, text: ""})),
     );
+
+    let released = false;
 
     const draw = (t: number) => {
       const edge = sweepX(t, 0, VIEW_WIDTH);
+      const typed = typedCount(t, wordmark.chars.length);
 
       LINES.forEach((spec, li) => {
         const line = layout[li];
@@ -320,38 +373,36 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
           const element = charRefs.current[li][i];
           if (!element) return;
 
-          const state = charStateAt(edge, line.helveticaCenters[i], INTRO.leadX);
+          const phase = charPhaseAt(edge, line.centers[i], INTRO.leadX);
+          const visible = spec.arrival === "typed" ? i < typed : phase !== "before";
           const was = drawn[li][i];
 
-          if (state.phase !== was.phase) {
-            const helvetica = state.phase === "helvetica";
-            element.style.fontFamily = helvetica ? HELVETICA : MONO;
-            element.style.fontWeight = String(helvetica ? HELVETICA_WEIGHT : MONO_WEIGHT);
-            element.style.fontSize = `${helvetica ? spec.size : line.monoSize}px`;
-            was.phase = state.phase;
+          if (visible !== was.visible) {
+            element.style.opacity = visible ? "1" : "0";
+            was.visible = visible;
           }
 
-          const x =
-            state.phase === "scrambling"
-              ? line.helveticaCenters[i] + (line.monoCenters[i] - line.helveticaCenters[i]) * state.slide
-              : state.phase === "mono"
-                ? line.monoCenters[i]
-                : line.helveticaCenters[i];
-          if (x !== was.x) {
-            element.setAttribute("x", x.toFixed(2));
-            was.x = x;
-          }
-
-          const text =
-            state.phase === "scrambling"
-              ? scrambleGlyph(seed, li * 97 + i, t, INTRO.rollMs)
-              : ch;
+          const text = visible && phase === "scrambling" ? scrambleGlyph(seed, li * 97 + i, t, INTRO.rollMs) : ch;
           if (text !== was.text) {
             element.textContent = text;
             was.text = text;
           }
         });
       });
+
+      // The cursor that types the wordmark, and the one that closes the play
+      // on the tagline's last cell.
+      const cursor = typingCursorAt(t, wordmark.chars.length);
+      if (typingCaretRef.current) {
+        typingCaretRef.current.style.opacity = cursor?.lit ? "1" : "0";
+        if (cursor) {
+          const x = wordmark.centers[cursor.cell] - wordmark.advance / 2;
+          typingCaretRef.current.setAttribute("x", x.toFixed(2));
+        }
+      }
+      if (closingCaretRef.current) {
+        closingCaretRef.current.style.opacity = cursorVisible(t) ? "1" : "0";
+      }
 
       // The mark is knocked about as a whole, ghosts and all, so the transform
       // goes on the group every layer copies.
@@ -369,12 +420,6 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
               ` drop-shadow(${chroma.toFixed(2)}px 0 0 ${palette.chromaB})`
             : "";
       }
-
-      // Going negative, rather than flashing the frame, so that nothing on the
-      // page ever goes white.
-      const inverted = flashes.some((flash) => t >= flash.t0 && t < flash.t1);
-      if (mainRef.current) mainRef.current.style.opacity = inverted ? "0" : "1";
-      if (invertedRef.current) invertedRef.current.style.opacity = inverted ? "1" : "0";
 
       slices.forEach((slice, i) => {
         const element = sliceRefs.current[i];
@@ -401,7 +446,12 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
         if (element) element.style.opacity = circleDropout(seed, i, t) ? "0" : "1";
       });
 
-      if (caretRef.current) caretRef.current.style.opacity = cursorVisible(t) ? "1" : "0";
+      // The wordmark is at rest here even though the closing cursor is still
+      // blinking, so this is where the page is let in.
+      if (!released && t >= INTRO.settleEndMs) {
+        released = true;
+        onIntroDoneRef.current?.();
+      }
     };
 
     const start = performance.now();
@@ -414,21 +464,19 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
       }
       // Land on the resting state exactly, whatever the last frame's timing.
       draw(INTRO.totalMs);
-      setConverted(true);
+      setWritten(true);
       setPlaying(false);
-      onIntroDoneRef.current?.();
     });
 
     return () => cancelAnimationFrame(frame);
   }, [playing, layout, playSeed, palette.chromaA, palette.chromaB]);
 
-  const tagline = layout ? layout[1] : null;
-  const caretAdvance = tagline ? tagline.width / tagline.chars.length : 0;
-  const caretHeight = tagline ? tagline.monoSize * 0.72 : 0;
-
   // The bands are rendered as clip paths and their timing is animated, so both
   // sides have to be reading the same play.
   const sliceBands = useMemo(() => makeSlices(playSeed, VIEW_HEIGHT), [playSeed]);
+
+  const wordmark = layout ? layout[0] : null;
+  const tagline = layout ? layout[1] : null;
 
   return (
     <svg
@@ -532,14 +580,18 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
                     ref={(el) => {
                       charRefs.current[li][i] = el;
                     }}
-                    x={converted ? layout[li].monoCenters[i] : layout[li].helveticaCenters[i]}
+                    x={layout[li].centers[i]}
                     y={spec.baseline}
                     textAnchor="middle"
                     fill={palette.ink}
                     style={{
-                      fontFamily: converted ? MONO : HELVETICA,
-                      fontWeight: converted ? MONO_WEIGHT : HELVETICA_WEIGHT,
-                      fontSize: `${converted ? layout[li].monoSize : spec.size}px`,
+                      fontFamily: MONO,
+                      fontWeight: MONO_WEIGHT,
+                      fontSize: `${layout[li].size}px`,
+                      // Through the style rather than the attribute: the play
+                      // writes `style.opacity`, and an inline style left over
+                      // from one would win over an attribute set by React.
+                      opacity: written ? 1 : 0,
                     }}
                   >
                     {ch}
@@ -550,40 +602,29 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
         </g>
       </defs>
 
-      {/* Measured, then discarded: the type as the printed logo sets it, and
-          the same lines in monospace at the same nominal size. */}
+      {/* Measured, then discarded: each line set at the size the printed logo
+          gives it, to find how wide Roboto Mono makes it. */}
       {!layout &&
         LINES.map((spec, i) => (
-          <g key={i} opacity={0} aria-hidden="true">
-            <text
-              ref={(el) => {
-                measureRefs.current[2 * i] = el;
-              }}
-              x={spec.x}
-              y={spec.baseline}
-              style={{fontFamily: HELVETICA, fontWeight: HELVETICA_WEIGHT, fontSize: `${spec.size}px`}}
-            >
-              {spec.text}
-            </text>
-            <text
-              ref={(el) => {
-                measureRefs.current[2 * i + 1] = el;
-              }}
-              x={spec.x}
-              y={spec.baseline}
-              style={{fontFamily: MONO, fontWeight: MONO_WEIGHT, fontSize: `${spec.size}px`}}
-            >
-              {spec.text}
-            </text>
-          </g>
+          <text
+            key={i}
+            ref={(el) => {
+              measureRefs.current[i] = el;
+            }}
+            x={spec.x}
+            y={spec.baseline}
+            opacity={0}
+            aria-hidden="true"
+            style={{fontFamily: MONO, fontWeight: MONO_WEIGHT, fontSize: `${spec.size}px`}}
+          >
+            {spec.text}
+          </text>
         ))}
 
       <use ref={mainRef} href={`#${uid}-mark`} />
 
       {playing && (
         <>
-          <use ref={invertedRef} href={`#${uid}-mark`} opacity={0} style={{filter: "invert(1)"}} />
-
           {sliceBands.map((_, i) => (
             <use
               key={i}
@@ -611,13 +652,31 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
             <rect x={-1} y={0} width={2} height={VIEW_HEIGHT} fill={palette.beam} />
           </g>
 
+          {/* The cursor that types the wordmark: a plain block in the ink
+              color, since the cell it sits in is empty until the keystroke
+              lands. */}
+          {wordmark && (
+            <rect
+              ref={typingCaretRef}
+              x={wordmark.centers[0] - wordmark.advance / 2}
+              y={LINES[0].baseline - wordmark.size * CAP_HEIGHT}
+              width={wordmark.advance}
+              height={wordmark.size * CAP_HEIGHT}
+              fill={palette.ink}
+              opacity={0}
+            />
+          )}
+
+          {/* The cursor that closes the play sits on the tagline's last
+              character, so it inverts what is under it the way a terminal's
+              block cursor does. */}
           {tagline && (
             <rect
-              ref={caretRef}
-              x={LINES[1].x + tagline.width - caretAdvance}
-              y={LINES[1].baseline - caretHeight}
-              width={caretAdvance}
-              height={caretHeight}
+              ref={closingCaretRef}
+              x={tagline.centers[tagline.chars.length - 1] - tagline.advance / 2}
+              y={LINES[1].baseline - tagline.size * CAP_HEIGHT}
+              width={tagline.advance}
+              height={tagline.size * CAP_HEIGHT}
               fill="#ffffff"
               opacity={0}
               style={{mixBlendMode: "difference"}}

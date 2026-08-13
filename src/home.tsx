@@ -5,7 +5,6 @@ import Box from "@mui/material/Box";
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 
-import {styled} from '@mui/material/styles';
 import Typography from "@mui/material/Typography";
 import HomeAppBar from "./components/HomeAppBar";
 import CasmWordmark, {shouldPlayIntro} from "./lib/CasmWordmark";
@@ -60,10 +59,6 @@ export default function Home() {
   // nothing moves when they arrive.
   const [revealed, setRevealed] = useState(!playIntro);
 
-  const CustomListItem = styled(ListItem)(({theme}) => ({
-    marginBottom: theme.spacing(2), // Adjust the spacing as needed
-  }));
-
   return (
     <Box // page
       sx={{
@@ -71,6 +66,11 @@ export default function Home() {
         alignItems: 'center',
         justifyItems: 'center',
         minHeight: '100svh',
+        // The app bar is fixed to the top of the window, so the content has to
+        // clear it. The padding is symmetric: reserving the room only at the
+        // top would push everything below the middle of the window by half of
+        // it, which is what centering is meant to avoid.
+        padding: `${toolbar_height}px 0`,
       }}
     >
       <HomeAppBar toolbar_height={toolbar_height}/>
@@ -80,14 +80,28 @@ export default function Home() {
           flexDirection: 'column',
           gap: '32px',
           fontSize: '36px',
+          // Optically centered, not mathematically: the eye puts the middle of
+          // a window a little above where the arithmetic does, so a block at
+          // the true center reads as sitting low. Lifted by a fraction of the
+          // window rather than a fixed distance, so it holds as the window
+          // changes size. A transform rather than a margin, so that nothing
+          // about the layout -- or where the apps sit under the wordmark --
+          // depends on it.
+          transform: 'translateY(-4vh)',
         }}
       >
-        <Box sx={{minHeight: toolbar_height}}/>
         <CasmWordmark width={400} intro={playIntro} onIntroDone={() => setRevealed(true)}/>
-        <List>
+        {/* The list carries no padding or trailing margin of its own: what is
+            centered has to be the wordmark and the apps themselves, and space
+            below the last app would lift them off center as surely as space
+            above the wordmark would drop them. */}
+        <List
+          disablePadding={true}
+          sx={{display: 'flex', flexDirection: 'column', gap: 2}}
+        >
           {APPS.map((app, i) => (
             <Link key={app.to} to={app.to} className="no-underline-link">
-              <CustomListItem
+              <ListItem
                 disablePadding={true}
                 sx={{
                   opacity: revealed ? 1 : 0,
@@ -103,7 +117,7 @@ export default function Home() {
                   revealing={revealed && playIntro}
                   delayMs={i * LIST_REVEAL.staggerMs}
                 />
-              </CustomListItem>
+              </ListItem>
             </Link>
           ))}
         </List>
