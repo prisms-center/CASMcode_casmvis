@@ -41,6 +41,7 @@ import {
   PrimSiteAttribute,
   SITE_ATTRIBUTES,
   SupercellData,
+  SupercellOperationData,
   TransformationMatrix,
   defaultAttributeValue,
   fetchPrimGeometry,
@@ -54,7 +55,7 @@ import {
 } from "../lib/primGeometry";
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
 import SettingsPanel from "../lib/SettingsPanel";
-import {ViewAxes} from "../lib/viewAxes";
+import {ViewAxes, makeViewAxes} from "../lib/viewAxes";
 import PrimStructureView, {
   CELL_LINES_LABELS,
   LATTICE_VECTORS_LABELS,
@@ -73,9 +74,15 @@ import PrimStructureView, {
   makeCameraOrientationLink,
 } from "../lib/PrimStructureView";
 
-const VIEW_CAPTION =
+// Which cells hold the sites is what the cell lines choice decides, so the
+// caption follows it: primitive cells keep each site in the cell that carries
+// it, and anything else brings the sites inside what is outlined. See
+// SITE_PLACEMENT_FOR_CELL_LINES.
+const viewCaption = (cellLines: PrimCellLines): string =>
   "Each basis site of the prim is drawn as its first allowed occupant, at that " +
-  "species' size and color, in the primitive cells shown. A site at a cell corner or " +
+  "species' size and color, in the " +
+  (cellLines === "primitive" ? "primitive cells" : "cells") +
+  " shown. A site at a cell corner or " +
   "face is drawn once, in its own cell, not repeated at the equivalent positions " +
   "of the neighboring cells.";
 
@@ -153,10 +160,15 @@ function ProjectPrimVisReactPageImpl() {
 
   // Whether to walk through the equivalents on a timer.
   const [touring, setTouring] = useState(false);
+
+  // The prim factor group operation chosen to apply, by its index in that
+  // group, and whether to keep applying it on a timer.
+  const [operationIndex, setOperationIndex] = useState<number | null>(null);
+  const [applying, setApplying] = useState(false);
   const [highlightKey, setHighlightKey] = useState<string>(NO_HIGHLIGHT);
   const [highlightValue, setHighlightValue] = useState<string>("");
   const [projection, setProjection] = useState<PrimProjection>("single-point");
-  const [cellLines, setCellLines] = useState<PrimCellLines>("primitive");
+  const [cellLines, setCellLines] = useState<PrimCellLines>("unit");
   const [latticeVectors, setLatticeVectors] =
     useState<PrimLatticeVectors>("origin");
   const [unitLatticeVectors, setUnitLatticeVectors] =
@@ -315,6 +327,126 @@ function ProjectPrimVisReactPageImpl() {
     ]);
   };
 
+  // Which run of equivalent supercells the current one falls in, and where it
+  // sits within that run. The equivalents are ordered by the cyclic subgroups
+  // relating them, so this names the operation the stepping turns by.
+  const equivalentBlock = useMemo(() => {
+    if (equivalents === null || equivalents.index < 0) {
+      return null;
+    }
+    const blocks = equivalents.blocks ?? [];
+    const which = blocks.findIndex(
+      (block) =>
+        equivalents.index >= block.first &&
+        equivalents.index < block.first + block.size,
+    );
+    if (which < 0) {
+      return null;
+    }
+    const block = blocks[which];
+    const step = `${equivalents.index - block.first + 1} / ${block.size}`;
+    return blocks.length > 1
+      ? `${block.description} · ${step} · run ${which + 1} / ${blocks.length}`
+      : `${block.description} · ${step}`;
+  }, [equivalents]);
+
+  // Every operation of the prim factor group, to choose one to apply. The
+  // label carries how many distinct supercells stepping with it reaches from
+  // where the supercell is now -- 1 for one that leaves it alone.
+  const operations = equivalents?.operations ?? [];
+  const operation =
+    operationIndex === null
+      ? undefined
+      : operations.find((other) => other.operation === operationIndex);
+
+  // Until one is chosen, the operation the run of equivalents the supercell is
+  // in steps by, so that the controls open on the one the ordering itself
+  // uses. Only ever set while nothing is chosen, so it does not fight a choice.
+  //
+  // A supercell with no equivalents is stepped through by the identity, which
+  // would be a choice that goes nowhere -- and would then stick, since this
+  // does not overwrite. Nothing is chosen until there is something to choose.
+  useEffect(() => {
+    if (equivalents === null || operationIndex !== null) {
+      return;
+    }
+    const block = (equivalents.blocks ?? []).find(
+      (other) =>
+        equivalents.index >= other.first &&
+        equivalents.index < other.first + other.size,
+    );
+    if (block === undefined) {
+      return;
+    }
+    const generator = (equivalents.operations ?? []).find(
+      (other) => other.operation === block.generator,
+    );
+    if (generator !== undefined && generator.n_distinct > 1) {
+      setOperationIndex(generator.operation);
+    }
+  }, [equivalents, operationIndex]);
+
+  // Aim the view at an operation, from where what it does is plainest.
+  //
+  // A rotation is looked down: its axis becomes b3, the direction the camera
+  // looks from, so the plane it turns in faces the viewer and the turn reads
+  // as a spin. A rotoinversion is aimed the same way, its turn being half of
+  // what it does.
+  //
+  // A mirror is the exception. It moves points only along its normal -- which
+  // is what its axis is -- so looking down that normal makes it the depth
+  // direction, and the reflected cell lands back on its own footprint on
+  // screen. Its plane is put edge-on instead, the normal running to the right
+  // as b1, so the plane draws as a vertical line and the reflection flips
+  // across it.
+  //
+  // Which way is up is free either way, so it is +x_3, the view's own
+  // vertical, unless the axis is too near it to be made orthogonal to, where
+  // +x_2 stands in. The identity and the inversion have no axis, and there is
+  // nothing to aim at, so the view is left alone.
+  const aimAtOperation = (operation: SupercellOperationData) => {
+    if (!operation.axis.some((x) => x !== 0.0)) {
+      return;
+    }
+    const axis: [number, number, number] = [
+      operation.axis[0],
+      operation.axis[1],
+      operation.axis[2],
+    ];
+    const up: [number, number, number] =
+      Math.abs(axis[2]) > 0.99 ? [0.0, 1.0, 0.0] : [0.0, 0.0, 1.0];
+    const result =
+      operation.op_type === "mirror"
+        ? makeViewAxes(axis, up, "b1, b2")
+        : makeViewAxes(axis, up, "b3, b2");
+    if (result.axes !== null) {
+      setViewAxes(result.axes);
+    }
+  };
+
+  // Apply the chosen operation, or its inverse to step back. The supercell it
+  // lands on is the operation's image, which the server has already worked
+  // out, and asking again about that supercell gives the step after it -- so
+  // pressing this repeatedly walks the cycle the operation makes.
+  const applyOperation = (by: number) => {
+    if (operation === undefined) {
+      return;
+    }
+    const applied =
+      by < 0
+        ? operations.find((other) => other.operation === operation.inverse)
+        : operation;
+    if (applied === undefined) {
+      return;
+    }
+    const T = applied.transformation_matrix_to_super;
+    setTransformation([
+      [T[0][0], T[0][1], T[0][2]],
+      [T[1][0], T[1][1], T[1][2]],
+      [T[2][0], T[2][1], T[2][2]],
+    ]);
+  };
+
   // The canonical form is CASM's to decide -- it needs the prim's symmetry, so
   // it is a request rather than a calculation here. Building a supercell to
   // answer is more work than drawing one, which is why this is asked only when
@@ -430,6 +562,20 @@ function ProjectPrimVisReactPageImpl() {
     const timer = setInterval(() => stepRef.current(1), TOUR_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [touring]);
+
+  // Keeping one operation applied, on the same timer and through a ref for the
+  // same reason. It runs until the operation's cycle is stopped, which is a
+  // loop: the powers of an operation come back to where they started.
+  const applyRef = useRef(applyOperation);
+  applyRef.current = applyOperation;
+
+  useEffect(() => {
+    if (!applying) {
+      return;
+    }
+    const timer = setInterval(() => applyRef.current(1), TOUR_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [applying]);
 
   // The unit cells come from the server, which asks CASM which ones a
   // supercell holds -- a sheared supercell's cells are not a box, and are not
@@ -590,8 +736,11 @@ function ProjectPrimVisReactPageImpl() {
           </Box>
 
           {/* The same unit cell in each of the orientations the prim's
-              symmetry allows, to step through or watch. */}
+              symmetry allows, to step through or watch. They are ordered by
+              the cyclic subgroups relating them, so stepping turns the cell in
+              place rather than jumping between unrelated orientations. */}
           {equivalents !== null && equivalents.transformation_matrices.length > 0 && (
+            <Box>
             <Box sx={{display: "flex", gap: 0.5, alignItems: "center", flexWrap: "wrap"}}>
               <Typography variant="caption" color="text.secondary" sx={{marginRight: 0.5}}>
                 {`${equivalents.index < 0 ? "?" : equivalents.index + 1}`}
@@ -613,10 +762,87 @@ function ProjectPrimVisReactPageImpl() {
               </IconButton>
               <IconButton
                 size="small"
-                onClick={() => setTouring(!touring)}
+                onClick={() => {
+                  setApplying(false);
+                  setTouring(!touring);
+                }}
                 aria-label={touring ? "stop" : "play"}
               >
                 {touring ? <StopIcon fontSize="small"/> : <PlayArrowIcon fontSize="small"/>}
+              </IconButton>
+            </Box>
+            {/* The operation this run of equivalents steps by, and how far
+                through the run this one is. Nothing to say when the supercell
+                is the only one of its kind: the operation is the identity and
+                the run is the whole of it. */}
+            {equivalents.transformation_matrices.length > 1 && equivalentBlock !== null && (
+              <Typography variant="caption" color="text.secondary">
+                {equivalentBlock}
+              </Typography>
+            )}
+            </Box>
+          )}
+
+          {/* Any operation of the prim factor group, to apply by hand rather
+              than only the ones the ordering of the equivalents is built from.
+              Choosing one looks down its axis, which is the view its turn is
+              the plainest from; the arrows apply it and its inverse, and play
+              keeps applying it, which walks the cycle it makes and returns to
+              where it started. */}
+          {operations.length > 0 && (
+            <Box sx={{display: "flex", gap: 0.5, alignItems: "center", flexWrap: "wrap"}}>
+              {/* A fixed width, not a minimum: an axis written out in full is
+                  long enough to push the buttons onto a line of their own, and
+                  the label ellipsizes rather than the row rearranging. */}
+              <FormControl sx={{width: 200}} size="small">
+                <InputLabel id="prim-operation-label">Operation</InputLabel>
+                <Select
+                  labelId="prim-operation-label"
+                  label="Operation"
+                  value={operation === undefined ? "" : String(operation.operation)}
+                  onChange={(event: SelectChangeEvent<string>) => {
+                    const chosen = operations.find(
+                      (other) => other.operation === Number(event.target.value),
+                    );
+                    if (chosen !== undefined) {
+                      setOperationIndex(chosen.operation);
+                      aimAtOperation(chosen);
+                    }
+                  }}
+                >
+                  {operations.map((other) => (
+                    <MenuItem key={other.operation} value={String(other.operation)}>
+                      {`${other.description} · ${other.n_distinct}`}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <IconButton
+                size="small"
+                disabled={operation === undefined}
+                onClick={() => applyOperation(-1)}
+                aria-label="apply the inverse operation"
+              >
+                <ChevronLeftIcon fontSize="small"/>
+              </IconButton>
+              <IconButton
+                size="small"
+                disabled={operation === undefined}
+                onClick={() => applyOperation(1)}
+                aria-label="apply the operation"
+              >
+                <ChevronRightIcon fontSize="small"/>
+              </IconButton>
+              <IconButton
+                size="small"
+                disabled={operation === undefined}
+                onClick={() => {
+                  setTouring(false);
+                  setApplying(!applying);
+                }}
+                aria-label={applying ? "stop" : "keep applying the operation"}
+              >
+                {applying ? <StopIcon fontSize="small"/> : <PlayArrowIcon fontSize="small"/>}
               </IconButton>
             </Box>
           )}
@@ -848,7 +1074,7 @@ function ProjectPrimVisReactPageImpl() {
           variant="body2"
           sx={{marginTop: 2, fontStyle: "italic", color: "text.secondary"}}
         >
-          {VIEW_CAPTION}
+          {viewCaption(cellLines)}
         </Typography>
       </Box>
 

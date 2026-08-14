@@ -158,6 +158,65 @@ export async function fetchCanonicalSupercell(
   return response.data as CanonicalSupercellData;
 }
 
+// One run of equivalent supercells, each the image of the one before it under
+// a single symmetry operation.
+//
+// Mirrors `EquivalentSupercellBlock` in casm.vis.api.prim.
+export interface EquivalentSupercellBlock {
+  // Index into the prim factor group of the operation the run steps by. Runs
+  // that share it step by the same operation.
+  generator: number;
+
+  size: number;
+
+  // The position of the first supercell in the run, which is contiguous.
+  first: number;
+
+  // The rotation the run steps by, as CASM describes it, e.g. "4⁺ x, 0, 0".
+  description: string;
+
+  // The Cartesian unit vector along that rotation's axis, or the normal of its
+  // mirror plane, to aim a view down. All zeros when the operation has no
+  // axis: the identity and the inversion.
+  axis: number[];
+}
+
+// What one operation of the prim factor group does to a supercell.
+//
+// Mirrors `SupercellOperation` in casm.vis.api.prim.
+export interface SupercellOperationData {
+  // Index of the operation in the prim factor group.
+  operation: number;
+
+  // The operation's rotation, as CASM describes it, e.g. "4⁺ x, 0, 0".
+  description: string;
+
+  // The Cartesian unit vector along that rotation's axis, or the normal of its
+  // mirror plane. All zeros when the operation has no axis: the identity and
+  // the inversion.
+  axis: number[];
+
+  // "identity", "rotation", "mirror", "rotoinversion", or "inversion": what
+  // kind of operation it is, which says how to read `axis` and so how to aim a
+  // view by it. Translations are left out, so a glide is a mirror here.
+  op_type: string;
+
+  // The operation's inverse, whose image is the step back.
+  inverse: number;
+
+  // How many distinct supercells the powers of this operation reach, counting
+  // the one it is applied to. Taken from that supercell, not from the orbit as
+  // a whole: one operation can reach four supercells from one member of the
+  // orbit and two from another, so this is what stepping from here will do.
+  n_distinct: number;
+
+  // The supercell this operation carries the one asked about onto: its image,
+  // the same cell moved by the operation. An improper operation gives back a
+  // left-handed cell, which the view draws as readily as a right-handed one --
+  // the inversion, for instance, gives the cell reflected through the origin.
+  transformation_matrix_to_super: number[][];
+}
+
 // The supercells symmetrically equivalent to one supercell.
 //
 // Mirrors `EquivalentSupercellsResponse` in casm.vis.api.prim: the same
@@ -167,12 +226,23 @@ export interface EquivalentSupercellsData {
 
   transformation_matrix_to_super: number[][];
 
-  // One matrix per equivalent supercell, all right-handed.
+  // One matrix per equivalent supercell, ordered by the cyclic subgroups that
+  // relate them: a run stepped through by one symmetry operation, then a run
+  // stepped through by another. Each is the image of the matrix asked about,
+  // so every cell is the same shape turned, and all share its handedness.
   transformation_matrices: number[][][];
 
-  // Which of them the supercell asked about is, or -1. The matrix asked about
-  // is usually not one of these -- the list holds one matrix per lattice, and
-  // a lattice has many matrices -- so this is found by comparing lattices.
+  // The runs the order is built from, covering every position once.
+  blocks: EquivalentSupercellBlock[];
+
+  // Every operation of the prim factor group, in that group's order, with what
+  // it does to the supercell asked about -- so any of them can be applied, not
+  // only the few the ordering is built from.
+  operations: SupercellOperationData[];
+
+  // Which of them the supercell asked about is; its own matrix appears there
+  // unchanged. The order belongs to the orbit, not to the supercell asked
+  // about, so stepping and asking again visits each of them exactly once.
   index: number;
 }
 
