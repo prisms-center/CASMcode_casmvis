@@ -390,15 +390,16 @@ function ProjectPrimVisReactPageImpl() {
   //
   // A rotation is looked down: its axis becomes b3, the direction the camera
   // looks from, so the plane it turns in faces the viewer and the turn reads
-  // as a spin. A rotoinversion is aimed the same way, its turn being half of
-  // what it does.
+  // as a spin. A screw is aimed the same way -- it turns about that axis and
+  // slides along it -- and so is a rotoinversion, its turn being half of what
+  // it does.
   //
-  // A mirror is the exception. It moves points only along its normal -- which
-  // is what its axis is -- so looking down that normal makes it the depth
-  // direction, and the reflected cell lands back on its own footprint on
-  // screen. Its plane is put edge-on instead, the normal running to the right
-  // as b1, so the plane draws as a vertical line and the reflection flips
-  // across it.
+  // A mirror is the exception, and a glide with it. A reflection moves points
+  // only along the normal -- which is what its axis is -- so looking down that
+  // normal makes it the depth direction, and the reflected cell lands back on
+  // its own footprint on screen. The plane is put edge-on instead, the normal
+  // running to the right as b1, so it draws as a vertical line and the
+  // reflection flips across it.
   //
   // Which way is up is free either way, so it is +x_3, the view's own
   // vertical, unless the axis is too near it to be made orthogonal to, where
@@ -416,7 +417,7 @@ function ProjectPrimVisReactPageImpl() {
     const up: [number, number, number] =
       Math.abs(axis[2]) > 0.99 ? [0.0, 1.0, 0.0] : [0.0, 0.0, 1.0];
     const result =
-      operation.op_type === "mirror"
+      operation.op_type === "mirror" || operation.op_type === "glide"
         ? makeViewAxes(axis, up, "b1, b2")
         : makeViewAxes(axis, up, "b3, b2");
     if (result.axes !== null) {

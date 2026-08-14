@@ -188,18 +188,27 @@ export interface SupercellOperationData {
   // Index of the operation in the prim factor group.
   operation: number;
 
-  // The operation's rotation, as CASM describes it, e.g. "4⁺ x, 0, 0".
+  // The operation whole, in fractional coordinates, as CASM writes it -- so a
+  // fractional translation shows as the fraction it is, e.g.
+  // "6⁺ (0 0 1/2) 0.3333333, 0.6666666, z".
   description: string;
 
-  // The Cartesian unit vector along that rotation's axis, or the normal of its
+  // The Cartesian unit vector along the operation's axis, or the normal of its
   // mirror plane. All zeros when the operation has no axis: the identity and
-  // the inversion.
+  // the inversion. The translation does not affect it.
   axis: number[];
 
-  // "identity", "rotation", "mirror", "rotoinversion", or "inversion": what
-  // kind of operation it is, which says how to read `axis` and so how to aim a
-  // view by it. Translations are left out, so a glide is a mirror here.
+  // "identity", "rotation", "screw", "mirror", "glide", "rotoinversion", or
+  // "inversion": what kind of operation it is, which says how to read `axis`
+  // and so how to aim a view by it. A screw is a rotation and a glide a mirror
+  // as far as the axis goes; what separates them is the translation.
   op_type: string;
+
+  // The operation's Cartesian translation: zero for a symmorphic operation, a
+  // fraction of a lattice vector for a screw or a glide. It moves no lattice,
+  // so `transformation_matrix_to_super` does not depend on it -- it is what
+  // moves the atoms.
+  translation: number[];
 
   // The operation's inverse, whose image is the step back.
   inverse: number;
