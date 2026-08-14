@@ -12,6 +12,7 @@ import {useNavigate, useParams} from "react-router-dom";
 import Alert, {AlertColor} from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Checkbox from "@mui/material/Checkbox";
 import IconButton from "@mui/material/IconButton";
 import Divider from "@mui/material/Divider";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
@@ -19,6 +20,7 @@ import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import StopIcon from "@mui/icons-material/Stop";
 import FormControl from "@mui/material/FormControl";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Select, {SelectChangeEvent} from "@mui/material/Select";
@@ -49,24 +51,37 @@ import {
   fetchCanonicalSupercell,
   fetchEquivalentSupercells,
   fetchSupercell,
+  formatCoordinate,
   getSiteAttribute,
   siteAttributeValues,
   transformationDeterminant,
 } from "../lib/primGeometry";
+import {
+  NO_CELL_SHIFT,
+  NO_TRANSLATION,
+  NO_ROTATION,
+  accumulateTranslation,
+  centeringOffset,
+  composeRotations,
+  splitCellTranslation,
+} from "../lib/cellTranslation";
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
 import SettingsPanel from "../lib/SettingsPanel";
+import {SiteMotion, makeSiteMotion} from "../lib/siteMotion";
 import {ViewAxes, makeViewAxes} from "../lib/viewAxes";
 import PrimStructureView, {
   CELL_LINES_LABELS,
   LATTICE_VECTORS_LABELS,
   MARKER_SCALE_MAX,
   MARKER_SCALE_MIN,
+  ORIGIN_PLACEMENT_LABELS,
   PROJECTION_LABELS,
   SITE_PLACEMENT_FOR_CELL_LINES,
   PrimCellLines,
   PrimColorBy,
   PrimHighlight,
   PrimLatticeVectors,
+  PrimOriginPlacement,
   PrimProjection,
   UNHIGHLIGHTED_SCALE_DEFAULT,
   UNHIGHLIGHTED_SCALE_MAX,
@@ -107,6 +122,40 @@ const SUPERCELL_DEBOUNCE_MS = 250;
 
 // How long each equivalent supercell is shown for while touring them.
 const TOUR_INTERVAL_MS = 1200;
+
+// How long the structure is held still between applications, while an
+// operation is being applied over and over.
+//
+// A pause and not an interval: the operation sets its own pace, since the
+// atoms turn at a fixed rate and a 2-fold takes twice as long to travel as a
+// 4-fold. Timing the next step from where the last one stopped gives the same
+// pause whatever the operation, instead of a clock that has to be slow enough
+// for the slowest of them.
+const APPLY_PAUSE_MS = 500;
+
+// Where the drawing stands relative to the cells the server describes.
+//
+// `centering` is the offset that puts the block around the origin, carried
+// from one supercell to the next once operations start being applied, or null
+// to take the drawn supercell's own answer. `travelled` is what the operations
+// have carried the atoms by on top of it. Both are Cartesian.
+interface CarriedOffsets {
+  // What the applied operations have turned the structure by, all told. The
+  // atoms are carried by it rather than asked for again -- see
+  // `makeDrawnSites` for why the server cannot describe where they went.
+  rotation: number[][];
+
+  centering: number[] | null;
+  travelled: number[];
+}
+
+// Nothing carried: the block sits where the drawn supercell says, and the
+// atoms have not travelled.
+const AT_HOME: CarriedOffsets = {
+  rotation: NO_ROTATION,
+  centering: null,
+  travelled: NO_TRANSLATION,
+};
 
 // How wide one entry of the transformation matrix is. Three of them and the
 // multiplier beside them have to fit the rail, and each keeps its spinner
@@ -152,6 +201,12 @@ function ProjectPrimVisReactPageImpl() {
 
   // Which unit cells the supercell holds, from the server.
   const [supercell, setSupercell] = useState<SupercellData | null>(null);
+
+  // The block the atoms are carried from, frozen at the first operation
+  // applied since the last time the structure was put back. Null while nothing
+  // has been applied, when the latest answer is the block and the atoms are
+  // simply drawn where it says.
+  const [frozenBase, setFrozenBase] = useState<SupercellData | null>(null);
   const [supercellError, setSupercellError] = useState<string>("");
 
   // The supercells equivalent to this one, and which of them this is.
@@ -165,10 +220,65 @@ function ProjectPrimVisReactPageImpl() {
   // group, and whether to keep applying it on a timer.
   const [operationIndex, setOperationIndex] = useState<number | null>(null);
   const [applying, setApplying] = useState(false);
+
+  // Whether choosing an operation leaves the camera where it is. Off by
+  // default, so that choosing one aims the view at it -- which is the whole
+  // point of the aiming -- but a view set on purpose is worth keeping, and
+  // there is no way to ask for the aim back once it has been overridden (a
+  // `Select` reports nothing when the value it is given does not change, so
+  // choosing the same operation again cannot restore it).
+  const [holdCamera, setHoldCamera] = useState(false);
+
+  // The atoms travelling under an operation, and what is waiting on them: the
+  // supercell the operation lands on, and the operation itself, whose
+  // translation is added to the running total once they arrive.
+  const [motion, setMotion] = useState<SiteMotion | null>(null);
+  const pendingRef = useRef<{
+    transformation: TransformationMatrix;
+    matrix: number[][];
+    translation: number[];
+    centering: number[];
+  } | null>(null);
+
+  // Where the drawing stands, in Cartesian coordinates: what centering asks
+  // for, and what the applied operations have carried the atoms by on top of
+  // it.
+  //
+  // The atoms are left where the operations put them rather than being brought
+  // back inside the cell, so `travelled` grows by the translation of each
+  // operation applied -- turned by that operation first, as composing two
+  // space group operations turns the translation of the first. Whole cells of
+  // the total are passed to the lattice, which can follow them and stay on its
+  // own points; the fraction left over is what the atoms stand off their
+  // corners by, and it is the translation of a screw or a glide made visible.
+  //
+  // `centering` is *carried* rather than worked out afresh for each supercell.
+  // An operation carries the block bodily, centering and all, and a rotation
+  // about the origin takes a block centred on the origin to another centred on
+  // it -- so the image of the shift in effect is the shift that keeps the
+  // block where the operation left it. A fresh answer for the new cell is half
+  // its diagonal rounded, which is a different whole number of cells, and
+  // drawing that against atoms carried by the operation is what made the block
+  // hop. Null means nothing is being carried and the drawn supercell's own
+  // answer is used.
+  //
+  // Two of each are kept, because an offset and the supercell it belongs to
+  // have to take effect in the same breath. Which cells a supercell holds is a
+  // request, so the answer for the one an operation lands on arrives a moment
+  // after the operation is applied; an offset that moved ahead of it would be
+  // drawn against the *previous* supercell, dropping the atoms back into the
+  // lattice they had just left. So `settled` goes with what is on screen and
+  // `requested` waits for its answer, and they change places when it arrives.
+  const [carried, setCarried] = useState<{
+    settled: CarriedOffsets;
+    requested: CarriedOffsets;
+  }>({settled: AT_HOME, requested: AT_HOME});
   const [highlightKey, setHighlightKey] = useState<string>(NO_HIGHLIGHT);
   const [highlightValue, setHighlightValue] = useState<string>("");
   const [projection, setProjection] = useState<PrimProjection>("single-point");
   const [cellLines, setCellLines] = useState<PrimCellLines>("unit");
+  const [originPlacement, setOriginPlacement] =
+    useState<PrimOriginPlacement>("corner");
   const [latticeVectors, setLatticeVectors] =
     useState<PrimLatticeVectors>("origin");
   const [unitLatticeVectors, setUnitLatticeVectors] =
@@ -232,6 +342,8 @@ function ProjectPrimVisReactPageImpl() {
           // than keeping a value the new prim may not have.
           setHighlightKey(NO_HIGHLIGHT);
           setHighlightValue("");
+          setCarried({settled: AT_HOME, requested: AT_HOME});
+          setFrozenBase(null);
         }
       } catch (e: any) {
         if (isActive) {
@@ -298,12 +410,22 @@ function ProjectPrimVisReactPageImpl() {
   const asCount = (value: number): number | null =>
     Number.isFinite(value) ? Math.max(Math.round(value), MIN_REPEAT) : null;
 
+  // The running translation is an account of what the applied operations have
+  // done to *these* atoms, so anything that draws a different set of them ends
+  // it: a supercell typed by hand, a jump to another equivalent, a new
+  // multiplier, a new prim.
+  const forgetTranslation = () => {
+    setCarried({settled: AT_HOME, requested: AT_HOME});
+    setFrozenBase(null);
+  };
+
   const editTransformation = (
     edit: (next: TransformationMatrix) => void,
   ): void => {
     const next = transformation.map((row) => [...row]) as TransformationMatrix;
     edit(next);
     setTransformation(next);
+    forgetTranslation();
   };
 
   // Step to another of the equivalent supercells, wrapping at either end.
@@ -325,6 +447,7 @@ function ProjectPrimVisReactPageImpl() {
       [T[1][0], T[1][1], T[1][2]],
       [T[2][0], T[2][1], T[2][2]],
     ]);
+    forgetTranslation();
   };
 
   // Which run of equivalent supercells the current one falls in, and where it
@@ -388,23 +511,36 @@ function ProjectPrimVisReactPageImpl() {
 
   // Aim the view at an operation, from where what it does is plainest.
   //
+  // What decides the aim is where the operation *translates*, because a
+  // translation along the line of sight cannot be seen at all. An operation
+  // that only turns has no such direction and is looked down; one that slides
+  // is turned side-on, so that the slide runs across the page.
+  //
   // A rotation is looked down: its axis becomes b3, the direction the camera
   // looks from, so the plane it turns in faces the viewer and the turn reads
-  // as a spin. A screw is aimed the same way -- it turns about that axis and
-  // slides along it -- and so is a rotoinversion, its turn being half of what
-  // it does.
+  // as a spin. A rotoinversion is aimed the same way, its turn being half of
+  // what it does; neither of them translates.
   //
-  // A mirror is the exception, and a glide with it. A reflection moves points
-  // only along the normal -- which is what its axis is -- so looking down that
-  // normal makes it the depth direction, and the reflected cell lands back on
-  // its own footprint on screen. The plane is put edge-on instead, the normal
-  // running to the right as b1, so it draws as a vertical line and the
-  // reflection flips across it.
+  // A screw does. It slides along the very axis it turns about, so looking
+  // down that axis would hide the slide entirely. Its axis becomes b2 instead
+  // -- standing vertically in the plane of the page -- and the screw then
+  // reads as it should: the atoms climb the screen while they swing about the
+  // line they are climbing.
   //
-  // Which way is up is free either way, so it is +x_3, the view's own
+  // A mirror is turned side-on for the same reason, and a glide with it. A
+  // reflection moves points only along the normal -- which is what its axis is
+  // -- so looking down that normal makes it the depth direction, and the
+  // reflected cell lands back on its own footprint on screen. The plane is put
+  // edge-on instead, the normal running to the right as b1, so it draws as a
+  // vertical line and the reflection flips across it, carrying any glide
+  // translation up or down that line.
+  //
+  // The second direction is free in every case, so it is +x_3, the view's own
   // vertical, unless the axis is too near it to be made orthogonal to, where
-  // +x_2 stands in. The identity and the inversion have no axis, and there is
-  // nothing to aim at, so the view is left alone.
+  // +x_2 stands in. It fills whichever slot the axis did not take: which way
+  // is up for a rotation or a mirror, and where the camera stands for a screw.
+  // The identity and the inversion have no axis, and there is nothing to aim
+  // at, so the view is left alone.
   const aimAtOperation = (operation: SupercellOperationData) => {
     if (!operation.axis.some((x) => x !== 0.0)) {
       return;
@@ -414,12 +550,17 @@ function ProjectPrimVisReactPageImpl() {
       operation.axis[1],
       operation.axis[2],
     ];
-    const up: [number, number, number] =
+    const other: [number, number, number] =
       Math.abs(axis[2]) > 0.99 ? [0.0, 1.0, 0.0] : [0.0, 0.0, 1.0];
-    const result =
-      operation.op_type === "mirror" || operation.op_type === "glide"
-        ? makeViewAxes(axis, up, "b1, b2")
-        : makeViewAxes(axis, up, "b3, b2");
+
+    let result;
+    if (operation.op_type === "mirror" || operation.op_type === "glide") {
+      result = makeViewAxes(axis, other, "b1, b2");
+    } else if (operation.op_type === "screw") {
+      result = makeViewAxes(axis, other, "b2, b3");
+    } else {
+      result = makeViewAxes(axis, other, "b3, b2");
+    }
     if (result.axes !== null) {
       setViewAxes(result.axes);
     }
@@ -429,8 +570,18 @@ function ProjectPrimVisReactPageImpl() {
   // lands on is the operation's image, which the server has already worked
   // out, and asking again about that supercell gives the step after it -- so
   // pressing this repeatedly walks the cycle the operation makes.
+  //
+  // The atoms are shown travelling there rather than arriving there: the
+  // matrix and translation the operation carries are the whole of what moves
+  // them, and the supercell they land on is drawn once they have stopped.
   const applyOperation = (by: number) => {
-    if (operation === undefined) {
+    // One at a time, and not until the last step is on screen. A press while
+    // the atoms are still travelling is ignored rather than queued: the second
+    // operation would have to set off from where the first was headed, and the
+    // structure there has not been drawn yet. The same goes for the moment
+    // between the atoms landing and the supercell they landed on arriving --
+    // brief, and after one lap the answers are cached and it is no wait at all.
+    if (operation === undefined || motion !== null || !drawnIsCurrent) {
       return;
     }
     const applied =
@@ -441,11 +592,71 @@ function ProjectPrimVisReactPageImpl() {
       return;
     }
     const T = applied.transformation_matrix_to_super;
-    setTransformation([
+    const next: TransformationMatrix = [
       [T[0][0], T[0][1], T[0][2]],
       [T[1][0], T[1][1], T[1][2]],
       [T[2][0], T[2][1], T[2][2]],
-    ]);
+    ];
+
+    // The identity moves no atom, and there is nothing to watch.
+    const path = makeSiteMotion(applied.matrix, applied.translation, applied.axis);
+    if (path === null) {
+      setTransformation(next);
+      return;
+    }
+    pendingRef.current = {
+      transformation: next,
+      matrix: applied.matrix,
+      translation: applied.translation,
+      // What centering is asking for right now, so that the step can turn it
+      // even when nothing is being carried yet.
+      centering: homeCentering,
+    };
+    setMotion(path);
+  };
+
+  // The atoms have arrived. Drawing the supercell they landed on is a request,
+  // so for a moment longer they stand where the operation left them, and the
+  // structure is redrawn under them when the answer comes back.
+  //
+  // It is redrawn *where they are*: the running translation takes up the
+  // operation's own, so the sites the answer describes are offset by exactly
+  // what the atoms travelled, and the redraw lands on top of them rather than
+  // moving them.
+  const handleMotionEnd = () => {
+    const pending = pendingRef.current;
+    pendingRef.current = null;
+    setMotion(null);
+    if (pending !== null) {
+      setTransformation(pending.transformation);
+      // What is in effect stays in effect until the supercell it belongs to is
+      // replaced; its image waits alongside it. Both the centering and the
+      // travelling are turned by the operation, because the operation turned
+      // the block they place.
+      // The atoms stop following the server's answers from here on; what is
+      // on screen now is the block they are carried from.
+      setFrozenBase((frozen) => frozen ?? supercell);
+      setCarried((offsets) => {
+        const before = offsets.requested;
+        return {
+          settled: before,
+          requested: {
+            rotation: composeRotations(pending.matrix, before.rotation),
+            centering: accumulateTranslation(
+              before.centering ?? pending.centering,
+              pending.matrix,
+              NO_TRANSLATION,
+            ),
+            travelled: accumulateTranslation(
+              before.travelled,
+              pending.matrix,
+              pending.translation,
+            ),
+          },
+        };
+      });
+    }
+    scheduleNextApply();
   };
 
   // The canonical form is CASM's to decide -- it needs the prim's symmetry, so
@@ -464,6 +675,7 @@ function ProjectPrimVisReactPageImpl() {
           [T[1][0], T[1][1], T[1][2]],
           [T[2][0], T[2][1], T[2][2]],
         ]);
+        forgetTranslation();
         setSupercellError("");
       })
       .catch((e) => {
@@ -500,6 +712,101 @@ function ProjectPrimVisReactPageImpl() {
     [transformation, mult],
   );
   const determinant = transformationDeterminant(transformation);
+
+  // Whether what is drawn is the supercell now asked for, rather than the one
+  // before it: the response echoes back the matrix it answers, so this is what
+  // says the drawing has caught up with the controls.
+  const drawnIsCurrent = useMemo(() => {
+    if (supercell === null) {
+      return false;
+    }
+    const T = supercell.transformation_matrix_to_super;
+    return drawnTransformation.every((row, i) =>
+      row.every((x, j) => x === T[i][j]),
+    );
+  }, [supercell, drawnTransformation]);
+
+  // Moving the block around the Cartesian origin, when that is asked for.
+  //
+  // What centering asks of the supercell now drawn, used whenever nothing is
+  // being carried. Taken from the supercell that is *drawn* -- the matrix the
+  // response echoes back -- and not from the one asked for, since the two
+  // differ for as long as a request is in flight.
+  const homeCentering = useMemo(
+    () =>
+      originPlacement === "center" && supercell !== null && geometry !== null
+        ? centeringOffset(
+            supercell.transformation_matrix_to_super,
+            geometry.lattice_vectors,
+          )
+        : NO_TRANSLATION,
+    [originPlacement, supercell, geometry],
+  );
+
+  // The offsets that go with the supercell now drawn. Chosen during render and
+  // not promoted by an effect, so that they and the answer they belong to
+  // reach the drawing in the same pass -- an effect would leave one frame
+  // showing the new cells under the old offsets.
+  const inEffect = drawnIsCurrent ? carried.requested : carried.settled;
+
+  // Where the whole drawing stands: what centering asks for, plus what the
+  // operations have carried the atoms by.
+  const drawingOffset = useMemo(() => {
+    const centering = inEffect.centering ?? homeCentering;
+    return [0, 1, 2].map((i) => centering[i] + inEffect.travelled[i]);
+  }, [inEffect, homeCentering]);
+
+  // Split into what the lattice can follow and what only the atoms can.
+  const drawingSplit = useMemo(
+    () =>
+      geometry !== null
+        ? splitCellTranslation(drawingOffset, geometry.lattice_vectors)
+        : null,
+    [drawingOffset, geometry],
+  );
+
+  // `cellShift` is subtracted from the lattice points, so moving the drawing
+  // *by* whole cells means taking them off it.
+  const cellShift = useMemo(
+    () => (drawingSplit?.cells ?? NO_CELL_SHIFT).map((n) => -n),
+    [drawingSplit],
+  );
+
+  // The block the atoms are drawn from, and the operation carrying them from
+  // it. Once anything has been applied the block is frozen and the server's
+  // later answers describe only the cell -- a symmetry operation does not
+  // carry a block onto one the server would describe, so the atoms have to be
+  // carried rather than asked for. Taken from `requested` and not from what is
+  // drawn: the atoms are where the operation left them from the moment it
+  // finishes, and it is the cell that waits for its answer.
+  const atomSource = frozenBase ?? supercell;
+  const siteTransform = useMemo(() => {
+    const carriedNow = carried.requested;
+    const centering = carriedNow.centering ?? homeCentering;
+    return {
+      matrix: carriedNow.rotation,
+      translation: [0, 1, 2].map(
+        (d) => centering[d] + carriedNow.travelled[d],
+      ),
+    };
+  }, [carried.requested, homeCentering]);
+
+  // How far the operations alone have carried the atoms -- centering left out,
+  // since that is where the block is meant to sit rather than travelling it
+  // has done. This is what the readout reports and what "Reset position" puts
+  // back.
+  const travelledSplit = useMemo(
+    () =>
+      geometry !== null
+        ? splitCellTranslation(carried.requested.travelled, geometry.lattice_vectors)
+        : null,
+    [carried.requested, geometry],
+  );
+
+  // Taken from the whole travelling and not from what the atoms are left
+  // carrying: once a screw has been applied twice its remainder is nothing,
+  // but the structure has still marched a cell along the axis.
+  const hasTravelled = carried.requested.travelled.some((x) => Math.abs(x) > 1e-9);
 
   // Atoms fill whatever cells are outlined, so the cell lines decide where the
   // sites are placed -- and a change to them is a different question for the
@@ -564,18 +871,59 @@ function ProjectPrimVisReactPageImpl() {
     return () => clearInterval(timer);
   }, [touring]);
 
-  // Keeping one operation applied, on the same timer and through a ref for the
-  // same reason. It runs until the operation's cycle is stopped, which is a
-  // loop: the powers of an operation come back to where they started.
+  // Keeping one operation applied, through a ref for the same reason. It runs
+  // until the operation's cycle is stopped, which is a loop: the powers of an
+  // operation come back to where they started.
+  //
+  // Not on a timer of its own, unlike the tour above: each step takes as long
+  // as its atoms take to travel, so the next one is scheduled when they land.
+  // A fixed interval would have to be long enough for the slowest operation
+  // and would then leave the quick ones waiting.
   const applyRef = useRef(applyOperation);
   applyRef.current = applyOperation;
+  const applyingRef = useRef(applying);
+  applyingRef.current = applying;
+  const pauseRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const drawnIsCurrentRef = useRef(false);
+  drawnIsCurrentRef.current = drawnIsCurrent;
+
+  // The next step of the tour: after a pause, and not until the structure the
+  // atoms arrived at has been drawn.
+  //
+  // Waiting for the drawing is what keeps the steps honest. Which cells a
+  // supercell holds is a request, and until its answer arrives the atoms on
+  // screen are still the previous step's -- so an operation applied before
+  // then would set the wrong structure travelling. The wait is usually no wait
+  // at all: after one lap every answer is served from the cache.
+  const scheduleNextApply = () => {
+    if (!applyingRef.current) {
+      return;
+    }
+    pauseRef.current = setTimeout(() => {
+      pauseRef.current = null;
+      if (!applyingRef.current) {
+        return;
+      }
+      if (!drawnIsCurrentRef.current) {
+        scheduleNextApply();
+        return;
+      }
+      applyRef.current(1);
+    }, APPLY_PAUSE_MS);
+  };
 
   useEffect(() => {
     if (!applying) {
       return;
     }
-    const timer = setInterval(() => applyRef.current(1), TOUR_INTERVAL_MS);
-    return () => clearInterval(timer);
+    // The first step now; every step after it is scheduled by `handleMotionEnd`.
+    applyRef.current(1);
+    return () => {
+      if (pauseRef.current !== null) {
+        clearTimeout(pauseRef.current);
+        pauseRef.current = null;
+      }
+    };
   }, [applying]);
 
   // The unit cells come from the server, which asks CASM which ones a
@@ -729,6 +1077,7 @@ function ProjectPrimVisReactPageImpl() {
                 const count = asCount(Number(event.target.value));
                 if (count !== null) {
                   setMult(count);
+                  forgetTranslation();
                 }
               }}
               inputProps={{min: MIN_REPEAT, step: 1}}
@@ -807,7 +1156,9 @@ function ProjectPrimVisReactPageImpl() {
                     );
                     if (chosen !== undefined) {
                       setOperationIndex(chosen.operation);
-                      aimAtOperation(chosen);
+                      if (!holdCamera) {
+                        aimAtOperation(chosen);
+                      }
                     }
                   }}
                 >
@@ -846,6 +1197,39 @@ function ProjectPrimVisReactPageImpl() {
                 {applying ? <StopIcon fontSize="small"/> : <PlayArrowIcon fontSize="small"/>}
               </IconButton>
             </Box>
+          )}
+
+          {/* Choosing an operation aims the view at it, which is the wrong
+              thing when the view has been set deliberately -- turned to catch a
+              screw's translation, say, or left where the gizmo put it. Beside
+              the select it governs, since that is the only thing it changes:
+              applying an operation leaves the camera alone either way. */}
+          {operations.length > 0 && (
+            <FormControlLabel
+              control={
+                <Checkbox
+                  size="small"
+                  checked={holdCamera}
+                  onChange={(event) => setHoldCamera(event.target.checked)}
+                />
+              }
+              label={
+                <Typography variant="caption" color="text.secondary">
+                  Do not update camera
+                </Typography>
+              }
+            />
+          )}
+
+          {/* How far the applied operations have carried the structure from
+              where it started. A whole number of cells means the lattice has
+              caught up with the atoms and the two are drawn together again;
+              anything else is the fraction a screw or a glide leaves the atoms
+              standing off their corners by. */}
+          {travelledSplit !== null && hasTravelled && (
+            <Typography variant="caption" color="text.secondary">
+              {`atoms translated ${formatCoordinate(travelledSplit.fractional)}`}
+            </Typography>
           )}
 
           {/* The canonical form of the unit cell, which is CASM's answer and
@@ -907,15 +1291,52 @@ function ProjectPrimVisReactPageImpl() {
               labelId="prim-cell-lines-label"
               label="Cell lines"
               value={cellLines}
-              onChange={(event: SelectChangeEvent<string>) =>
-                setCellLines(event.target.value as PrimCellLines)
-              }
+              onChange={(event: SelectChangeEvent<string>) => {
+                setCellLines(event.target.value as PrimCellLines);
+                // A different question for the server, so a different set of
+                // atoms: the block they are carried from is no longer the one
+                // they set off in.
+                forgetTranslation();
+              }}
             >
               {(Object.keys(CELL_LINES_LABELS) as PrimCellLines[]).map((key) => (
                 <MenuItem key={key} value={key}>
                   {CELL_LINES_LABELS[key]}
                 </MenuItem>
               ))}
+            </Select>
+          </FormControl>
+
+          {/* Where the drawn block sits relative to the Cartesian origin. The
+              symmetry is about the origin, so a block built around it is very
+              nearly carried onto itself by an operation, and its atoms are
+              seen to travel a short way rather than being swept off bodily. */}
+          <FormControl sx={{minWidth: 180}} size="small">
+            <InputLabel id="prim-origin-placement-label">
+              Cartesian origin
+            </InputLabel>
+            <Select
+              labelId="prim-origin-placement-label"
+              label="Cartesian origin"
+              value={originPlacement}
+              onChange={(event: SelectChangeEvent<string>) => {
+                setOriginPlacement(event.target.value as PrimOriginPlacement);
+                // A carried centering was worked out under the old choice, so
+                // it is dropped and the drawn supercell answers afresh. What
+                // the atoms have travelled is theirs and stays.
+                setCarried((offsets) => ({
+                  settled: {...offsets.settled, centering: null},
+                  requested: {...offsets.requested, centering: null},
+                }));
+              }}
+            >
+              {(Object.keys(ORIGIN_PLACEMENT_LABELS) as PrimOriginPlacement[]).map(
+                (key) => (
+                  <MenuItem key={key} value={key}>
+                    {ORIGIN_PLACEMENT_LABELS[key]}
+                  </MenuItem>
+                ),
+              )}
             </Select>
           </FormControl>
 
@@ -1045,12 +1466,15 @@ function ProjectPrimVisReactPageImpl() {
         <PrimStructureView
           geometry={geometry}
           latticePoints={supercell?.lattice_points ?? [[0, 0, 0]]}
-          siteLatticePoints={supercell?.site_lattice_points ?? null}
+          siteCellPoints={atomSource?.lattice_points ?? null}
+          siteLatticePoints={atomSource?.site_lattice_points ?? null}
           superlatticeVectors={supercell?.superlattice_vectors}
           unitCellVectors={unitCellVectors}
           unitCellRepeats={mult}
           unitLatticeVectors={unitLatticeVectors}
           cellLines={cellLines}
+          cellShift={cellShift}
+          siteTransform={siteTransform}
           latticeVectors={latticeVectors}
           colorBy={COLOR_BY}
           highlight={highlight}
@@ -1061,6 +1485,10 @@ function ProjectPrimVisReactPageImpl() {
           gutter={0}
           viewAxes={viewAxes}
           orientationLink={orientationLink}
+          motion={motion}
+          onMotionEnd={handleMotionEnd}
+          onResetPosition={forgetTranslation}
+          canResetPosition={hasTravelled}
         />
 
         {geometry && (

@@ -13,7 +13,14 @@
 // color. What this view adds is a choice of coloring by asymmetric unit
 // instead, and a shade per occupant where several share a chemical name.
 
-import {useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -32,19 +39,20 @@ import {
 import * as THREE from "three";
 
 import {
-  DrawnSite,
   PrimGeometryData,
   PrimSiteAttribute,
   PrimSiteInfo,
   PrimSitePlacement,
   adjustColor,
   formatCoordinate,
-  makeDrawnSites,
   makeOccupantColors,
   siteAttributeMatches,
   siteRadius,
   siteSpeciesColor,
 } from "./primGeometry";
+import {NO_CELL_SHIFT} from "./cellTranslation";
+import {DrawnSite, makeDrawnSites} from "./drawnSites";
+import {SiteMotion, siteMotionAffine} from "./siteMotion";
 import {ViewAxes} from "./viewAxes";
 
 // Unit cell edges, and the three lattice vectors of the cell at the origin.
@@ -282,6 +290,22 @@ export const CELL_LINES_LABELS: Record<PrimCellLines, string> = {
   none: "None",
 };
 
+// Where the Cartesian origin sits in the drawn block: at the corner the cell
+// is built from, or in the middle of it.
+//
+// Centering is worth having because the symmetry is about the origin. An
+// operation turns the structure about an axis through or near it, so a block
+// built out from a corner is swept away bodily, while a block around the
+// origin very nearly lands back on itself -- its atoms travel a short way and
+// arrive close to where other atoms already were. See `centeringCellShift` for
+// why the middle is only approximate.
+export type PrimOriginPlacement = "corner" | "center";
+
+export const ORIGIN_PLACEMENT_LABELS: Record<PrimOriginPlacement, string> = {
+  corner: "At a cell corner",
+  center: "At the cell center",
+};
+
 // Where a set of lattice vectors is shown: drawn to scale in the scene from
 // the origin of the first cell, not shown, or as a dial in the corner of the
 // view, beside the Cartesian axes.
@@ -389,6 +413,7 @@ function CellEdges({
   superlatticeVectors,
   cellLines,
   drawnVectors,
+  shift,
 }: {
   geometry: PrimGeometryData;
   latticePoints: number[][];
@@ -402,6 +427,9 @@ function CellEdges({
 
   // The sets of lattice vectors drawn at the origin, whichever they are.
   drawnVectors: number[][][];
+
+  // Where the whole block has been moved to, in Cartesian coordinates.
+  shift: number[];
 }) {
   const points = useMemo(() => {
     if (cellLines === "none") {
@@ -431,10 +459,10 @@ function CellEdges({
     };
 
     // A corner in Cartesian coordinates, as whole multiples of the given
-    // vectors.
-    const at = (vectors: number[][], offset: number[]): [number, number, number] =>
-      [0, 1, 2].map((d) =>
-        offset.reduce((sum, n, i) => sum + n * vectors[i][d], 0),
+    // vectors, moved with the rest of the block.
+    const at = (vectors: number[][], corner: number[]): [number, number, number] =>
+      [0, 1, 2].map(
+        (d) => shift[d] + corner.reduce((sum, n, i) => sum + n * vectors[i][d], 0),
       ) as [number, number, number];
 
     // The cells to outline: which origins, and the vectors each is spanned by.
@@ -458,8 +486,16 @@ function CellEdges({
           ? [box(unitCellRepeats), unitCellVectors]
           : [[[0, 0, 0]], superlatticeVectors];
 
-    // An edge leaving the origin is dropped only if it is one of the vectors
-    // already drawn there.
+    // An edge is dropped only if one of the vectors drawn at the Cartesian
+    // origin lies exactly along it -- same start and same vector.
+    //
+    // The start has to be tested in Cartesian coordinates, not by looking for
+    // the corner whose indices are all zero: once the block has been moved
+    // around the origin those are different points, and the corner at the
+    // origin is a different one of them, or none of them at all.
+    const atOrigin = (point: number[]): boolean =>
+      point.every((x) => Math.abs(x) < 1e-9);
+
     const alreadyDrawn = (direction: number): boolean =>
       drawnVectors.some((set) =>
         set[direction].every(
@@ -477,10 +513,11 @@ function CellEdges({
         const key = `${corner[0]},${corner[1]},${corner[2]},${direction}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        if (corner.every((x) => x === 0) && alreadyDrawn(direction)) continue;
+        const start = at(vectors, corner);
+        if (atOrigin(start) && alreadyDrawn(direction)) continue;
         const next = [...corner];
         next[direction] += 1;
-        pts.push(at(vectors, corner), at(vectors, next));
+        pts.push(start, at(vectors, next));
       }
     }
     return pts;
@@ -492,6 +529,7 @@ function CellEdges({
     superlatticeVectors,
     cellLines,
     drawnVectors,
+    shift,
   ]);
 
   if (points.length === 0) {
@@ -510,7 +548,12 @@ function CellEdges({
   );
 }
 
-// The lattice vectors a, b, c of the cell at the origin, labeled.
+// The lattice vectors a, b, c, labeled, drawn from the Cartesian origin.
+//
+// The origin and not the corner of the drawn block, which are the same point
+// only until the block is moved around the origin. Then they part, and the
+// origin is the one worth marking: it is where the symmetry acts, and the
+// three vectors leaving it are what say which way the crystal axes run.
 function LatticeVectors({
   vectors,
   labels,
@@ -762,6 +805,195 @@ function LatticeAxesDial({
   );
 }
 
+// --- Atoms in motion ---
+//
+// Applying a symmetry operation moves every atom to a new place, and the atoms
+// are shown travelling there rather than arriving there. `siteMotion.ts` works
+// out the path; what is here is the running of it.
+//
+// The atoms are let out of the cell they started in. They are drawn wrapped
+// inside the cell that is outlined, so a wrapped atom and the operation's
+// image of it are at opposite faces, and holding them inside would tear the
+// structure apart at every face it crosses. Instead the structure moves as a
+// rigid whole, leaving the outline behind it; the outline catches up when the
+// supercell the operation landed on arrives from the server, which is after
+// the atoms have stopped.
+
+// A motion in progress: the path, and when the atoms set off along it.
+interface MotionRun {
+  motion: SiteMotion;
+
+  // From `performance.now()`, which is monotonic -- unlike the clock r3f keeps,
+  // which only advances on the frames a demand-driven canvas draws.
+  startMs: number;
+
+  // Set once the atoms have arrived, so that the arrival is reported once and
+  // no further frames are asked for.
+  finished: boolean;
+
+  // Set when the atoms the run set off with have been replaced, which leaves
+  // it nothing to show. The run is *not* discarded: its end still has to be
+  // reported, or a caller waiting to hear that the atoms have arrived waits
+  // forever.
+  stale: boolean;
+}
+
+type MotionRunRef = React.MutableRefObject<MotionRun | null>;
+
+// How far along the path the atoms are now, or null when they are at rest --
+// which a stale run also is, its atoms being drawn where the server put them.
+function motionProgress(run: MotionRun | null): number | null {
+  if (run === null || run.stale) {
+    return null;
+  }
+  const elapsed = performance.now() - run.startMs;
+  return Math.min(Math.max(elapsed / run.motion.durationMs, 0.0), 1.0);
+}
+
+// Keeps the frames coming while a motion runs, and says when it is over.
+// Draws nothing itself.
+//
+// The canvas is drawn on demand, so an animation is not something that happens
+// on its own: every frame of it has to ask for the next one. This is the only
+// thing that asks -- the meshes below merely write to their buffers on the
+// frames that result.
+function SiteMotionDriver({
+  motion,
+  motionRef,
+  onMotionEnd,
+}: {
+  motion: SiteMotion | null;
+  motionRef: MotionRunRef;
+  onMotionEnd?: () => void;
+}) {
+  const invalidate = useThree((state) => state.invalidate);
+
+  // Through a ref, so that a caller passing a fresh closure every render does
+  // not restart the motion.
+  const endRef = useRef(onMotionEnd);
+  endRef.current = onMotionEnd;
+
+  // A new motion object sets the atoms off; the same one again does nothing,
+  // which is what lets a caller hold one in state across other changes.
+  useEffect(() => {
+    if (motion === null) {
+      return;
+    }
+    motionRef.current = {
+      motion,
+      startMs: performance.now(),
+      finished: false,
+      stale: false,
+    };
+    invalidate();
+  }, [motion, motionRef, invalidate]);
+
+  useFrame(() => {
+    const run = motionRef.current;
+    if (run === null || run.finished) {
+      return;
+    }
+    // A stale run ends now rather than running out its time: there is nothing
+    // left of it to watch, and whatever is waiting on it should not be held up
+    // for the remainder of a path that is no longer on screen.
+    if (run.stale || performance.now() - run.startMs >= run.motion.durationMs) {
+      run.finished = true;
+      endRef.current?.();
+    }
+    // Even on the frame that finishes: one more frame is drawn with the
+    // progress clamped to 1, so the atoms are left exactly where they landed
+    // whatever order the frame callbacks ran in.
+    invalidate();
+  });
+
+  return null;
+}
+
+// Place one sphere per item, at rest or partway through a motion.
+//
+// The sites and the outlines around the highlighted ones are two meshes over
+// the same atoms, so they share this: it is what keeps an outline on its atom
+// while the atoms are moving.
+//
+// The same loop serves both cases. An effect writes the positions whenever
+// what is drawn changes, and a frame callback rewrites them while a motion is
+// running -- with the motion's affine applied when there is one, which costs
+// one matrix for the frame and one matrix-vector product per atom.
+function useInstancePlacement(
+  meshRef: React.RefObject<THREE.InstancedMesh>,
+  items: DrawnSite[],
+  radii: number[],
+  motionRef: MotionRunRef,
+) {
+  const invalidate = useThree((state) => state.invalidate);
+
+  // What was last written, so that frames drawn for some other reason -- the
+  // view being orbited while the atoms rest at the end of a motion -- do not
+  // rewrite every instance matrix to the values already there.
+  const writtenRef = useRef<number | null>(null);
+
+  const write = useCallback(
+    (t: number | null) => {
+      const mesh = meshRef.current;
+      if (!mesh) {
+        return;
+      }
+
+      const run = motionRef.current;
+      const moving = t !== null && run !== null;
+      const affine = new THREE.Matrix4();
+      if (moving) {
+        const a = siteMotionAffine(run!.motion, t!);
+        affine.set(
+          a[0], a[1], a[2], a[3],
+          a[4], a[5], a[6], a[7],
+          a[8], a[9], a[10], a[11],
+          0.0, 0.0, 0.0, 1.0,
+        );
+      }
+
+      const matrix = new THREE.Matrix4();
+      const position = new THREE.Vector3();
+      for (let i = 0; i < items.length; i++) {
+        const x = items[i].coordinate_cart;
+        position.set(x[0], x[1], x[2]);
+        if (moving) {
+          position.applyMatrix4(affine);
+        }
+        const radius = radii[i];
+        matrix.makeScale(radius, radius, radius);
+        matrix.setPosition(position);
+        mesh.setMatrixAt(i, matrix);
+      }
+
+      mesh.instanceMatrix.needsUpdate = true;
+      // The atoms travel out of the block they started in, so the bounds have
+      // to travel with them: a stale bounding sphere has the whole mesh culled
+      // as it leaves, and leaves it unhoverable where it arrives.
+      mesh.computeBoundingSphere();
+      writtenRef.current = t;
+    },
+    [meshRef, items, radii, motionRef],
+  );
+
+  // The scene is only drawn on demand, and this wrote to the mesh behind
+  // react-three-fiber's back: without the invalidate, a change with no visible
+  // cause of its own -- a size slider, a different coloring -- would not appear
+  // until something else happened to draw a frame.
+  useEffect(() => {
+    write(motionProgress(motionRef.current));
+    invalidate();
+  }, [write, invalidate, motionRef]);
+
+  useFrame(() => {
+    const t = motionProgress(motionRef.current);
+    if (t === null || t === writtenRef.current) {
+      return;
+    }
+    write(t);
+  });
+}
+
 // Every drawn site, as one instanced sphere mesh.
 //
 // One mesh keeps the draw call count independent of the number of cells drawn,
@@ -772,6 +1004,7 @@ function Sites({
   highlighting,
   markerScale,
   unhighlightedScale,
+  motionRef,
   hoverEnabled,
   onHover,
 }: {
@@ -783,50 +1016,43 @@ function Sites({
   highlighting: boolean;
   markerScale: number;
   unhighlightedScale: number;
+  motionRef: MotionRunRef;
   hoverEnabled: boolean;
   onHover: (index: number | null) => void;
 }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((state) => state.invalidate);
 
+  // `sublattice` is the site's index in the prim basis, so it indexes the
+  // per-site parameters directly.
+  const radii = useMemo(
+    () =>
+      drawn.map((item) => {
+        const params = siteDraw[item.site.sublattice];
+        const isSetAside = highlighting && !params.isHighlighted;
+        return params.radius * markerScale * (isSetAside ? unhighlightedScale : 1.0);
+      }),
+    [drawn, siteDraw, highlighting, markerScale, unhighlightedScale],
+  );
+
+  useInstancePlacement(meshRef, drawn, radii, motionRef);
+
+  // Colors, which no motion changes: an operation of the prim's symmetry
+  // carries a site onto one that allows the same occupants, so the atoms keep
+  // their colors as they travel.
   useEffect(() => {
     const mesh = meshRef.current;
     if (!mesh) {
       return;
     }
-    const matrix = new THREE.Matrix4();
-
-    // `sublattice` is the site's index in the prim basis, so it indexes the
-    // per-site parameters directly.
     for (let i = 0; i < drawn.length; i++) {
-      const item = drawn[i];
-      const params = siteDraw[item.site.sublattice];
-      const isSetAside = highlighting && !params.isHighlighted;
-
-      const radius =
-        params.radius * markerScale * (isSetAside ? unhighlightedScale : 1.0);
-      matrix.makeScale(radius, radius, radius);
-      matrix.setPosition(
-        item.coordinate_cart[0],
-        item.coordinate_cart[1],
-        item.coordinate_cart[2],
-      );
-      mesh.setMatrixAt(i, matrix);
-      mesh.setColorAt(i, params.color);
+      mesh.setColorAt(i, siteDraw[drawn[i].site.sublattice].color);
     }
-
-    mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) {
       mesh.instanceColor.needsUpdate = true;
     }
-    mesh.computeBoundingSphere();
-
-    // The scene is only drawn on demand, and this wrote to the mesh behind
-    // react-three-fiber's back: without this, a change with no visible cause
-    // of its own -- a size slider, a different coloring -- would not appear
-    // until something else happened to draw a frame.
     invalidate();
-  }, [siteDraw, drawn, highlighting, markerScale, unhighlightedScale, invalidate]);
+  }, [siteDraw, drawn, invalidate]);
 
   const handleMove = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
@@ -867,47 +1093,34 @@ function HighlightOutlines({
   markerScale,
   highlightColor,
   outlineFraction,
+  motionRef,
 }: {
   siteDraw: SiteDrawParams[];
   drawn: DrawnSite[];
   markerScale: number;
   highlightColor: string;
   outlineFraction: number;
+  motionRef: MotionRunRef;
 }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
-  const invalidate = useThree((state) => state.invalidate);
 
   const outlined = useMemo(
     () => drawn.filter((item) => siteDraw[item.site.sublattice].isHighlighted),
     [drawn, siteDraw],
   );
 
-  useEffect(() => {
-    const mesh = meshRef.current;
-    if (!mesh) {
-      return;
-    }
-    const matrix = new THREE.Matrix4();
+  const radii = useMemo(
+    () =>
+      outlined.map(
+        (item) =>
+          siteDraw[item.site.sublattice].radius *
+          markerScale *
+          (1.0 + outlineFraction),
+      ),
+    [outlined, siteDraw, markerScale, outlineFraction],
+  );
 
-    for (let i = 0; i < outlined.length; i++) {
-      const item = outlined[i];
-      const radius =
-        siteDraw[item.site.sublattice].radius *
-        markerScale *
-        (1.0 + outlineFraction);
-      matrix.makeScale(radius, radius, radius);
-      matrix.setPosition(
-        item.coordinate_cart[0],
-        item.coordinate_cart[1],
-        item.coordinate_cart[2],
-      );
-      mesh.setMatrixAt(i, matrix);
-    }
-
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.computeBoundingSphere();
-    invalidate();
-  }, [siteDraw, outlined, markerScale, outlineFraction, invalidate]);
+  useInstancePlacement(meshRef, outlined, radii, motionRef);
 
   if (outlined.length === 0) {
     return null;
@@ -935,11 +1148,12 @@ function HighlightOutlines({
 // however many are drawn.
 function framing(
   superlatticeVectors: number[][],
+  shift: number[],
 ): { center: [number, number, number]; radius: number } {
   const [A, B, C] = superlatticeVectors;
   const center: [number, number, number] = [0, 0, 0];
   for (let d = 0; d < 3; d++) {
-    center[d] = 0.5 * (A[d] + B[d] + C[d]);
+    center[d] = shift[d] + 0.5 * (A[d] + B[d] + C[d]);
   }
 
   // The eight corners of the supercell, which for a sheared one are not those
@@ -950,7 +1164,7 @@ function framing(
       for (const k of [0, 1]) {
         let d2 = 0.0;
         for (let d = 0; d < 3; d++) {
-          const x = i * A[d] + j * B[d] + k * C[d] - center[d];
+          const x = shift[d] + i * A[d] + j * B[d] + k * C[d] - center[d];
           d2 += x * x;
         }
         r2 = Math.max(r2, d2);
@@ -1003,6 +1217,12 @@ function FrameCamera({
   const invalidate = useThree((state) => state.invalidate);
   const fittedRef = useRef<string | null>(null);
 
+  // The camera this last placed. A change of projection replaces the camera
+  // object outright, and the one that arrives is at its own default position
+  // with nothing worth reading off it; any other run is the same camera, still
+  // wherever it was left.
+  const placedRef = useRef<THREE.Camera | null>(null);
+
   useLayoutEffect(() => {
     const controls = controlsRef.current;
 
@@ -1028,6 +1248,33 @@ function FrameCamera({
         )
       : viewRef.current!;
     fittedRef.current = fitKey;
+
+    const sameCamera = placedRef.current === camera;
+    placedRef.current = camera;
+
+    // Where the camera is now beats where it was last recorded.
+    //
+    // Not everything that moves the camera says so: the orientation gizmo
+    // tweens it directly and never fires the controls' end event, so the
+    // recorded view is left behind the moment it is used. Restoring that view
+    // here would undo the gizmo -- which is what turned the view back on its
+    // own when an operation was applied after aiming with it. Only the height
+    // taken in is kept as recorded, so that resizing the window still holds
+    // the apparent size rather than the zoom.
+    if (!needsFit && sameCamera && controls) {
+      const live = readView(
+        camera,
+        controls.target as THREE.Vector3,
+        size.height,
+      );
+      view = {
+        ...view,
+        direction: live.direction,
+        up: live.up,
+        target: live.target,
+        distance: live.distance,
+      };
+    }
 
     // Axes asked for turn the view to face them: b3 is where the camera looks
     // from and b2 is which way is up, which leaves b1 running to the right.
@@ -1119,12 +1366,30 @@ export interface PrimStructureViewProps {
   // the supercell. See `SITE_PLACEMENT_FOR_CELL_LINES`.
   siteLatticePoints?: number[][] | null;
 
+  // The cells the *atoms* are drawn from, when those are not the cells being
+  // outlined. They part once an operation has been applied: the atoms are
+  // carried from the block they set off in, while the outline is the cell the
+  // operation landed on. Defaults to the cells being outlined.
+  siteCellPoints?: number[][] | null;
+
   // The superlattice vectors, in Cartesian coordinates, as rows. The outline
   // and the camera framing are taken from these.
   superlatticeVectors?: number[][];
 
   // Which cell edges to draw.
   cellLines?: PrimCellLines;
+
+  // How many prim cells to move the whole drawn block by -- sites, cell edges
+  // and lattice vectors alike. Whole cells, so every site stays a site of the
+  // crystal; `centeringCellShift` is what gives the one that brings the
+  // Cartesian origin to the middle of the cell.
+  cellShift?: number[];
+
+  // The operation the sites have been carried by, if any: an atom of the
+  // block described by `latticePoints` is drawn at `matrix x + translation`.
+  // The cell edges and the lattice vectors are not carried with it, which is
+  // what leaves a screw's atoms standing off the corners they started on.
+  siteTransform?: {matrix: number[][]; translation: number[]};
 
   // The unit cell the transformation matrix names, in Cartesian coordinates,
   // as rows. The supercell is this cell multiplied `unitCellRepeats` times
@@ -1150,6 +1415,28 @@ export interface PrimStructureViewProps {
   // readout outside it. Pass one made by `makeCameraOrientationLink` and
   // follow it with `subscribeToCameraOrientation`.
   orientationLink?: CameraOrientationLink;
+
+  // A symmetry operation to show the atoms moving under, from
+  // `makeSiteMotion`. Passing a new object sets them off along it; the same
+  // one again does nothing, so it can be held in state across other changes.
+  //
+  // The atoms hold where they land until new sites arrive, so the caller draws
+  // the supercell the operation landed on when `onMotionEnd` says the atoms
+  // have arrived, and the structure is redrawn under them once the server has
+  // answered. Nothing else about the view moves: the cell stays outlined where
+  // it was until then.
+  motion?: SiteMotion | null;
+
+  // Called once, when the atoms reach the end of `motion`.
+  onMotionEnd?: () => void;
+
+  // Called to put the structure back where it started, undoing the travelling
+  // the applied operations have done. A button for it is offered beside
+  // "Reset view" only when this is given -- the two are the same kind of
+  // thing, one for where the camera is and one for where the structure is --
+  // and it is disabled while the structure has not moved.
+  onResetPosition?: () => void;
+  canResetPosition?: boolean;
 
   colorBy?: PrimColorBy;
 
@@ -1191,10 +1478,13 @@ export function PrimStructureView({
   geometry,
   latticePoints = [[0, 0, 0]],
   siteLatticePoints = null,
+  siteCellPoints = null,
   superlatticeVectors,
   unitCellVectors,
   unitCellRepeats = 1,
   cellLines = "primitive",
+  cellShift = NO_CELL_SHIFT,
+  siteTransform,
   latticeVectors = "origin",
   unitLatticeVectors = "none",
   colorBy = "default_occ",
@@ -1209,6 +1499,10 @@ export function PrimStructureView({
   gutter = GUTTER_DEFAULT,
   viewAxes = null,
   orientationLink,
+  motion = null,
+  onMotionEnd,
+  onResetPosition,
+  canResetPosition = true,
 }: PrimStructureViewProps) {
   const controlsRef = useRef<any>(null);
   const [resetToken, setResetToken] = useState(0);
@@ -1232,9 +1526,13 @@ export function PrimStructureView({
     setApplyToken((token) => token + 1);
   }, [viewAxes]);
 
-  // The view, as the user last left it. Recorded at the end of an interaction
-  // rather than continuously, so it only ever holds a view the user chose --
-  // never one this component set while re-framing.
+  // The view, as the camera last had it.
+  //
+  // Only read back when the camera object itself is replaced, which is a
+  // change of projection: every other time `FrameCamera` reads the live
+  // camera, which cannot fall behind. Recorded on every change and not only at
+  // the end of an interaction, because the orientation gizmo moves the camera
+  // without ever ending one.
   const viewRef = useRef<CameraView | null>(null);
   const rememberView = () => {
     const controls = controlsRef.current;
@@ -1254,15 +1552,67 @@ export function PrimStructureView({
   };
 
   // Before the early return below: hooks cannot be called conditionally.
-  const drawn = useMemo(
-    () =>
-      geometry ? makeDrawnSites(geometry, latticePoints, siteLatticePoints) : [],
-    [geometry, latticePoints, siteLatticePoints],
-  );
   // Without a supercell to frame on, the prim's own cell is the supercell,
   // and it is its own unit cell.
   const cellVectors = superlatticeVectors ?? geometry?.lattice_vectors;
   const unitCell = unitCellVectors ?? geometry?.lattice_vectors ?? [];
+  const drawn = useMemo(
+    () =>
+      geometry
+        ? makeDrawnSites(
+            geometry,
+            siteCellPoints ?? latticePoints,
+            siteLatticePoints,
+            cellShift,
+            siteTransform,
+          )
+        : [],
+    [
+      geometry,
+      latticePoints,
+      siteCellPoints,
+      siteLatticePoints,
+      cellShift,
+      siteTransform,
+    ],
+  );
+
+  // Where the block has been moved to, in Cartesian coordinates: the shift is
+  // in prim cells, and everything that is not a site is placed in Angstroms.
+  const shift = useMemo(() => {
+    const vectors = geometry?.lattice_vectors;
+    if (!vectors) {
+      return [0.0, 0.0, 0.0];
+    }
+    return [0, 1, 2].map(
+      (d) => -[0, 1, 2].reduce((sum, i) => sum + cellShift[i] * vectors[i][d], 0),
+    );
+  }, [geometry, cellShift]);
+
+  // The motion in progress, which the two meshes of atoms share.
+  //
+  // A motion belongs to the atoms it set off with, so new sites end it: they
+  // are the structure the operation landed on, drawn where the server says it
+  // is, and the path that led there is over. Marked while rendering rather
+  // than in an effect because a child's effects run before its parent's, and
+  // the meshes would otherwise place the new atoms along the old path -- with
+  // nothing left to draw a frame that corrects it.
+  const motionRef = useRef<MotionRun | null>(null);
+  const motionSitesRef = useRef<DrawnSite[] | null>(null);
+  if (motionSitesRef.current !== drawn) {
+    motionSitesRef.current = drawn;
+    if (motionRef.current !== null) {
+      motionRef.current.stale = true;
+    }
+  }
+
+  // A tooltip is pinned to where its atom rests, so it would be left behind by
+  // one that is moving.
+  useEffect(() => {
+    if (motion !== null) {
+      setHovered(null);
+    }
+  }, [motion]);
 
   // Which sets of vectors are drawn at the origin, so that the cell edges know
   // which of their own the scene already covers.
@@ -1279,9 +1629,9 @@ export function PrimStructureView({
   const view = useMemo(
     () =>
       cellVectors
-        ? framing(cellVectors)
+        ? framing(cellVectors, shift)
         : {center: [0, 0, 0] as [number, number, number], radius: 1.0},
-    [cellVectors],
+    [cellVectors, shift],
   );
   // Depends only on the prim, so the shades stay put as the view is changed.
   const occupantColors = useMemo(
@@ -1387,6 +1737,7 @@ export function PrimStructureView({
             superlatticeVectors={cellVectors ?? geometry.lattice_vectors}
             cellLines={cellLines}
             drawnVectors={drawnVectors}
+            shift={shift}
           />
           {latticeVectors === "origin" && (
             <LatticeVectors
@@ -1400,12 +1751,20 @@ export function PrimStructureView({
           {/* Always: the dial is not the only thing that may be following the
               camera, and a quaternion compared once a frame is not a cost. */}
           <ReportCameraOrientation link={link}/>
+          {/* Before the meshes, so that a motion is started and its frames are
+              asked for before anything places atoms along it. */}
+          <SiteMotionDriver
+            motion={motion}
+            motionRef={motionRef}
+            onMotionEnd={onMotionEnd}
+          />
           <Sites
             siteDraw={siteDraw}
             drawn={drawn}
             highlighting={highlight !== null}
             markerScale={markerScale}
             unhighlightedScale={unhighlightedScale}
+            motionRef={motionRef}
             hoverEnabled={hoverEnabled}
             onHover={setHovered}
           />
@@ -1415,6 +1774,7 @@ export function PrimStructureView({
             markerScale={markerScale}
             highlightColor={highlightColor}
             outlineFraction={outlineFraction}
+            motionRef={motionRef}
           />
 
           {hoveredSite && (
@@ -1462,6 +1822,7 @@ export function PrimStructureView({
             ref={controlsRef}
             enablePan={true}
             enableDamping={true}
+            onChange={rememberView}
             onEnd={rememberView}
           />
           <FrameCamera
@@ -1499,6 +1860,20 @@ export function PrimStructureView({
         >
           Reset view
         </Button>
+        {/* Where the structure is, rather than where it is looked at from:
+            the two are separate, so that putting the atoms back does not
+            disturb a view that has been aimed, and re-aiming the view does
+            not undo the travelling. */}
+        {onResetPosition !== undefined && (
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={onResetPosition}
+            disabled={!canResetPosition}
+          >
+            Reset position
+          </Button>
+        )}
         <Typography variant="caption" color="text.secondary">
           {hoverEnabled
             ? "drag to rotate, scroll to zoom, hover a site for its data"

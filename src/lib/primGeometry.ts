@@ -505,68 +505,13 @@ export function siteAttributeMatches(
   return items.includes(value);
 }
 
-// --- Drawing ---
-
-// One sphere to draw: a basis site, in one of the unit cells drawn.
-export interface DrawnSite {
-  site: PrimSiteInfo;
-
-  // Which unit cell the site is drawn in, as (i, j, k) multiples of the
-  // lattice vectors.
-  image: [number, number, number];
-
-  coordinate_cart: number[];
-}
-
-// The basis sites, repeated over the unit cells of a supercell.
-//
-// The cells come from the server, which asks CASM for them, so an arbitrary
-// transformation matrix draws as readily as a diagonal one -- the cells of a
-// sheared supercell are not a box and cannot be reached by counting along the
-// lattice vectors.
-//
-// Every site is drawn once per cell and no more: a site at the cell origin is
-// not repeated at the other corners of its cell, since those are the same site
-// of neighboring cells, drawn when those cells are.
-export function makeDrawnSites(
-  geometry: PrimGeometryData,
-  latticePoints: number[][],
-  siteLatticePoints?: number[][] | null,
-): DrawnSite[] {
-  const [a, b, c] = geometry.lattice_vectors;
-  const drawn: DrawnSite[] = [];
-
-  // With a translation per site, each basis site goes where it was put; with
-  // one per cell, every basis site of a cell shares its cell's. The per-site
-  // list is cell-major and basis-minor, which is the order this loop would
-  // have produced anyway.
-  const n = geometry.sites.length;
-  const points = siteLatticePoints ?? latticePoints;
-  const perSite = siteLatticePoints != null;
-
-  for (let index = 0; index < points.length; index++) {
-    const [i, j, k] = points[index];
-    const first = perSite ? index % n : 0;
-    const last = perSite ? first : n - 1;
-    for (let s = first; s <= last; s++) {
-      const site = geometry.sites[s];
-      const r = site.coordinate_cart;
-      drawn.push({
-        site,
-        image: [i, j, k],
-        coordinate_cart: [
-          r[0] + i * a[0] + j * b[0] + k * c[0],
-          r[1] + i * a[1] + j * b[1] + k * c[1],
-          r[2] + i * a[2] + j * b[2] + k * c[2],
-        ],
-      });
-    }
-  }
-
-  return drawn;
-}
-
 // Format a coordinate for a label.
+//
+// A value that rounds to zero is shown as zero and not as "-0.000": adding
+// zero to negative zero gives positive zero, which is the one arithmetic that
+// tells the two apart.
 export function formatCoordinate(coordinate: number[], digits: number = 3): string {
-  return `(${coordinate.map((x) => x.toFixed(digits)).join(", ")})`;
+  return `(${coordinate
+    .map((x) => (Number(x.toFixed(digits)) + 0).toFixed(digits))
+    .join(", ")})`;
 }
