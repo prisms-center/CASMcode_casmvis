@@ -99,6 +99,14 @@ export interface SupercellData {
   // The unit cell indices (i, j, k), one per unit cell of the supercell.
   lattice_points: number[][];
 
+  // Where each drawn site sits, when "supercell" placement was asked for, and
+  // null otherwise. One per drawn site, cell-major and basis-minor: entry
+  // `c * n_basis + b` is the translation for basis site `b` of cell `c`. These
+  // differ from `lattice_points` because bringing a site inside the
+  // parallelepiped moves it by a superlattice translation of its own, which
+  // the rest of its cell does not share.
+  site_lattice_points: number[][] | null;
+
   // The superlattice vectors, each in Cartesian coordinates, as the rows of
   // this list -- matching `PrimGeometryData.lattice_vectors`.
   superlattice_vectors: number[][];
@@ -180,15 +188,22 @@ export async function fetchEquivalentSupercells(
   return response.data as EquivalentSupercellsData;
 }
 
+// Where the sites are placed. "cell" leaves each basis site in the unit cell
+// that carries it; "supercell" brings every site inside the superlattice
+// parallelepiped. Which is wanted depends on which cells are being outlined --
+// see `SITE_PLACEMENT_FOR_CELL_LINES`.
+export type PrimSitePlacement = "cell" | "supercell";
+
 // Fetch the unit cells of a supercell of a project's prim.
 export async function fetchSupercell(
   proj_id: string,
   T: TransformationMatrix,
+  within: PrimSitePlacement = "cell",
 ): Promise<SupercellData> {
   const apiServerUrl: string = await getApiServerUrl();
   const response = await axios.get(
     `${apiServerUrl}/casm/project/${proj_id}/prim/supercell/`,
-    {params: {T: transformationParam(T)}},
+    {params: {T: transformationParam(T), within}},
   );
   return response.data as SupercellData;
 }
@@ -432,12 +447,25 @@ export interface DrawnSite {
 export function makeDrawnSites(
   geometry: PrimGeometryData,
   latticePoints: number[][],
+  siteLatticePoints?: number[][] | null,
 ): DrawnSite[] {
   const [a, b, c] = geometry.lattice_vectors;
   const drawn: DrawnSite[] = [];
 
-  for (const [i, j, k] of latticePoints) {
-    for (const site of geometry.sites) {
+  // With a translation per site, each basis site goes where it was put; with
+  // one per cell, every basis site of a cell shares its cell's. The per-site
+  // list is cell-major and basis-minor, which is the order this loop would
+  // have produced anyway.
+  const n = geometry.sites.length;
+  const points = siteLatticePoints ?? latticePoints;
+  const perSite = siteLatticePoints != null;
+
+  for (let index = 0; index < points.length; index++) {
+    const [i, j, k] = points[index];
+    const first = perSite ? index % n : 0;
+    const last = perSite ? first : n - 1;
+    for (let s = first; s <= last; s++) {
+      const site = geometry.sites[s];
       const r = site.coordinate_cart;
       drawn.push({
         site,

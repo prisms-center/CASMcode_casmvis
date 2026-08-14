@@ -61,6 +61,7 @@ import PrimStructureView, {
   MARKER_SCALE_MAX,
   MARKER_SCALE_MIN,
   PROJECTION_LABELS,
+  SITE_PLACEMENT_FOR_CELL_LINES,
   PrimCellLines,
   PrimColorBy,
   PrimHighlight,
@@ -367,6 +368,11 @@ function ProjectPrimVisReactPageImpl() {
   );
   const determinant = transformationDeterminant(transformation);
 
+  // Atoms fill whatever cells are outlined, so the cell lines decide where the
+  // sites are placed -- and a change to them is a different question for the
+  // server, not just a different way of drawing the same answer.
+  const sitePlacement = SITE_PLACEMENT_FOR_CELL_LINES[cellLines];
+
   // The unit cell the matrix names, which is the supercell divided back down
   // by the multiplier: the supercell is `T * mult`, so its vectors are `mult`
   // times the unit cell's, and no second request is needed to find them.
@@ -439,7 +445,7 @@ function ProjectPrimVisReactPageImpl() {
 
     let cancelled = false;
     const timer = setTimeout(() => {
-      fetchSupercell(proj_id, drawnTransformation)
+      fetchSupercell(proj_id, drawnTransformation, sitePlacement)
         .then((data) => {
           if (!cancelled) {
             setSupercell(data);
@@ -457,7 +463,7 @@ function ProjectPrimVisReactPageImpl() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [proj_id, drawnTransformation]);
+  }, [proj_id, drawnTransformation, sitePlacement]);
 
   // The settings, in a rail down the right-hand side: they cost the view
   // width, which it has to spare, rather than height, which is what a tall
@@ -812,6 +818,7 @@ function ProjectPrimVisReactPageImpl() {
         <PrimStructureView
           geometry={geometry}
           latticePoints={supercell?.lattice_points ?? [[0, 0, 0]]}
+          siteLatticePoints={supercell?.site_lattice_points ?? null}
           superlatticeVectors={supercell?.superlattice_vectors}
           unitCellVectors={unitCellVectors}
           unitCellRepeats={mult}

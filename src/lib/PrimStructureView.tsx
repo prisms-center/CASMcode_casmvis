@@ -36,6 +36,7 @@ import {
   PrimGeometryData,
   PrimSiteAttribute,
   PrimSiteInfo,
+  PrimSitePlacement,
   adjustColor,
   formatCoordinate,
   makeDrawnSites,
@@ -290,6 +291,24 @@ export const LATTICE_VECTORS_LABELS: Record<PrimLatticeVectors, string> = {
   origin: "At the origin",
   none: "None",
   cartesian: "With the Cartesian axes",
+};
+
+// Where the sites go, for each choice of cell lines: atoms fill whatever cells
+// are outlined.
+//
+// Outlining the primitive cells wants every site in the cell that carries it.
+// Outlining the unit cells or the supercell wants the sites to fill what is
+// outlined -- and those two are the same request, since the `Mult.` cubed unit
+// cells tile the supercell exactly. With nothing outlined the supercell is
+// still what the camera frames, so the sites fill that.
+//
+// The two cannot be had at once: the primitive cells tile a staircase region
+// of the same volume as the parallelepiped, not the parallelepiped itself.
+export const SITE_PLACEMENT_FOR_CELL_LINES: Record<PrimCellLines, PrimSitePlacement> = {
+  primitive: "cell",
+  unit: "supercell",
+  supercell: "supercell",
+  none: "supercell",
 };
 
 // What the two sets of vectors are called where they are drawn.
@@ -1096,6 +1115,10 @@ export interface PrimStructureViewProps {
   // an empty list draws nothing.
   latticePoints?: number[][];
 
+  // A translation per drawn site instead, where the sites were brought inside
+  // the supercell. See `SITE_PLACEMENT_FOR_CELL_LINES`.
+  siteLatticePoints?: number[][] | null;
+
   // The superlattice vectors, in Cartesian coordinates, as rows. The outline
   // and the camera framing are taken from these.
   superlatticeVectors?: number[][];
@@ -1167,6 +1190,7 @@ export interface PrimStructureViewProps {
 export function PrimStructureView({
   geometry,
   latticePoints = [[0, 0, 0]],
+  siteLatticePoints = null,
   superlatticeVectors,
   unitCellVectors,
   unitCellRepeats = 1,
@@ -1231,8 +1255,9 @@ export function PrimStructureView({
 
   // Before the early return below: hooks cannot be called conditionally.
   const drawn = useMemo(
-    () => (geometry ? makeDrawnSites(geometry, latticePoints) : []),
-    [geometry, latticePoints],
+    () =>
+      geometry ? makeDrawnSites(geometry, latticePoints, siteLatticePoints) : [],
+    [geometry, latticePoints, siteLatticePoints],
   );
   // Without a supercell to frame on, the prim's own cell is the supercell,
   // and it is its own unit cell.
