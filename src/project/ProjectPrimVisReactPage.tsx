@@ -63,6 +63,7 @@ import {
   accumulateTranslation,
   centeringOffset,
   composeRotations,
+  invertOperation,
   splitCellTranslation,
 } from "../lib/cellTranslation";
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
@@ -574,6 +575,12 @@ function ProjectPrimVisReactPageImpl() {
   // The atoms are shown travelling there rather than arriving there: the
   // matrix and translation the operation carries are the whole of what moves
   // them, and the supercell they land on is drawn once they have stopped.
+  //
+  // Stepping back takes only the supercell from the inverse operation's entry
+  // -- which cell it is is a matter of the lattice, and no translation enters
+  // it -- and builds the motion itself, by `invertOperation`. The entry's own
+  // translation is the inverse's brought inside the unit cell, which moves the
+  // atoms a lattice vector away from where they came.
   const applyOperation = (by: number) => {
     // One at a time, and not until the last step is on screen. A press while
     // the atoms are still travelling is ignored rather than queued: the second
@@ -598,16 +605,26 @@ function ProjectPrimVisReactPageImpl() {
       [T[2][0], T[2][1], T[2][2]],
     ];
 
-    // The identity moves no atom, and there is nothing to watch.
-    const path = makeSiteMotion(applied.matrix, applied.translation, applied.axis);
+    // What actually moves the atoms: the operation as it stands going forward,
+    // and the step that undoes it going back.
+    const {matrix, translation} =
+      by < 0
+        ? invertOperation(operation.matrix, operation.translation)
+        : {matrix: applied.matrix, translation: applied.translation};
+
+    // The identity moves no atom, and there is nothing to watch. The axis is a
+    // line, and an operation and its inverse share it, so either entry's names
+    // it; the direction along it only sets which way the angle is measured,
+    // and the angle is read off `matrix`.
+    const path = makeSiteMotion(matrix, translation, applied.axis);
     if (path === null) {
       setTransformation(next);
       return;
     }
     pendingRef.current = {
       transformation: next,
-      matrix: applied.matrix,
-      translation: applied.translation,
+      matrix,
+      translation,
       // What centering is asking for right now, so that the step can turn it
       // even when nothing is being carried yet.
       centering: homeCentering,

@@ -17,6 +17,7 @@ import {
   accumulateTranslation,
   centeringCellShift,
   composeRotations,
+  invertOperation,
   splitCellTranslation,
 } from "./cellTranslation.ts";
 
@@ -197,6 +198,64 @@ describe("turns compose, so one matrix stands for a run of operations", () => {
       (i) => carried[i][0] * x1[0] + carried[i][1] * x1[1] + carried[i][2] * x1[2],
     );
     vectorCloseTo(turned, [0.0, -1.0, 0.0], "x_1 carried twice");
+  });
+});
+
+describe("an operation and its inverse cancel", () => {
+  // A 4_1 screw along x_3: a quarter turn and a quarter of c.
+  const SCREW_TAU = [0.0, 0.0, A / 4.0];
+
+  it("turns the other way and slides the other way", () => {
+    const back = invertOperation(FOURFOLD_Z, SCREW_TAU);
+    // The transpose of a quarter turn is the quarter turn the other way.
+    for (let i = 0; i < 3; i++) {
+      vectorCloseTo(back.matrix[i], [FOURFOLD_Z[0][i], FOURFOLD_Z[1][i], FOURFOLD_Z[2][i]],
+        `row ${i}`);
+    }
+    // The turn is about the axis the screw slides along, so it leaves the
+    // slide alone and only its sign changes. This is the part that a lookup of
+    // the inverse in the factor group gets wrong: CASM stores that element's
+    // translation inside the cell, as +3c/4.
+    vectorCloseTo(back.translation, [0.0, 0.0, -A / 4.0], "slide back");
+  });
+
+  it("carries a glide's translation around with the turn", () => {
+    // A translation across the turn, unlike a screw's along it, comes back
+    // turned as well as negated, and not simply negated: the turn back carries
+    // half of a onto minus half of b, and negating that gives plus half of b.
+    const back = invertOperation(FOURFOLD_Z, [A / 2.0, 0.0, 0.0]);
+    vectorCloseTo(back.translation, [0.0, A / 2.0, 0.0], "turned and negated");
+  });
+
+  it("leaves nothing behind when applied after the operation", () => {
+    // What the view is counting on: the step back is the step forward undone,
+    // so the atoms are where they set out from and the running translation is
+    // zero -- not a whole cell, which is what the wrapped translation leaves.
+    const back = invertOperation(FOURFOLD_Z, SCREW_TAU);
+    const turned = composeRotations(back.matrix, FOURFOLD_Z);
+    for (let i = 0; i < 3; i++) {
+      vectorCloseTo(turned[i], IDENTITY[i], `row ${i}`);
+    }
+    const travelled = accumulateTranslation(SCREW_TAU, back.matrix, back.translation);
+    vectorCloseTo(travelled, [0.0, 0.0, 0.0], "nothing carried");
+  });
+
+  it("is its own inverse for a half turn, but not for the slide", () => {
+    // A 2_1 screw: the turn back is the same turn, which is why the two
+    // buttons look alike -- but the slide back is the opposite of the slide.
+    const back = invertOperation(TWOFOLD_Z, [0.0, 0.0, A / 2.0]);
+    for (let i = 0; i < 3; i++) {
+      vectorCloseTo(back.matrix[i], TWOFOLD_Z[i], `row ${i}`);
+    }
+    vectorCloseTo(back.translation, [0.0, 0.0, -A / 2.0], "slide back");
+  });
+
+  it("leaves an operation with no translation to its rotation alone", () => {
+    const back = invertOperation(IDENTITY, [0.0, 0.0, 0.0]);
+    for (let i = 0; i < 3; i++) {
+      vectorCloseTo(back.matrix[i], IDENTITY[i], `row ${i}`);
+    }
+    vectorCloseTo(back.translation, [0.0, 0.0, 0.0], "no slide");
   });
 });
 

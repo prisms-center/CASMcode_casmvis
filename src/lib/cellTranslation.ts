@@ -158,6 +158,40 @@ export function splitCellTranslation(
   };
 }
 
+// A symmetry operation undone: the operation that carries every atom back to
+// where it set out from.
+//
+// An operation takes an atom at Cartesian x to `R x + tau`, so the one that
+// brings it back is `R^-1 x - R^-1 tau`, and `R^-1` is `R` transposed -- the
+// Cartesian matrix of a crystal symmetry operation is orthogonal.
+//
+// This is built rather than looked up, and that is the point of it. The
+// inverse *is* in the factor group, and its index comes with every operation
+// the server serves, but CASM brings each element's translation inside the
+// unit cell, so what is stored against the inverse of a screw or a glide is
+// `-R^-1 tau` plus a lattice vector. That is the same operation -- it lands
+// every atom on the same site -- but it is not the step back: a 6_3 screw
+// undone by it slides the atoms half a cell further along the axis instead of
+// half a cell back down it. Composing here instead makes "back" exactly undo
+// "forward", which is what the running translation is counting on.
+export function invertOperation(
+  matrix: number[][],
+  translation: number[],
+): {matrix: number[][]; translation: [number, number, number]} {
+  const inverse = [0, 1, 2].map((i) => [0, 1, 2].map((j) => matrix[j][i]));
+  return {
+    matrix: inverse,
+    translation: [0, 1, 2].map(
+      (i) =>
+        -(
+          inverse[i][0] * translation[0] +
+          inverse[i][1] * translation[1] +
+          inverse[i][2] * translation[2]
+        ),
+    ) as [number, number, number],
+  };
+}
+
 // Where an operation carries a translation that has already been accumulated:
 // the atoms already stand `translation` from where the cells put them, and the
 // operation turns that offset as it turns everything else before adding its
