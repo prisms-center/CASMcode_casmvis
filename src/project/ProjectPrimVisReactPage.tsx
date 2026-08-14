@@ -6,12 +6,18 @@
 // work in `lib/PrimStructureView.tsx`, which takes a prim geometry and draws
 // it, and leaves only the controls here.
 
-import {useEffect, useMemo, useState} from "react";
+import {useEffect, useMemo, useRef, useState} from "react";
 import {useNavigate, useParams} from "react-router-dom";
 
 import Alert, {AlertColor} from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import IconButton from "@mui/material/IconButton";
 import Divider from "@mui/material/Divider";
+import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import PlayArrowIcon from "@mui/icons-material/PlayArrow";
+import StopIcon from "@mui/icons-material/Stop";
 import FormControl from "@mui/material/FormControl";
 import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
@@ -30,13 +36,21 @@ import NotFound from "../components/NotFound.tsx";
 import SelectForm from "../components/SelectForm.tsx";
 import {ProjectData} from "../lib/model.ts";
 import {
+  IDENTITY_TRANSFORMATION,
   PrimGeometryData,
   PrimSiteAttribute,
   SITE_ATTRIBUTES,
+  SupercellData,
+  TransformationMatrix,
   defaultAttributeValue,
   fetchPrimGeometry,
+  EquivalentSupercellsData,
+  fetchCanonicalSupercell,
+  fetchEquivalentSupercells,
+  fetchSupercell,
   getSiteAttribute,
   siteAttributeValues,
+  transformationDeterminant,
 } from "../lib/primGeometry";
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
 import SettingsPanel from "../lib/SettingsPanel";
@@ -60,7 +74,7 @@ import PrimStructureView, {
 
 const VIEW_CAPTION =
   "Each basis site of the prim is drawn as its first allowed occupant, at that " +
-  "species' size and color, in the unit cells shown. A site at a cell corner or " +
+  "species' size and color, in the primitive cells shown. A site at a cell corner or " +
   "face is drawn once, in its own cell, not repeated at the equivalent positions " +
   "of the neighboring cells.";
 
@@ -77,6 +91,19 @@ const COLOR_BY: PrimColorBy = "default_chemical_name";
 // `low=1, high=None`, and a block big enough to be slow is the caller's to
 // judge -- the view reports how many sites it is drawing.
 const MIN_REPEAT = 1;
+
+// How long to wait before asking the server which unit cells a supercell
+// holds. Typing "12" passes through "1", and the supercell that names is not
+// worth a request of its own.
+const SUPERCELL_DEBOUNCE_MS = 250;
+
+// How long each equivalent supercell is shown for while touring them.
+const TOUR_INTERVAL_MS = 1200;
+
+// How wide one entry of the transformation matrix is. Three of them and the
+// multiplier beside them have to fit the rail, and each keeps its spinner
+// arrows, which is most of what the width is for.
+const ENTRY_WIDTH = 72;
 
 // How wide the settings rail is. Enough for four Miller-Bravais indices
 // across, which is the widest thing in it.
@@ -105,16 +132,34 @@ function ProjectPrimVisReactPageImpl() {
   const [loading, setLoading] = useState<boolean>(false);
 
   // -- View state --
-  const [repeats, setRepeats] = useState<[number, number, number]>([1, 1, 1]);
-  // Multiplies all three, as the Bokeh view's "Mult." does: the block drawn is
-  // `diag(a, b, c) * m` unit cells.
+  // The supercell drawn, as CASM names one: an integer transformation matrix
+  // `T` with the superlattice `S = P T`. A plain block of cells is its
+  // diagonal, `diag(a, b, c)`; everything off the diagonal is a supercell that
+  // no count of cells along the lattice vectors could describe.
+  const [transformation, setTransformation] = useState<TransformationMatrix>(
+    IDENTITY_TRANSFORMATION,
+  );
+  // Multiplies the whole matrix, as the Bokeh view's "Mult." does.
   const [mult, setMult] = useState<number>(1);
+
+  // Which unit cells the supercell holds, from the server.
+  const [supercell, setSupercell] = useState<SupercellData | null>(null);
+  const [supercellError, setSupercellError] = useState<string>("");
+
+  // The supercells equivalent to this one, and which of them this is.
+  const [equivalents, setEquivalents] =
+    useState<EquivalentSupercellsData | null>(null);
+
+  // Whether to walk through the equivalents on a timer.
+  const [touring, setTouring] = useState(false);
   const [highlightKey, setHighlightKey] = useState<string>(NO_HIGHLIGHT);
   const [highlightValue, setHighlightValue] = useState<string>("");
   const [projection, setProjection] = useState<PrimProjection>("single-point");
-  const [cellLines, setCellLines] = useState<PrimCellLines>("all");
+  const [cellLines, setCellLines] = useState<PrimCellLines>("primitive");
   const [latticeVectors, setLatticeVectors] =
     useState<PrimLatticeVectors>("origin");
+  const [unitLatticeVectors, setUnitLatticeVectors] =
+    useState<PrimLatticeVectors>("none");
 
   // Whether the projection axes section is open, which is when its readouts
   // are worth keeping up with the camera.
@@ -240,22 +285,179 @@ function ProjectPrimVisReactPageImpl() {
   const asCount = (value: number): number | null =>
     Number.isFinite(value) ? Math.max(Math.round(value), MIN_REPEAT) : null;
 
-  const setRepeat = (index: number, value: number) => {
-    const count = asCount(value);
-    if (count === null) {
-      return;
-    }
-    const next: [number, number, number] = [...repeats];
-    next[index] = count;
-    setRepeats(next);
+  const editTransformation = (
+    edit: (next: TransformationMatrix) => void,
+  ): void => {
+    const next = transformation.map((row) => [...row]) as TransformationMatrix;
+    edit(next);
+    setTransformation(next);
   };
 
-  // What is actually drawn: the cells along each lattice vector, multiplied.
-  const drawnRepeats: [number, number, number] = [
-    repeats[0] * mult,
-    repeats[1] * mult,
-    repeats[2] * mult,
-  ];
+  // Step to another of the equivalent supercells, wrapping at either end.
+  const stepEquivalent = (by: number) => {
+    if (equivalents === null) {
+      return;
+    }
+    const matrices = equivalents.transformation_matrices;
+    if (matrices.length === 0) {
+      return;
+    }
+    // From -1 -- the supercell is none of them, which should not happen --
+    // stepping forward lands on the first.
+    const from = equivalents.index < 0 ? -1 : equivalents.index;
+    const next = (((from + by) % matrices.length) + matrices.length) % matrices.length;
+    const T = matrices[next];
+    setTransformation([
+      [T[0][0], T[0][1], T[0][2]],
+      [T[1][0], T[1][1], T[1][2]],
+      [T[2][0], T[2][1], T[2][2]],
+    ]);
+  };
+
+  // The canonical form is CASM's to decide -- it needs the prim's symmetry, so
+  // it is a request rather than a calculation here. Building a supercell to
+  // answer is more work than drawing one, which is why this is asked only when
+  // the button is pressed rather than kept up to date as the matrix is typed.
+  const makeCanonical = () => {
+    if (!proj_id) {
+      return;
+    }
+    fetchCanonicalSupercell(proj_id, transformation)
+      .then((data) => {
+        const T = data.canonical_transformation_matrix_to_super;
+        setTransformation([
+          [T[0][0], T[0][1], T[0][2]],
+          [T[1][0], T[1][1], T[1][2]],
+          [T[2][0], T[2][1], T[2][2]],
+        ]);
+        setSupercellError("");
+      })
+      .catch((e) => {
+        setSupercellError(e?.response?.data?.detail ?? String(e));
+      });
+  };
+
+  // Negate every entry, which negates all three unit cell vectors and so
+  // flips the sign of the determinant -- what `xtal::Lattice::make_right_handed`
+  // does to a left-handed lattice. The cell is the reflection of the one it
+  // replaces, holding the same number of primitive cells.
+  const makeRightHanded = () => {
+    editTransformation((next) => {
+      for (const row of [0, 1, 2]) {
+        for (const column of [0, 1, 2]) {
+          next[row][column] = -next[row][column];
+        }
+      }
+    });
+  };
+
+  const setEntry = (row: number, column: number, value: number) => {
+    if (Number.isFinite(value)) {
+      editTransformation((next) => {
+        next[row][column] = Math.round(value);
+      });
+    }
+  };
+
+  // What is actually drawn: the transformation, multiplied.
+  const drawnTransformation = useMemo(
+    () =>
+      transformation.map((row) => row.map((x) => x * mult)) as TransformationMatrix,
+    [transformation, mult],
+  );
+  const determinant = transformationDeterminant(transformation);
+
+  // The unit cell the matrix names, which is the supercell divided back down
+  // by the multiplier: the supercell is `T * mult`, so its vectors are `mult`
+  // times the unit cell's, and no second request is needed to find them.
+  const unitCellVectors = useMemo(
+    () =>
+      supercell
+        ? supercell.superlattice_vectors.map((v) => v.map((x) => x / mult))
+        : undefined,
+    [supercell, mult],
+  );
+
+  // The equivalents of the unit cell itself, not of the block that `Mult.`
+  // makes of it: multiplying a cell does not change which orientations of it
+  // the prim's symmetry allows.
+  useEffect(() => {
+    if (!proj_id || transformationDeterminant(transformation) === 0) {
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchEquivalentSupercells(proj_id, transformation)
+        .then((data) => {
+          if (!cancelled) {
+            setEquivalents(data);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setEquivalents(null);
+          }
+        });
+    }, SUPERCELL_DEBOUNCE_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [proj_id, transformation]);
+
+  // The tour. Each step sets the matrix, which sends the fetches above after
+  // it; the interval is long enough for those to land, and after one lap every
+  // answer is served from the cache.
+  //
+  // The timer calls through a ref so that it depends on nothing but whether
+  // the tour is running: taking `stepEquivalent` as a dependency would tear
+  // the interval down and build it again on every render, and restarting a
+  // 1.2 second timer that often is a timer that never fires.
+  const stepRef = useRef(stepEquivalent);
+  stepRef.current = stepEquivalent;
+
+  useEffect(() => {
+    if (!touring) {
+      return;
+    }
+    const timer = setInterval(() => stepRef.current(1), TOUR_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [touring]);
+
+  // The unit cells come from the server, which asks CASM which ones a
+  // supercell holds -- a sheared supercell's cells are not a box, and are not
+  // something to work out twice in two languages.
+  useEffect(() => {
+    if (!proj_id) {
+      return;
+    }
+    if (transformationDeterminant(drawnTransformation) === 0) {
+      setSupercellError("A singular transformation matrix is not a supercell.");
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchSupercell(proj_id, drawnTransformation)
+        .then((data) => {
+          if (!cancelled) {
+            setSupercell(data);
+            setSupercellError("");
+          }
+        })
+        .catch((e) => {
+          if (!cancelled) {
+            setSupercellError(e?.response?.data?.detail ?? String(e));
+          }
+        });
+    }, SUPERCELL_DEBOUNCE_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [proj_id, drawnTransformation]);
 
   // The settings, in a rail down the right-hand side: they cost the view
   // width, which it has to spare, rather than height, which is what a tall
@@ -317,36 +519,131 @@ function ProjectPrimVisReactPageImpl() {
         </Box>
       </SettingsPanel>
 
-      {/* The block of cells drawn: `diag(a, b, c) * m` of them. */}
+      {/* The supercell drawn: the transformation matrix `T`, multiplied. */}
       <SettingsPanel title="Supercell">
-        <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
-          {["a", "b", "c"].map((label, index) => (
+        <Box sx={{display: "flex", flexDirection: "column", gap: 1}}>
+          <Box sx={{display: "flex", justifyContent: "space-between"}}>
+            <Typography variant="caption" color="text.secondary">
+              Unit cell
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              {`Unit vol. = ${determinant}`}
+            </Typography>
+          </Box>
+
+          <Box sx={{display: "flex", gap: 1, alignItems: "center"}}>
+            {/* Every entry of the matrix. A plain block of cells is the
+                diagonal; everything else is a cell that no count of cells
+                along the primitive vectors could describe. */}
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: `repeat(3, ${ENTRY_WIDTH}px)`,
+                gap: 0.75,
+              }}
+            >
+              {[0, 1, 2].map((row) =>
+                [0, 1, 2].map((column) => (
+                  <TextField
+                    key={`${row}${column}`}
+                    type="number"
+                    size="small"
+                    value={transformation[row][column]}
+                    onChange={(event) =>
+                      setEntry(row, column, Number(event.target.value))
+                    }
+                    inputProps={{
+                      step: 1,
+                      "aria-label": `T ${row + 1} ${column + 1}`,
+                    }}
+                  />
+                )),
+              )}
+            </Box>
+
+            {/* The supercell drawn is the unit cell this many times over along
+                each of its own vectors. */}
+            <Typography variant="body2" color="text.secondary">
+              ×
+            </Typography>
+
             <TextField
-              key={label}
-              label={`Cells along ${label}`}
+              label="Mult."
               type="number"
               size="small"
-              value={repeats[index]}
-              onChange={(event) => setRepeat(index, Number(event.target.value))}
+              value={mult}
+              onChange={(event) => {
+                const count = asCount(Number(event.target.value));
+                if (count !== null) {
+                  setMult(count);
+                }
+              }}
               inputProps={{min: MIN_REPEAT, step: 1}}
-              sx={{width: 130}}
+              sx={{width: ENTRY_WIDTH}}
             />
-          ))}
+          </Box>
 
-          <TextField
-            label="Mult."
-            type="number"
-            size="small"
-            value={mult}
-            onChange={(event) => {
-              const count = asCount(Number(event.target.value));
-              if (count !== null) {
-                setMult(count);
-              }
-            }}
-            inputProps={{min: MIN_REPEAT, step: 1}}
-            sx={{width: 100}}
-          />
+          {/* The same unit cell in each of the orientations the prim's
+              symmetry allows, to step through or watch. */}
+          {equivalents !== null && equivalents.transformation_matrices.length > 0 && (
+            <Box sx={{display: "flex", gap: 0.5, alignItems: "center", flexWrap: "wrap"}}>
+              <Typography variant="caption" color="text.secondary" sx={{marginRight: 0.5}}>
+                {`${equivalents.index < 0 ? "?" : equivalents.index + 1}`}
+                {` / ${equivalents.transformation_matrices.length} equivalents`}
+              </Typography>
+              <IconButton
+                size="small"
+                onClick={() => stepEquivalent(-1)}
+                aria-label="previous equivalent supercell"
+              >
+                <ChevronLeftIcon fontSize="small"/>
+              </IconButton>
+              <IconButton
+                size="small"
+                onClick={() => stepEquivalent(1)}
+                aria-label="next equivalent supercell"
+              >
+                <ChevronRightIcon fontSize="small"/>
+              </IconButton>
+              <IconButton
+                size="small"
+                onClick={() => setTouring(!touring)}
+                aria-label={touring ? "stop" : "play"}
+              >
+                {touring ? <StopIcon fontSize="small"/> : <PlayArrowIcon fontSize="small"/>}
+              </IconButton>
+            </Box>
+          )}
+
+          {/* The canonical form of the unit cell, which is CASM's answer and
+              is right-handed, so it settles the handedness too. Offered
+              whatever the matrix is: pressing it on a cell that is already
+              canonical simply leaves it alone. */}
+          <Box>
+            <Button size="small" onClick={makeCanonical}>
+              Make canonical
+            </Button>
+          </Box>
+
+          {supercellError !== "" && (
+            <Typography variant="caption" color="error">
+              {supercellError}
+            </Typography>
+          )}
+
+          {/* Nothing is wrong with a left-handed cell, and CASM takes one --
+              but not everything that reads one assumes it, so it is worth
+              saying, with the one-click way out beside it. */}
+          {determinant < 0 && (
+            <Box sx={{display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap"}}>
+              <Typography variant="caption" color="warning.main">
+                A left-handed unit cell: the determinant is negative.
+              </Typography>
+              <Button size="small" onClick={makeRightHanded}>
+                Make right-handed
+              </Button>
+            </Box>
+          )}
         </Box>
       </SettingsPanel>
 
@@ -390,13 +687,39 @@ function ProjectPrimVisReactPageImpl() {
           </FormControl>
 
           <FormControl sx={{minWidth: 190}} size="small">
-            <InputLabel id="prim-lattice-vectors-label">Lattice vectors</InputLabel>
+            <InputLabel id="prim-lattice-vectors-label">
+              Primitive lattice vectors
+            </InputLabel>
             <Select
               labelId="prim-lattice-vectors-label"
-              label="Lattice vectors"
+              label="Primitive lattice vectors"
               value={latticeVectors}
               onChange={(event: SelectChangeEvent<string>) =>
                 setLatticeVectors(event.target.value as PrimLatticeVectors)
+              }
+            >
+              {(Object.keys(LATTICE_VECTORS_LABELS) as PrimLatticeVectors[]).map(
+                (key) => (
+                  <MenuItem key={key} value={key}>
+                    {LATTICE_VECTORS_LABELS[key]}
+                  </MenuItem>
+                ),
+              )}
+            </Select>
+          </FormControl>
+
+          {/* The same choice for a', b', c', the vectors of the unit cell the
+              transformation matrix names. */}
+          <FormControl sx={{minWidth: 190}} size="small">
+            <InputLabel id="prim-unit-lattice-vectors-label">
+              Unit cell lattice vectors
+            </InputLabel>
+            <Select
+              labelId="prim-unit-lattice-vectors-label"
+              label="Unit cell lattice vectors"
+              value={unitLatticeVectors}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setUnitLatticeVectors(event.target.value as PrimLatticeVectors)
               }
             >
               {(Object.keys(LATTICE_VECTORS_LABELS) as PrimLatticeVectors[]).map(
@@ -488,7 +811,11 @@ function ProjectPrimVisReactPageImpl() {
 
         <PrimStructureView
           geometry={geometry}
-          repeats={drawnRepeats}
+          latticePoints={supercell?.lattice_points ?? [[0, 0, 0]]}
+          superlatticeVectors={supercell?.superlattice_vectors}
+          unitCellVectors={unitCellVectors}
+          unitCellRepeats={mult}
+          unitLatticeVectors={unitLatticeVectors}
           cellLines={cellLines}
           latticeVectors={latticeVectors}
           colorBy={COLOR_BY}

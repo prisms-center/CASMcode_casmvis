@@ -268,17 +268,22 @@ export interface PrimHighlight {
 
 // Which cell edges to draw: every unit cell, only the block of cells as a
 // whole -- the supercell the drawn cells make up -- or none of them.
-export type PrimCellLines = "all" | "supercell" | "none";
+// Which cells are outlined. There are two cells to choose between and not one:
+// the prim's own, and the unit cell the transformation matrix names -- which
+// for a BCC prim and `[[0,1,1],[1,0,1],[1,1,0]]` is the conventional cubic
+// cell, holding the two primitive cells its determinant counts.
+export type PrimCellLines = "primitive" | "unit" | "supercell" | "none";
 
 export const CELL_LINES_LABELS: Record<PrimCellLines, string> = {
-  all: "All unit cells",
+  primitive: "Primitive cells",
+  unit: "Unit cells",
   supercell: "Supercell only",
   none: "None",
 };
 
-// Where the lattice vectors a, b, c are shown: drawn to scale in the scene
-// from the origin of the first cell, not shown, or as a dial in the corner of
-// the view, beside the Cartesian axes.
+// Where a set of lattice vectors is shown: drawn to scale in the scene from
+// the origin of the first cell, not shown, or as a dial in the corner of the
+// view, beside the Cartesian axes.
 export type PrimLatticeVectors = "origin" | "none" | "cartesian";
 
 export const LATTICE_VECTORS_LABELS: Record<PrimLatticeVectors, string> = {
@@ -286,6 +291,10 @@ export const LATTICE_VECTORS_LABELS: Record<PrimLatticeVectors, string> = {
   none: "None",
   cartesian: "With the Cartesian axes",
 };
+
+// What the two sets of vectors are called where they are drawn.
+const PRIMITIVE_LABELS = ["a", "b", "c"];
+const UNIT_CELL_LABELS = ["a'", "b'", "c'"];
 
 function baseColor(
   geometry: PrimGeometryData,
@@ -342,79 +351,129 @@ function makeSiteDrawParams(
   });
 }
 
-// The cell edges: those of every unit cell drawn, or only the twelve of the
-// block as a whole, according to `cellLines`.
+// The cell edges: those of every primitive cell, of every unit cell, or only
+// the twelve of the supercell as a whole, according to `cellLines`.
 //
-// Where the lattice vectors are drawn in the scene they already cover the
-// three edges leaving the origin, so those are left out -- but only where they
-// coincide, which for the block outline is only when the block is one cell
-// deep along that direction. Dropping a longer edge would leave the outline
-// open. With the vectors shown elsewhere or not at all, nothing else draws
-// them and `skipOriginEdges` is false.
+// All three are the same drawing over different cells -- a set of origins and
+// the three vectors a cell is spanned by -- so they are one loop, and only the
+// choice of those two differs.
+//
+// Where a set of lattice vectors is drawn in the scene it already covers the
+// three edges leaving the origin, so those are left out; `drawnVectors` says
+// which sets are drawn. Only an edge that really coincides with one is
+// dropped, since dropping a longer edge would leave the cell open.
 function CellEdges({
   geometry,
-  repeats,
+  latticePoints,
+  unitCellVectors,
+  unitCellRepeats,
+  superlatticeVectors,
   cellLines,
-  skipOriginEdges,
+  drawnVectors,
 }: {
   geometry: PrimGeometryData;
-  repeats: [number, number, number];
+  latticePoints: number[][];
+  unitCellVectors: number[][];
+
+  // How many unit cells the supercell is, along each of its own vectors.
+  unitCellRepeats: number;
+
+  superlatticeVectors: number[][];
   cellLines: PrimCellLines;
-  skipOriginEdges: boolean;
+
+  // The sets of lattice vectors drawn at the origin, whichever they are.
+  drawnVectors: number[][][];
 }) {
   const points = useMemo(() => {
-    const [a, b, c] = geometry.lattice_vectors;
-    const corner = (i: number, j: number, k: number): [number, number, number] => [
-      i * a[0] + j * b[0] + k * c[0],
-      i * a[1] + j * b[1] + k * c[1],
-      i * a[2] + j * b[2] + k * c[2],
-    ];
-
     if (cellLines === "none") {
       return [];
     }
 
-    // The grid the edges run on: one unit cell at a time for "all", the whole
-    // block in one step for "supercell", which leaves just its outer corners.
-    const step: [number, number, number] =
-      cellLines === "all" ? [1, 1, 1] : repeats;
-    const counts: [number, number, number] = [
-      repeats[0] / step[0],
-      repeats[1] / step[1],
-      repeats[2] / step[2],
-    ];
+    // The twelve edges of one parallelepiped, each named once by the integer
+    // corner it leaves and the direction it runs in -- always from the low
+    // corner in that direction, so no edge is named twice.
+    const edgesAt = (origin: number[]) => {
+      const edges: {corner: number[]; direction: number}[] = [];
+      for (const ci of [0, 1]) {
+        for (const cj of [0, 1]) {
+          for (const ck of [0, 1]) {
+            [ci, cj, ck].forEach((component, direction) => {
+              if (component === 0) {
+                edges.push({
+                  corner: [origin[0] + ci, origin[1] + cj, origin[2] + ck],
+                  direction,
+                });
+              }
+            });
+          }
+        }
+      }
+      return edges;
+    };
+
+    // A corner in Cartesian coordinates, as whole multiples of the given
+    // vectors.
+    const at = (vectors: number[][], offset: number[]): [number, number, number] =>
+      [0, 1, 2].map((d) =>
+        offset.reduce((sum, n, i) => sum + n * vectors[i][d], 0),
+      ) as [number, number, number];
+
+    // The cells to outline: which origins, and the vectors each is spanned by.
+    // The primitive cells are wherever CASM put them; the unit cells fill the
+    // supercell as a block, since the supercell is the unit cell multiplied;
+    // the supercell is one cell at the origin.
+    const box = (n: number): number[][] => {
+      const out: number[][] = [];
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          for (let k = 0; k < n; k++) out.push([i, j, k]);
+        }
+      }
+      return out;
+    };
+
+    const [origins, vectors] =
+      cellLines === "primitive"
+        ? [latticePoints, geometry.lattice_vectors]
+        : cellLines === "unit"
+          ? [box(unitCellRepeats), unitCellVectors]
+          : [[[0, 0, 0]], superlatticeVectors];
+
+    // An edge leaving the origin is dropped only if it is one of the vectors
+    // already drawn there.
+    const alreadyDrawn = (direction: number): boolean =>
+      drawnVectors.some((set) =>
+        set[direction].every(
+          (x, i) => Math.abs(x - vectors[direction][i]) < 1e-9,
+        ),
+      );
 
     // One edge per (corner, direction) pair, rather than 12 per cell: cells
     // that share a face would otherwise draw its edges twice each, and a
     // translucent line drawn twice is darker than one drawn once.
     const pts: [number, number, number][] = [];
-    for (let i = 0; i <= counts[0]; i++) {
-      for (let j = 0; j <= counts[1]; j++) {
-        for (let k = 0; k <= counts[2]; k++) {
-          for (const [di, dj, dk] of [
-            [1, 0, 0],
-            [0, 1, 0],
-            [0, 0, 1],
-          ]) {
-            if (i + di > counts[0] || j + dj > counts[1] || k + dk > counts[2]) {
-              continue;
-            }
-            // An edge leaving the origin that is one lattice vector long is
-            // that lattice vector, which may already be drawn on its own.
-            const length = di * step[0] + dj * step[1] + dk * step[2];
-            if (skipOriginEdges && i === 0 && j === 0 && k === 0 && length === 1) {
-              continue;
-            }
-            pts.push(
-              corner(i * step[0], j * step[1], k * step[2]),
-              corner((i + di) * step[0], (j + dj) * step[1], (k + dk) * step[2]),
-            );
-          }
-        }
+    const seen = new Set<string>();
+    for (const origin of origins) {
+      for (const {corner, direction} of edgesAt(origin)) {
+        const key = `${corner[0]},${corner[1]},${corner[2]},${direction}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (corner.every((x) => x === 0) && alreadyDrawn(direction)) continue;
+        const next = [...corner];
+        next[direction] += 1;
+        pts.push(at(vectors, corner), at(vectors, next));
       }
     }
     return pts;
-  }, [geometry, repeats[0], repeats[1], repeats[2], cellLines, skipOriginEdges]);
+  }, [
+    geometry,
+    latticePoints,
+    unitCellVectors,
+    unitCellRepeats,
+    superlatticeVectors,
+    cellLines,
+    drawnVectors,
+  ]);
 
   if (points.length === 0) {
     return null;
@@ -433,10 +492,13 @@ function CellEdges({
 }
 
 // The lattice vectors a, b, c of the cell at the origin, labeled.
-function LatticeVectors({geometry}: { geometry: PrimGeometryData }) {
-  const vectors = geometry.lattice_vectors;
-  const labels = ["a", "b", "c"];
-
+function LatticeVectors({
+  vectors,
+  labels,
+}: {
+  vectors: number[][];
+  labels: string[];
+}) {
   return (
     <>
       {vectors.map((v, i) => (
@@ -853,22 +915,23 @@ function HighlightOutlines({
 // corner. The camera is framed on these, so the block of cells stays in view
 // however many are drawn.
 function framing(
-  geometry: PrimGeometryData,
-  repeats: [number, number, number],
+  superlatticeVectors: number[][],
 ): { center: [number, number, number]; radius: number } {
-  const [a, b, c] = geometry.lattice_vectors;
+  const [A, B, C] = superlatticeVectors;
   const center: [number, number, number] = [0, 0, 0];
   for (let d = 0; d < 3; d++) {
-    center[d] = 0.5 * (repeats[0] * a[d] + repeats[1] * b[d] + repeats[2] * c[d]);
+    center[d] = 0.5 * (A[d] + B[d] + C[d]);
   }
 
+  // The eight corners of the supercell, which for a sheared one are not those
+  // of a box: the farthest is found rather than assumed.
   let r2 = 0.0;
-  for (const i of [0, repeats[0]]) {
-    for (const j of [0, repeats[1]]) {
-      for (const k of [0, repeats[2]]) {
+  for (const i of [0, 1]) {
+    for (const j of [0, 1]) {
+      for (const k of [0, 1]) {
         let d2 = 0.0;
         for (let d = 0; d < 3; d++) {
-          const x = i * a[d] + j * b[d] + k * c[d] - center[d];
+          const x = i * A[d] + j * B[d] + k * C[d] - center[d];
           d2 += x * x;
         }
         r2 = Math.max(r2, d2);
@@ -1028,14 +1091,29 @@ function FrameCamera({
 export interface PrimStructureViewProps {
   geometry: PrimGeometryData | null;
 
-  // Unit cells to draw along a, b, and c.
-  repeats?: [number, number, number];
+  // The unit cells to draw, as (i, j, k) multiples of the lattice vectors.
+  // These come from the server, which asks CASM which cells a supercell holds;
+  // an empty list draws nothing.
+  latticePoints?: number[][];
+
+  // The superlattice vectors, in Cartesian coordinates, as rows. The outline
+  // and the camera framing are taken from these.
+  superlatticeVectors?: number[][];
 
   // Which cell edges to draw.
   cellLines?: PrimCellLines;
 
-  // Where the labeled lattice vectors a, b, c are shown.
+  // The unit cell the transformation matrix names, in Cartesian coordinates,
+  // as rows. The supercell is this cell multiplied `unitCellRepeats` times
+  // along each of its own vectors.
+  unitCellVectors?: number[][];
+  unitCellRepeats?: number;
+
+  // Where the labeled primitive lattice vectors a, b, c are shown.
   latticeVectors?: PrimLatticeVectors;
+
+  // Where the labeled unit cell lattice vectors a', b', c' are shown.
+  unitLatticeVectors?: PrimLatticeVectors;
 
   // Axes to aim the view along, applied whenever this is a different object:
   // pass a new one to point the view again, even at axes it has had before.
@@ -1088,9 +1166,13 @@ export interface PrimStructureViewProps {
 
 export function PrimStructureView({
   geometry,
-  repeats = [1, 1, 1],
-  cellLines = "all",
+  latticePoints = [[0, 0, 0]],
+  superlatticeVectors,
+  unitCellVectors,
+  unitCellRepeats = 1,
+  cellLines = "primitive",
   latticeVectors = "origin",
+  unitLatticeVectors = "none",
   colorBy = "default_occ",
   highlight = null,
   projection = "single-point",
@@ -1149,15 +1231,32 @@ export function PrimStructureView({
 
   // Before the early return below: hooks cannot be called conditionally.
   const drawn = useMemo(
-    () => (geometry ? makeDrawnSites(geometry, repeats) : []),
-    [geometry, repeats[0], repeats[1], repeats[2]],
+    () => (geometry ? makeDrawnSites(geometry, latticePoints) : []),
+    [geometry, latticePoints],
   );
+  // Without a supercell to frame on, the prim's own cell is the supercell,
+  // and it is its own unit cell.
+  const cellVectors = superlatticeVectors ?? geometry?.lattice_vectors;
+  const unitCell = unitCellVectors ?? geometry?.lattice_vectors ?? [];
+
+  // Which sets of vectors are drawn at the origin, so that the cell edges know
+  // which of their own the scene already covers.
+  const drawnVectors = useMemo(() => {
+    const sets: number[][][] = [];
+    if (latticeVectors === "origin" && geometry) {
+      sets.push(geometry.lattice_vectors);
+    }
+    if (unitLatticeVectors === "origin" && unitCell.length === 3) {
+      sets.push(unitCell);
+    }
+    return sets;
+  }, [latticeVectors, unitLatticeVectors, geometry, unitCell]);
   const view = useMemo(
     () =>
-      geometry
-        ? framing(geometry, repeats)
+      cellVectors
+        ? framing(cellVectors)
         : {center: [0, 0, 0] as [number, number, number], radius: 1.0},
-    [geometry, repeats[0], repeats[1], repeats[2]],
+    [cellVectors],
   );
   // Depends only on the prim, so the shades stay put as the view is changed.
   const occupantColors = useMemo(
@@ -1224,7 +1323,7 @@ export function PrimStructureView({
         sx={{marginBottom: 0.5}}
       >
         {`${geometry.sites.length} basis site(s) in `}
-        {`${repeats[0]}x${repeats[1]}x${repeats[2]} unit cell(s) `}
+        {`${latticePoints.length} primitive cell(s) `}
         {`(${drawn.length} site(s) drawn`}
         {highlight === null ? "" : `, ${n_highlighted} highlighted`}
         {`)`}
@@ -1257,11 +1356,22 @@ export function PrimStructureView({
 
           <CellEdges
             geometry={geometry}
-            repeats={repeats}
+            latticePoints={latticePoints}
+            unitCellVectors={unitCell}
+            unitCellRepeats={unitCellRepeats}
+            superlatticeVectors={cellVectors ?? geometry.lattice_vectors}
             cellLines={cellLines}
-            skipOriginEdges={latticeVectors === "origin"}
+            drawnVectors={drawnVectors}
           />
-          {latticeVectors === "origin" && <LatticeVectors geometry={geometry}/>}
+          {latticeVectors === "origin" && (
+            <LatticeVectors
+              vectors={geometry.lattice_vectors}
+              labels={PRIMITIVE_LABELS}
+            />
+          )}
+          {unitLatticeVectors === "origin" && (
+            <LatticeVectors vectors={unitCell} labels={UNIT_CELL_LABELS}/>
+          )}
           {/* Always: the dial is not the only thing that may be following the
               camera, and a quaternion compared once a frame is not a cost. */}
           <ReportCameraOrientation link={link}/>

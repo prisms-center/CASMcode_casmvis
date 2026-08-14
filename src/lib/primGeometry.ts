@@ -69,6 +69,130 @@ export async function fetchPrimGeometry(proj_id: string): Promise<PrimGeometryDa
   return response.data as PrimGeometryData;
 }
 
+// A transformation matrix to a supercell, by its rows. The superlattice is
+// `S = P T`, for `P` the prim lattice with its vectors as columns.
+export type TransformationMatrix = [
+  [number, number, number],
+  [number, number, number],
+  [number, number, number],
+];
+
+export const IDENTITY_TRANSFORMATION: TransformationMatrix = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+];
+
+// Which unit cells make up a supercell, and the shape it takes.
+//
+// Mirrors `SupercellResponse` in casm.vis.api.prim. Nothing here is worked out
+// in the browser: which unit cells are in a supercell is CASM's answer to give,
+// and `xtal.UnitCellIndexConverter` is what gives it.
+export interface SupercellData {
+  proj_id: string;
+
+  transformation_matrix_to_super: number[][];
+
+  // The number of prim unit cells, `abs(det(T))`.
+  n_unitcells: number;
+
+  // The unit cell indices (i, j, k), one per unit cell of the supercell.
+  lattice_points: number[][];
+
+  // The superlattice vectors, each in Cartesian coordinates, as the rows of
+  // this list -- matching `PrimGeometryData.lattice_vectors`.
+  superlattice_vectors: number[][];
+}
+
+// The determinant, which is the number of unit cells the supercell holds. A
+// matrix with a determinant of zero is not a supercell at all, and is the one
+// case worth catching before asking the server about it.
+export function transformationDeterminant(T: TransformationMatrix): number {
+  return (
+    T[0][0] * (T[1][1] * T[2][2] - T[1][2] * T[2][1]) -
+    T[0][1] * (T[1][0] * T[2][2] - T[1][2] * T[2][0]) +
+    T[0][2] * (T[1][0] * T[2][1] - T[1][1] * T[2][0])
+  );
+}
+
+// The matrix as the query parameter the supercell route takes: nine entries,
+// in row order. Also the cache key, on both sides.
+export function transformationParam(T: TransformationMatrix): string {
+  return T.flat().join(",");
+}
+
+// The canonical form of a supercell.
+//
+// Mirrors `CanonicalSupercellResponse` in casm.vis.api.prim. This is the
+// *supercell's* canonical form, from the prim crystal point group, not the
+// lattice's from the lattice point group: a prim of lower symmetry than its
+// own lattice has the smaller group, and the lattice's answer could name a
+// supercell that is not equivalent under the prim's symmetry at all.
+export interface CanonicalSupercellData {
+  proj_id: string;
+
+  transformation_matrix_to_super: number[][];
+
+  canonical_transformation_matrix_to_super: number[][];
+
+  is_canonical: boolean;
+}
+
+export async function fetchCanonicalSupercell(
+  proj_id: string,
+  T: TransformationMatrix,
+): Promise<CanonicalSupercellData> {
+  const apiServerUrl: string = await getApiServerUrl();
+  const response = await axios.get(
+    `${apiServerUrl}/casm/project/${proj_id}/prim/supercell/canonical/`,
+    {params: {T: transformationParam(T)}},
+  );
+  return response.data as CanonicalSupercellData;
+}
+
+// The supercells symmetrically equivalent to one supercell.
+//
+// Mirrors `EquivalentSupercellsResponse` in casm.vis.api.prim: the same
+// supercell in each of its orientations under the prim crystal point group.
+export interface EquivalentSupercellsData {
+  proj_id: string;
+
+  transformation_matrix_to_super: number[][];
+
+  // One matrix per equivalent supercell, all right-handed.
+  transformation_matrices: number[][][];
+
+  // Which of them the supercell asked about is, or -1. The matrix asked about
+  // is usually not one of these -- the list holds one matrix per lattice, and
+  // a lattice has many matrices -- so this is found by comparing lattices.
+  index: number;
+}
+
+export async function fetchEquivalentSupercells(
+  proj_id: string,
+  T: TransformationMatrix,
+): Promise<EquivalentSupercellsData> {
+  const apiServerUrl: string = await getApiServerUrl();
+  const response = await axios.get(
+    `${apiServerUrl}/casm/project/${proj_id}/prim/supercell/equivalents/`,
+    {params: {T: transformationParam(T)}},
+  );
+  return response.data as EquivalentSupercellsData;
+}
+
+// Fetch the unit cells of a supercell of a project's prim.
+export async function fetchSupercell(
+  proj_id: string,
+  T: TransformationMatrix,
+): Promise<SupercellData> {
+  const apiServerUrl: string = await getApiServerUrl();
+  const response = await axios.get(
+    `${apiServerUrl}/casm/project/${proj_id}/prim/supercell/`,
+    {params: {T: transformationParam(T)}},
+  );
+  return response.data as SupercellData;
+}
+
 // Radius to draw a site at, in Angstroms.
 //
 // `radius_pm / 200` is what the Bokeh view draws -- half the nominal atomic
@@ -295,34 +419,35 @@ export interface DrawnSite {
   coordinate_cart: number[];
 }
 
-// The basis sites, repeated over a block of `repeats` unit cells.
+// The basis sites, repeated over the unit cells of a supercell.
+//
+// The cells come from the server, which asks CASM for them, so an arbitrary
+// transformation matrix draws as readily as a diagonal one -- the cells of a
+// sheared supercell are not a box and cannot be reached by counting along the
+// lattice vectors.
 //
 // Every site is drawn once per cell and no more: a site at the cell origin is
 // not repeated at the other corners of its cell, since those are the same site
 // of neighboring cells, drawn when those cells are.
 export function makeDrawnSites(
   geometry: PrimGeometryData,
-  repeats: [number, number, number],
+  latticePoints: number[][],
 ): DrawnSite[] {
   const [a, b, c] = geometry.lattice_vectors;
   const drawn: DrawnSite[] = [];
 
-  for (let i = 0; i < repeats[0]; i++) {
-    for (let j = 0; j < repeats[1]; j++) {
-      for (let k = 0; k < repeats[2]; k++) {
-        for (const site of geometry.sites) {
-          const r = site.coordinate_cart;
-          drawn.push({
-            site,
-            image: [i, j, k],
-            coordinate_cart: [
-              r[0] + i * a[0] + j * b[0] + k * c[0],
-              r[1] + i * a[1] + j * b[1] + k * c[1],
-              r[2] + i * a[2] + j * b[2] + k * c[2],
-            ],
-          });
-        }
-      }
+  for (const [i, j, k] of latticePoints) {
+    for (const site of geometry.sites) {
+      const r = site.coordinate_cart;
+      drawn.push({
+        site,
+        image: [i, j, k],
+        coordinate_cart: [
+          r[0] + i * a[0] + j * b[0] + k * c[0],
+          r[1] + i * a[1] + j * b[1] + k * c[1],
+          r[2] + i * a[2] + j * b[2] + k * c[2],
+        ],
+      });
     }
   }
 
