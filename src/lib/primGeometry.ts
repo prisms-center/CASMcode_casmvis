@@ -204,6 +204,11 @@ export interface SupercellOperationData {
   // as far as the axis goes; what separates them is the translation.
   op_type: string;
 
+  // The Cartesian matrix of the operation's rotation, as its rows. With
+  // `translation` it is the whole operation: an atom at Cartesian x is carried
+  // to R x + tau, which is what animating the atoms needs.
+  matrix: number[][];
+
   // The operation's Cartesian translation: zero for a symmorphic operation, a
   // fraction of a lattice vector for a screw or a glide. It moves no lattice,
   // so `transformation_matrix_to_super` does not depend on it -- it is what
