@@ -17,6 +17,15 @@ export interface DrawnSite {
   coordinate_cart: number[];
 }
 
+// The periodic images that close the drawn cells, as the server describes
+// them: which basis site each is of, and the lattice translation to apply to
+// it. From `SupercellData`, unchanged -- which images there are is CASM's
+// answer, and it is given in the same terms a drawn site is.
+export interface GhostSites {
+  sublattices: number[];
+  latticePoints: number[][];
+}
+
 // The basis sites, repeated over the unit cells of a supercell.
 //
 // The cells come from the server, which asks CASM for them, so an arbitrary
@@ -41,6 +50,12 @@ export interface DrawnSite {
 // crystal from the one the atoms actually travelled to. Carrying them is the
 // only way to draw where they went.
 //
+// `ghosts` are drawn after the sites and in every other way as the sites are:
+// same size, same color, same hover, and carried by the same transform in the
+// same loop. An image is an atom of the crystal like any other, and the only
+// thing that separates it from a site of the block is that the block stops
+// short of it. Which images there are was settled when the block was drawn and
+// is not asked again -- see `SupercellData.ghost_sublattices`.
 export function makeDrawnSites(
   geometry: PrimGeometryData,
   latticePoints: number[][],
@@ -49,9 +64,31 @@ export function makeDrawnSites(
     matrix: NO_ROTATION,
     translation: NO_TRANSLATION,
   },
+  ghosts?: GhostSites | null,
 ): DrawnSite[] {
   const [a, b, c] = geometry.lattice_vectors;
   const drawn: DrawnSite[] = [];
+
+  // One atom: basis site `s`, translated by the lattice point `(i, j, k)`, and
+  // then carried by whatever the applied operations add up to.
+  const place = (s: number, [i, j, k]: number[]) => {
+    const site = geometry.sites[s];
+    const r = site.coordinate_cart;
+    // Where the site sits in the block as the server describes it, before
+    // the operations that have been applied to it.
+    const x = [0, 1, 2].map((d) => r[d] + i * a[d] + j * b[d] + k * c[d]);
+    const M = siteTransform.matrix;
+    drawn.push({
+      site,
+      coordinate_cart: [0, 1, 2].map(
+        (d) =>
+          M[d][0] * x[0] +
+          M[d][1] * x[1] +
+          M[d][2] * x[2] +
+          siteTransform.translation[d],
+      ),
+    });
+  };
 
   // With a translation per site, each basis site goes where it was put; with
   // one per cell, every basis site of a cell shares its cell's. The per-site
@@ -62,29 +99,16 @@ export function makeDrawnSites(
   const perSite = siteLatticePoints != null;
 
   for (let index = 0; index < points.length; index++) {
-    const [i, j, k] = points[index];
-
     const first = perSite ? index % n : 0;
     const last = perSite ? first : n - 1;
     for (let s = first; s <= last; s++) {
-      const site = geometry.sites[s];
-      const r = site.coordinate_cart;
-      // Where the site sits in the block as the server describes it, before
-      // the operations that have been applied to it.
-      const x = [0, 1, 2].map(
-        (d) => r[d] + i * a[d] + j * b[d] + k * c[d],
-      );
-      const M = siteTransform.matrix;
-      drawn.push({
-        site,
-        coordinate_cart: [0, 1, 2].map(
-          (d) =>
-            M[d][0] * x[0] +
-            M[d][1] * x[1] +
-            M[d][2] * x[2] +
-            siteTransform.translation[d],
-        ),
-      });
+      place(s, points[index]);
+    }
+  }
+
+  if (ghosts) {
+    for (let index = 0; index < ghosts.sublattices.length; index++) {
+      place(ghosts.sublattices[index], ghosts.latticePoints[index]);
     }
   }
 

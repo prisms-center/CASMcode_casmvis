@@ -113,6 +113,42 @@ describe("siteTransform carries the atoms, all of it", () => {
   });
 });
 
+describe("the images that close the cells", () => {
+  // The server says which they are; what is checked here is that they are
+  // placed as sites are and carried as sites are, which is the whole of what
+  // this module does with them.
+  const CORNER_IMAGES = {
+    sublattices: [0, 0],
+    latticePoints: [
+      [1, 0, 0],
+      [0, 1, 0],
+    ],
+  };
+
+  it("draws them after the sites, in the same way", () => {
+    const drawn = makeDrawnSites(GEOMETRY, [[0, 0, 0]], null, undefined, CORNER_IMAGES);
+    assert.equal(drawn.length, 4);
+    vectorCloseTo(drawn[2].coordinate_cart, [A, 0, 0], "image along a");
+    vectorCloseTo(drawn[3].coordinate_cart, [0, A, 0], "image along b");
+    // An image is of a basis site, and it is that site it is drawn as.
+    assert.equal(drawn[2].site.sublattice, 0);
+  });
+
+  it("carries them with the atoms they belong to", () => {
+    const drawn = makeDrawnSites(
+      GEOMETRY,
+      [[0, 0, 0]],
+      null,
+      {matrix: FOURFOLD_Z, translation: [0.0, 0.0, A / 2]},
+      CORNER_IMAGES,
+    );
+    // The quarter turn takes the image along a onto b, and the screw's half
+    // cell carries it up c -- the same operation the sites got, applied in the
+    // same breath.
+    vectorCloseTo(drawn[2].coordinate_cart, [0, A, A / 2], "image carried");
+  });
+});
+
 describe("a translation per site", () => {
   it("gives each basis site its own cell", () => {
     // Cell-major, basis-minor: entry `c * n_basis + b`. Here site 1 of the

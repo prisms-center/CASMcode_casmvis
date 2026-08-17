@@ -52,7 +52,7 @@ import {
   siteSpeciesColor,
 } from "./primGeometry";
 import {NO_CELL_SHIFT} from "./cellTranslation";
-import {DrawnSite, makeDrawnSites} from "./drawnSites";
+import {DrawnSite, GhostSites, makeDrawnSites} from "./drawnSites";
 import {cellsHolding, fractionalIn} from "./drawnCells";
 import {SiteMotion, siteMotionAffine} from "./siteMotion";
 import {ViewAxes} from "./viewAxes";
@@ -1692,6 +1692,19 @@ export interface PrimStructureViewProps {
   // operation landed on. Defaults to the cells being outlined.
   siteCellPoints?: number[][] | null;
 
+  // The periodic images that close the cells drawn, from the same block the
+  // atoms come from. Null draws none, which is how the option is turned off:
+  // nothing else about the drawing changes with it.
+  //
+  // They are drawn as atoms, because that is what they are -- same size, same
+  // color, same hover, and carried by `siteTransform` alongside the sites.
+  // Which images there are is settled with the block, before any operation is
+  // applied, and never asked again: the question is which sites lie on a face
+  // of a cell, and after a screw or a glide has carried the atoms a fraction
+  // of a cell off the lattice there is no longer an answer that agrees with
+  // the outline. Frozen, they simply travel with the atoms they belong to.
+  ghosts?: GhostSites | null;
+
   // The superlattice vectors, in Cartesian coordinates, as rows. The outline
   // and the camera framing are taken from these.
   superlatticeVectors?: number[][];
@@ -1816,6 +1829,7 @@ export function PrimStructureView({
   latticePoints = [[0, 0, 0]],
   siteLatticePoints = null,
   siteCellPoints = null,
+  ghosts = null,
   superlatticeVectors,
   unitCellVectors,
   unitCellRepeats = 1,
@@ -1903,9 +1917,17 @@ export function PrimStructureView({
             siteCellPoints ?? latticePoints,
             siteLatticePoints,
             siteTransform,
+            ghosts,
           )
         : [],
-    [geometry, latticePoints, siteCellPoints, siteLatticePoints, siteTransform],
+    [
+      geometry,
+      latticePoints,
+      siteCellPoints,
+      siteLatticePoints,
+      siteTransform,
+      ghosts,
+    ],
   );
 
   // Where the block has been moved to, in Cartesian coordinates: the shift is
@@ -2053,6 +2075,9 @@ export function PrimStructureView({
           siteAttributeMatches(item.site, highlight.attribute, highlight.value),
         ).length;
 
+  // The images are drawn last, so the sites are everything before them.
+  const n_ghosts = ghosts?.sublattices.length ?? 0;
+
   return (
     <div style={{marginLeft: gutter, marginRight: gutter}}>
       <Typography
@@ -2062,7 +2087,10 @@ export function PrimStructureView({
       >
         {`${geometry.sites.length} basis site(s) in `}
         {`${latticePoints.length} primitive cell(s) `}
-        {`(${drawn.length} site(s) drawn`}
+        {/* The images are counted apart from the sites: they are the same
+            cell's atoms seen again at its far faces, not more of the block. */}
+        {`(${drawn.length - n_ghosts} site(s) drawn`}
+        {n_ghosts === 0 ? "" : `, ${n_ghosts} image(s)`}
         {highlight === null ? "" : `, ${n_highlighted} highlighted`}
         {`)`}
       </Typography>

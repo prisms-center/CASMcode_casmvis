@@ -91,17 +91,17 @@ import PrimStructureView, {
   makeCameraOrientationLink,
 } from "../lib/PrimStructureView";
 
-// Which cells hold the sites is what the cell lines choice decides, so the
-// caption follows it: primitive cells keep each site in the cell that carries
-// it, and anything else brings the sites inside what is outlined. See
-// SITE_PLACEMENT_FOR_CELL_LINES.
-const viewCaption = (cellLines: PrimCellLines): string =>
-  "Each basis site of the prim is drawn as its first allowed occupant, at that " +
-  "species' size and color, in the " +
-  (cellLines === "primitive" ? "primitive cells" : "cells") +
-  " shown. A site at a cell corner or " +
-  "face is drawn once, in its own cell, not repeated at the equivalent positions " +
-  "of the neighboring cells.";
+const VIEW_CAPTION =
+  "Each basis site of the prim is drawn as its first allowed occupant.";
+
+// Whether the periodic images that close the drawn cells are shown -- the
+// atoms at the far corners and faces of a cell whose near ones hold a site.
+type PrimPeriodicImages = "on" | "off";
+
+const PERIODIC_IMAGES_LABELS: Record<PrimPeriodicImages, string> = {
+  on: "On",
+  off: "Off",
+};
 
 // The "no highlight" option, which is the default.
 const NO_HIGHLIGHT = "none";
@@ -167,6 +167,13 @@ const ENTRY_WIDTH = 72;
 // How wide the settings rail is. Enough for four Miller-Bravais indices
 // across, which is the widest thing in it.
 const RAIL_WIDTH = 372;
+
+// How wide a setting's select is. Only one fits across the rail, so they share
+// a width and read as a column rather than as a ragged stack. What decides the
+// number is the longest label and the longest choice under one -- "Primitive
+// lattice vectors" over "With the Cartesian axes" -- neither of which is to be
+// ellipsized. The operation select is deliberately narrower; see it for why.
+const SELECT_WIDTH = 300;
 
 function ProjectPrimVisReactPageImpl() {
   useColorScheme();
@@ -291,6 +298,11 @@ function ProjectPrimVisReactPageImpl() {
     useState<PrimLatticeVectors>("origin");
   const [unitLatticeVectors, setUnitLatticeVectors] =
     useState<PrimLatticeVectors>("none");
+
+  // On by default: a cell drawn with an atom at one corner and none at the
+  // other seven is the stranger of the two pictures.
+  const [periodicImages, setPeriodicImages] =
+    useState<PrimPeriodicImages>("on");
 
   // Whether the projection axes section is open, which is when its readouts
   // are worth keeping up with the camera.
@@ -836,6 +848,23 @@ function ProjectPrimVisReactPageImpl() {
   // drawn: the atoms are where the operation left them from the moment it
   // finishes, and it is the cell that waits for its answer.
   const atomSource = frozenBase ?? supercell;
+
+  // The images that close the cells, from the same block -- so they are frozen
+  // when it is, and from then on they are carried by `siteTransform` with the
+  // atoms rather than worked out again. They come with the supercell, so
+  // turning them on and off is a matter of passing them or not: no request, and
+  // nothing about the block or where it has travelled is disturbed.
+  const ghosts = useMemo(
+    () =>
+      periodicImages === "on" && atomSource
+        ? {
+            sublattices: atomSource.ghost_sublattices ?? [],
+            latticePoints: atomSource.ghost_lattice_points ?? [],
+          }
+        : null,
+    [periodicImages, atomSource],
+  );
+
   const siteTransform = useMemo(() => {
     const carriedNow = carried.requested;
     const centering = carriedNow.centering ?? homeCentering;
@@ -1358,7 +1387,7 @@ function ProjectPrimVisReactPageImpl() {
       {/* How the prim is drawn, rather than what is picked out in it. */}
       <SettingsPanel title="View options">
         <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
-          <FormControl sx={{minWidth: 180}} size="small">
+          <FormControl sx={{width: SELECT_WIDTH}} size="small">
             <InputLabel id="prim-projection-label">Projection</InputLabel>
             <Select
               labelId="prim-projection-label"
@@ -1376,7 +1405,7 @@ function ProjectPrimVisReactPageImpl() {
             </Select>
           </FormControl>
 
-          <FormControl sx={{minWidth: 180}} size="small">
+          <FormControl sx={{width: SELECT_WIDTH}} size="small">
             <InputLabel id="prim-cell-lines-label">Cell lines</InputLabel>
             <Select
               labelId="prim-cell-lines-label"
@@ -1402,7 +1431,7 @@ function ProjectPrimVisReactPageImpl() {
               symmetry is about the origin, so a block built around it is very
               nearly carried onto itself by an operation, and its atoms are
               seen to travel a short way rather than being swept off bodily. */}
-          <FormControl sx={{minWidth: 180}} size="small">
+          <FormControl sx={{width: SELECT_WIDTH}} size="small">
             <InputLabel id="prim-origin-placement-label">
               Cartesian origin
             </InputLabel>
@@ -1431,7 +1460,7 @@ function ProjectPrimVisReactPageImpl() {
             </Select>
           </FormControl>
 
-          <FormControl sx={{minWidth: 190}} size="small">
+          <FormControl sx={{width: SELECT_WIDTH}} size="small">
             <InputLabel id="prim-lattice-vectors-label">
               Primitive lattice vectors
             </InputLabel>
@@ -1455,7 +1484,7 @@ function ProjectPrimVisReactPageImpl() {
 
           {/* The same choice for a', b', c', the vectors of the unit cell the
               transformation matrix names. */}
-          <FormControl sx={{minWidth: 190}} size="small">
+          <FormControl sx={{width: SELECT_WIDTH}} size="small">
             <InputLabel id="prim-unit-lattice-vectors-label">
               Unit cell lattice vectors
             </InputLabel>
@@ -1476,12 +1505,37 @@ function ProjectPrimVisReactPageImpl() {
               )}
             </Select>
           </FormControl>
+
+          {/* The atoms a cell has at the faces its drawn sites sit on. A
+              corner site is drawn at one corner of a cell that has eight, and
+              this puts the other seven back. */}
+          <FormControl sx={{width: SELECT_WIDTH}} size="small">
+            <InputLabel id="prim-periodic-images-label">
+              Periodic images
+            </InputLabel>
+            <Select
+              labelId="prim-periodic-images-label"
+              label="Periodic images"
+              value={periodicImages}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setPeriodicImages(event.target.value as PrimPeriodicImages)
+              }
+            >
+              {(Object.keys(PERIODIC_IMAGES_LABELS) as PrimPeriodicImages[]).map(
+                (key) => (
+                  <MenuItem key={key} value={key}>
+                    {PERIODIC_IMAGES_LABELS[key]}
+                  </MenuItem>
+                ),
+              )}
+            </Select>
+          </FormControl>
         </Box>
       </SettingsPanel>
 
       <SettingsPanel title="Highlighting">
         <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
-          <FormControl sx={{minWidth: 240}} size="small" disabled={!geometry}>
+          <FormControl sx={{width: SELECT_WIDTH}} size="small" disabled={!geometry}>
             <InputLabel id="prim-highlight-label">Highlight</InputLabel>
             <Select
               labelId="prim-highlight-label"
@@ -1499,7 +1553,7 @@ function ProjectPrimVisReactPageImpl() {
           </FormControl>
 
           <FormControl
-            sx={{minWidth: 160}}
+            sx={{width: SELECT_WIDTH}}
             size="small"
             disabled={highlightAttribute === null}
           >
@@ -1559,6 +1613,7 @@ function ProjectPrimVisReactPageImpl() {
           latticePoints={supercell?.lattice_points ?? [[0, 0, 0]]}
           siteCellPoints={atomSource?.lattice_points ?? null}
           siteLatticePoints={atomSource?.site_lattice_points ?? null}
+          ghosts={ghosts}
           superlatticeVectors={supercell?.superlattice_vectors}
           unitCellVectors={unitCellVectors}
           unitCellRepeats={mult}
@@ -1596,7 +1651,7 @@ function ProjectPrimVisReactPageImpl() {
           variant="body2"
           sx={{marginTop: 2, fontStyle: "italic", color: "text.secondary"}}
         >
-          {viewCaption(cellLines)}
+          {VIEW_CAPTION}
         </Typography>
       </Box>
 

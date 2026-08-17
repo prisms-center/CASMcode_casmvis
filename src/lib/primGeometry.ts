@@ -107,6 +107,24 @@ export interface SupercellData {
   // the rest of its cell does not share.
   site_lattice_points: number[][] | null;
 
+  // The periodic images that close the cells drawn -- the "ghost" sites. A
+  // site on a face, edge, or corner of its cell has images on the opposite
+  // faces, and a renderer that draws each site once leaves them out: the
+  // corner site most prims have is drawn at one corner of a cell that has
+  // eight.
+  //
+  // Which basis site each image is of, and the lattice translation to apply to
+  // it: an image is described exactly as a drawn site is, so it is placed by
+  // the same arithmetic and carried by an applied operation with everything
+  // else. CASM decides which they are; see `make_ghost_sites` in
+  // casm.vis.api.prim.
+  //
+  // Optional, as the fields they answer are: a supercell whose sites are all
+  // clear of the cell faces says so with an empty list, and a server too old
+  // to have been asked says nothing at all.
+  ghost_sublattices?: number[];
+  ghost_lattice_points?: number[][];
+
   // The superlattice vectors, each in Cartesian coordinates, as the rows of
   // this list -- matching `PrimGeometryData.lattice_vectors`.
   superlattice_vectors: number[][];
