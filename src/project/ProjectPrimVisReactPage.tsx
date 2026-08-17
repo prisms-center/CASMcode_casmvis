@@ -69,6 +69,7 @@ import {
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
 import SettingsPanel from "../lib/SettingsPanel";
 import {SiteMotion, makeSiteMotion} from "../lib/siteMotion";
+import {inversionPoint, operationAxis} from "../lib/symmetryElements";
 import {ViewAxes, makeViewAxes} from "../lib/viewAxes";
 import PrimStructureView, {
   CELL_LINES_LABELS,
@@ -229,6 +230,12 @@ function ProjectPrimVisReactPageImpl() {
   // `Select` reports nothing when the value it is given does not change, so
   // choosing the same operation again cannot restore it).
   const [holdCamera, setHoldCamera] = useState(false);
+
+  // Whether to draw the chosen operation's own symmetry element -- the line it
+  // turns the crystal about, the point it carries the crystal through, or
+  // both. On by default: it is where the operation *is*, and the arrows below
+  // it are about to swing the atoms around it.
+  const [showElement, setShowElement] = useState(true);
 
   // The atoms travelling under an operation, and what is waiting on them: the
   // supercell the operation lands on, and the operation itself, whose
@@ -519,8 +526,10 @@ function ProjectPrimVisReactPageImpl() {
   //
   // A rotation is looked down: its axis becomes b3, the direction the camera
   // looks from, so the plane it turns in faces the viewer and the turn reads
-  // as a spin. A rotoinversion is aimed the same way, its turn being half of
-  // what it does; neither of them translates.
+  // as a spin. A rotoinversion is aimed the same way -- it turns about its
+  // axis before it inverts, and the inversion after that is a collapse toward
+  // a point on the same axis, which is seen from anywhere. Neither of them
+  // translates.
   //
   // A screw does. It slides along the very axis it turns about, so looking
   // down that axis would hide the slide entirely. Its axis becomes b2 instead
@@ -566,6 +575,36 @@ function ProjectPrimVisReactPageImpl() {
       setViewAxes(result.axes);
     }
   };
+
+  // What there is to draw of the chosen operation itself: the line it turns
+  // the crystal about, and the point it carries the crystal through.
+  //
+  // Taken apart the same way the travelling is, and by the same function, so
+  // what is drawn is what the atoms will actually be carried around and
+  // through -- including a screw axis' offset from the origin, which
+  // `makeSiteMotion` finds by solving for the fixed point of the turn.
+  // Building it here rather than reusing the motion in flight is what lets it
+  // be drawn before an operation is applied, and to stay drawn after the atoms
+  // have landed.
+  //
+  // Most operations have one of the two and some have neither: a rotation and
+  // a screw a line, the inversion a point, a rotoinversion both -- its point
+  // on its line -- and a mirror or a glide neither, their symmetry being a
+  // plane. The identity has nothing at all.
+  const chosenElement = useMemo(() => {
+    if (!showElement || operation === undefined) {
+      return {axis: null, point: null};
+    }
+    const motion = makeSiteMotion(
+      operation.matrix,
+      operation.translation,
+      operation.axis,
+    );
+    return {
+      axis: operationAxis(motion, operation.op_type),
+      point: inversionPoint(motion),
+    };
+  }, [showElement, operation]);
 
   // Apply the chosen operation, or its inverse to step back. The supercell it
   // lands on is the operation's image, which the server has already worked
@@ -1238,6 +1277,41 @@ function ProjectPrimVisReactPageImpl() {
             />
           )}
 
+          {/* The operation's own symmetry element: the line it turns the
+              crystal about, drawn across the block, and the point it carries
+              the crystal through, drawn as an open circle. A mirror or a glide
+              has neither, its symmetry being a plane, and the identity has
+              nothing at all -- so the box says so rather than looking broken
+              when nothing appears. */}
+          {operations.length > 0 && (
+            <Box>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={showElement}
+                    onChange={(event) => setShowElement(event.target.checked)}
+                  />
+                }
+                label={
+                  <Typography variant="caption" color="text.secondary">
+                    Show symmetry element
+                  </Typography>
+                }
+              />
+              {showElement &&
+                operation !== undefined &&
+                chosenElement.axis === null &&
+                chosenElement.point === null && (
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    {operation.op_type === "mirror" || operation.op_type === "glide"
+                      ? "This operation has a plane, which is not drawn."
+                      : "This operation has no axis or point to draw."}
+                  </Typography>
+                )}
+            </Box>
+          )}
+
           {/* How far the applied operations have carried the structure from
               where it started. A whole number of cells means the lattice has
               caught up with the atoms and the two are drawn together again;
@@ -1504,6 +1578,8 @@ function ProjectPrimVisReactPageImpl() {
           orientationLink={orientationLink}
           motion={motion}
           onMotionEnd={handleMotionEnd}
+          symmetryAxis={chosenElement.axis}
+          inversionPoint={chosenElement.point}
           onResetPosition={forgetTranslation}
           canResetPosition={hasTravelled}
         />

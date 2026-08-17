@@ -28,6 +28,7 @@ import Typography from "@mui/material/Typography";
 
 import {Canvas, ThreeEvent, useFrame, useThree} from "@react-three/fiber";
 import {
+  Billboard,
   GizmoHelper,
   GizmoViewport,
   Html,
@@ -52,14 +53,55 @@ import {
 } from "./primGeometry";
 import {NO_CELL_SHIFT} from "./cellTranslation";
 import {DrawnSite, makeDrawnSites} from "./drawnSites";
+import {cellsHolding, fractionalIn} from "./drawnCells";
 import {SiteMotion, siteMotionAffine} from "./siteMotion";
 import {ViewAxes} from "./viewAxes";
+import {axisDrawing, axisShadow, cellScale, pointsShadow} from "./symmetryElements";
+import type {SymmetryAxis} from "./symmetryElements";
 
 // Unit cell edges, and the three lattice vectors of the cell at the origin.
 // The lattice vector colors are the axis colors of the orientation gizmo, so
 // a, b, c read the same way x_1, x_2, x_3 do there.
 export const CELL_COLOR = "#888888";
 export const LATTICE_VECTOR_COLORS = ["#d62728", "#2ca02c", "#1f77b4"];
+
+// A symmetry axis. Category10's purple, which is clear of the three lattice
+// vector colors and of the grey the cell edges are drawn in -- an axis lying
+// along a cell edge has to be tellable from it.
+export const SYMMETRY_AXIS_COLOR = "#9467bd";
+
+// Sides on the cone. Enough that its silhouette is a smooth triangle, its
+// end-on disc a circle, and the highlight travelling around it unbroken, at a
+// cost of a few dozen triangles.
+const ARROWHEAD_SEGMENTS = 32;
+
+// How a solid surface takes the light. The atoms', and the arrowheads on a
+// symmetry axis with them, so that a head is lit like the structure it points
+// through and its shading can be read off in the same way.
+const SURFACE_ROUGHNESS = 0.45;
+const SURFACE_METALNESS = 0.0;
+
+// The circle drawn at a point the crystal is carried through -- the center of
+// an inversion, or of the inversion that finishes a rotoinversion.
+//
+// An open circle is what an inversion center is drawn as on a space group
+// diagram, and open is what makes it usable here: the point it marks is very
+// often a site, since a crystal's inversion centers sit on atoms as readily as
+// between them, and a filled mark there would be an atom drawn over an atom.
+// A circle wider than the atom leaves it plainly visible inside, and the mark
+// plainly visible around it.
+//
+// Radius: the crystal's own scale, as the arrowheads are sized, but never
+// close enough to a drawn site to touch it. `markerScale` can be turned up
+// until the atoms are far larger than the cell, so the clearance is what
+// decides in the end.
+export const INVERSION_MARK_RADIUS = 0.16;
+export const INVERSION_MARK_CLEARANCE = 1.4;
+
+// Points around the circle. A closed ring, so the first is repeated at the
+// end; at this count the straight sides are well under a pixel at any size the
+// mark is drawn.
+const INVERSION_MARK_SEGMENTS = 64;
 
 // How a highlighted site is drawn, following the Bokeh prim view: the fill is
 // darkened and the marker gets a thick outline in the highlight color, at
@@ -283,6 +325,15 @@ export interface PrimHighlight {
 // cell, holding the two primitive cells its determinant counts.
 export type PrimCellLines = "primitive" | "unit" | "supercell" | "none";
 
+// What the hover readout's fractional coordinate is measured against: the
+// cell being outlined. With none drawn, the prim cell.
+export const CELL_FRACTION_LABELS: Record<PrimCellLines, string> = {
+  primitive: "primitive cell",
+  unit: "unit cell",
+  supercell: "supercell",
+  none: "primitive cell",
+};
+
 export const CELL_LINES_LABELS: Record<PrimCellLines, string> = {
   primitive: "Primitive cells",
   unit: "Unit cells",
@@ -392,6 +443,47 @@ function makeSiteDrawParams(
       radius: siteRadius(geometry, site),
     };
   });
+}
+
+// Where an atom is, for the hover readout: its coordinate in the cell being
+// outlined, and which of those cells it is in.
+//
+// Measured against the cell on screen, and named so there is no doubt which:
+// the same atom is at 1.25 of a prim cell and 0.125 of an eight-cell
+// supercell, and neither is more the answer than the other. With no cell lines
+// drawn there is nothing on screen to read against, and the prim cell stands
+// in.
+//
+// *Not wrapped*, and that is the point of it. What was reported before was the
+// basis site's own coordinate from the payload, always inside one cell, which
+// says where a site sits in the prim and nothing at all about the atom under
+// the pointer -- not which cell it is in, not where the centering put it, and
+// not where an operation carried it. The unwrapped coordinate says all of
+// that: the whole part is the cell, the rest is the position within it.
+function placeOf(
+  point: number[],
+  cellLines: PrimCellLines,
+  primVectors: number[][],
+  unitCellVectors: number[][],
+  superlatticeVectors: number[][],
+): {frac: number[]; cell: number[] | null; label: string} | null {
+  const vectors =
+    cellLines === "unit"
+      ? unitCellVectors
+      : cellLines === "supercell"
+        ? superlatticeVectors
+        : primVectors;
+  const frac = fractionalIn(vectors, point);
+  if (frac === null) {
+    return null;
+  }
+  return {
+    frac,
+    // The cell holding it, by the same rule the outline is drawn by, so the
+    // readout and the cell drawn around the atom agree.
+    cell: cellsHolding(vectors, [point])[0] ?? null,
+    label: CELL_FRACTION_LABELS[cellLines],
+  };
 }
 
 // The cell edges: those of every primitive cell, of every unit cell, or only
@@ -545,6 +637,209 @@ function CellEdges({
       transparent={true}
       opacity={0.7}
     />
+  );
+}
+
+// The line a symmetry operation turns the crystal about, drawn across the
+// block of cells on screen.
+//
+// Where it is drawn is a fact about the crystal and not about the block: an
+// operation carries crystal sites onto crystal sites, so the crystal filling
+// the scene is the same one however many operations have been applied, and the
+// line one of them turns about stays exactly where it is while the block spins
+// and climbs around it. Nothing here follows `shift` or the applied
+// operations, and that is the point.
+//
+// How far it reaches is measured against the *atoms* -- see `pointsShadow` for
+// why, and `axisDrawing` for how big its arrowheads are.
+function SymmetryAxisLine({
+  axis,
+  atoms,
+  cellVectors,
+  primVectors,
+  largestSite,
+  shift,
+}: {
+  axis: SymmetryAxis;
+
+  // The atoms on screen, which is what the line is measured against.
+  atoms: number[][];
+
+  // The block, which stands in only when there are no atoms to measure -- an
+  // empty prim, or a highlight that has set every site aside.
+  cellVectors: number[][];
+
+  // The prim lattice, which is what the arrowheads are sized from -- see
+  // `AXIS_HEAD_LENGTH`.
+  primVectors: number[][];
+
+  // The radius of the largest site drawn, which the arrowheads keep clear of.
+  largestSite: number;
+
+  shift: number[];
+}) {
+  const drawing = useMemo(() => {
+    const shadow =
+      pointsShadow(axis, atoms) ?? axisShadow(axis, cellVectors, shift);
+    if (shadow === null) {
+      return null;
+    }
+    return axisDrawing(axis, shadow, primVectors, largestSite);
+  }, [axis, atoms, cellVectors, shift, primVectors, largestSite]);
+
+  // Which way each arrowhead points, and where its tip is. One at the head of
+  // the axis' own direction, which is the end the turn runs counterclockwise
+  // about; a half turn has no such end and gets one at each, drawn alike,
+  // which reads as the double-headed thing a 2-fold is.
+  const heads = useMemo(() => {
+    if (drawing === null) {
+      return [];
+    }
+    const [tail, head] = drawing.segment;
+    const forward = [0, 1, 2].map((d) => head[d] - tail[d]);
+    const length = Math.hypot(forward[0], forward[1], forward[2]);
+    if (length < 1e-9) {
+      return [];
+    }
+    const unit = forward.map((x) => x / length) as [number, number, number];
+    const both: {tip: [number, number, number]; direction: [number, number, number]}[] =
+      [{tip: head, direction: unit}];
+    if (!axis.hasSense) {
+      both.push({
+        tip: tail,
+        direction: [-unit[0], -unit[1], -unit[2]],
+      });
+    }
+    return both;
+  }, [drawing, axis]);
+
+  if (drawing === null) {
+    return null;
+  }
+  return (
+    <>
+      <Line points={drawing.segment} color={SYMMETRY_AXIS_COLOR} lineWidth={2.5}/>
+      {heads.map((head, i) => (
+        <AxisArrowhead
+          key={i}
+          tip={head.tip}
+          direction={head.direction}
+          length={drawing.headLength}
+          radius={drawing.headRadius}
+        />
+      ))}
+    </>
+  );
+}
+
+// One arrowhead on a symmetry axis: a cone with its tip at `tip`, pointing
+// along `direction`.
+//
+// It carries the sense of the turn, and it does one more thing besides.
+// Looking down the axis is the view a rotation reads best from, and it is also
+// the view where a line drawn along that axis disappears into a point -- but
+// the cone seen end-on is a filled disc, so the axis still marks its place on
+// the screen.
+//
+// Lit and shaded, with the atoms' own surface, and that is what makes it
+// readable as a direction. Flat, a cone is a solid patch of one color, and a
+// patch is the same patch whichever way round it is: near end-on -- exactly
+// where the aim is hardest to read and where the view often sits -- pointing
+// toward the camera and pointing away drew alike. Shaded, the two are told
+// apart at a glance, since the light falls across the cone's sides one way and
+// flat on its base disc the other, and the highlight sliding around the cone
+// says which way it is tilted the rest of the time.
+function AxisArrowhead({
+  tip,
+  direction,
+  length,
+  radius,
+}: {
+  tip: number[];
+  direction: number[];
+  length: number;
+  radius: number;
+}) {
+  const placement = useMemo(() => {
+    const along = new THREE.Vector3(
+      direction[0],
+      direction[1],
+      direction[2],
+    ).normalize();
+    // A cone's geometry runs along +y with its tip at the far end, so the
+    // rotation that carries +y onto the axis is what aims it.
+    const quaternion = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0.0, 1.0, 0.0),
+      along,
+    );
+    // The geometry is centered on the cone, so the tip lands where it is
+    // wanted only once the body is backed off by half its length.
+    const position = new THREE.Vector3(tip[0], tip[1], tip[2]).addScaledVector(
+      along,
+      -0.5 * length,
+    );
+    return {position, quaternion};
+  }, [tip, direction, length]);
+
+  return (
+    <mesh position={placement.position} quaternion={placement.quaternion}>
+      <coneGeometry args={[radius, length, ARROWHEAD_SEGMENTS]}/>
+      <meshStandardMaterial
+        color={SYMMETRY_AXIS_COLOR}
+        roughness={SURFACE_ROUGHNESS}
+        metalness={SURFACE_METALNESS}
+      />
+    </mesh>
+  );
+}
+
+// The point a symmetry operation carries the crystal through: the center of
+// the inversion, or of the inversion that finishes a rotoinversion once its
+// turn is done. Drawn as an open circle, in the color of the axis it sits on.
+//
+// Turned to face the camera, so it is a circle from every direction. A ring
+// fixed in the crystal would be seen edge-on from somewhere -- and edge-on is
+// exactly where an axis is a point and a mark on it is most needed, since that
+// is the view a turn reads best from. Facing the camera also keeps a site at
+// the same place inside the ring rather than crossed by it, whichever way the
+// crystal is turned.
+//
+// Where it is drawn is a fact about the crystal, like the axis: it does not
+// follow the block, and the travelling atoms converge on it.
+function InversionPointMark({
+  point,
+  primVectors,
+  largestSite,
+}: {
+  point: number[];
+
+  // The prim lattice, which the mark is sized from -- see
+  // `INVERSION_MARK_RADIUS`.
+  primVectors: number[][];
+
+  // The radius of the largest site drawn, which the mark has to clear.
+  largestSite: number;
+}) {
+  const circle = useMemo(() => {
+    const scale = cellScale(primVectors);
+    const radius = Math.max(
+      INVERSION_MARK_RADIUS * scale,
+      INVERSION_MARK_CLEARANCE * largestSite,
+    );
+    const points: [number, number, number][] = [];
+    for (let i = 0; i <= INVERSION_MARK_SEGMENTS; i++) {
+      const a = (2.0 * Math.PI * i) / INVERSION_MARK_SEGMENTS;
+      points.push([radius * Math.cos(a), radius * Math.sin(a), 0.0]);
+    }
+    return points;
+  }, [primVectors, largestSite]);
+
+  return (
+    <Billboard position={[point[0], point[1], point[2]]}>
+      {/* The width the axis is drawn at: the two are one symmetry element
+          between them and should read as drawn by the same hand. */}
+      <Line points={circle} color={SYMMETRY_AXIS_COLOR} lineWidth={2.5}/>
+    </Billboard>
   );
 }
 
@@ -1072,7 +1367,10 @@ function Sites({
       raycast={hoverEnabled ? undefined : () => null}
     >
       <sphereGeometry args={sphereArgs(drawn.length)}/>
-      <meshStandardMaterial roughness={0.45} metalness={0.0}/>
+      <meshStandardMaterial
+        roughness={SURFACE_ROUGHNESS}
+        metalness={SURFACE_METALNESS}
+      />
     </instancedMesh>
   );
 }
@@ -1430,6 +1728,23 @@ export interface PrimStructureViewProps {
   // Called once, when the atoms reach the end of `motion`.
   onMotionEnd?: () => void;
 
+  // The line an operation turns the crystal about, from `operationAxis`, drawn
+  // across the block. Null draws none.
+  //
+  // The caller says which operation's it is, since that is its choice to make;
+  // the view only measures how far it reaches across what is on screen. It is
+  // drawn wherever it really is, which for an axis at the edge of the cell is
+  // alongside the block rather than through it.
+  symmetryAxis?: SymmetryAxis | null;
+
+  // The point an operation carries the crystal through, from `inversionPoint`,
+  // drawn as an open circle. Null draws none.
+  //
+  // Independent of `symmetryAxis`: a rotoinversion has both, its point lying
+  // on its line, while the inversion has only the point and a rotation only
+  // the line.
+  inversionPoint?: number[] | null;
+
   // Called to put the structure back where it started, undoing the travelling
   // the applied operations have done. A button for it is offered beside
   // "Reset view" only when this is given -- the two are the same kind of
@@ -1501,6 +1816,8 @@ export function PrimStructureView({
   orientationLink,
   motion = null,
   onMotionEnd,
+  symmetryAxis = null,
+  inversionPoint = null,
   onResetPosition,
   canResetPosition = true,
 }: PrimStructureViewProps) {
@@ -1563,18 +1880,10 @@ export function PrimStructureView({
             geometry,
             siteCellPoints ?? latticePoints,
             siteLatticePoints,
-            cellShift,
             siteTransform,
           )
         : [],
-    [
-      geometry,
-      latticePoints,
-      siteCellPoints,
-      siteLatticePoints,
-      cellShift,
-      siteTransform,
-    ],
+    [geometry, latticePoints, siteCellPoints, siteLatticePoints, siteTransform],
   );
 
   // Where the block has been moved to, in Cartesian coordinates: the shift is
@@ -1654,6 +1963,23 @@ export function PrimStructureView({
     [geometry, occupantColors, colorBy, highlight, selectedColorFactor],
   );
 
+  // The atoms as drawn, which is what the symmetry axis is measured against.
+  const atomPoints = useMemo(
+    () => drawn.map((item) => item.coordinate_cart),
+    [drawn],
+  );
+
+  // The largest site on screen, for the marks that have to clear one: the
+  // outline is counted in, since a highlighted site wears one and it is the
+  // outside of what is drawn that a mark has to stay clear of.
+  const largestSite = useMemo(
+    () =>
+      siteDraw.reduce((most, params) => Math.max(most, params.radius), 0.0) *
+      markerScale *
+      (1.0 + outlineFraction),
+    [siteDraw, markerScale, outlineFraction],
+  );
+
   // Hovering is dropped for a large block; see `HOVER_LIMIT`.
   const hoverEnabled = drawn.length <= HOVER_LIMIT;
   useEffect(() => {
@@ -1683,6 +2009,21 @@ export function PrimStructureView({
   // is left of the page, so a wider window makes the view wider rather than
   // the gutters.
   const hoveredSite = hovered === null ? null : drawn[hovered];
+
+  // Not a hook: everything from here down is past the early return above, and
+  // a hook here would be one more on the renders that have a prim than on the
+  // renders that do not. It is a 3x3 inverse for one atom, so there is nothing
+  // to memoize for anyway.
+  const hoveredPlace =
+    hoveredSite === null
+      ? null
+      : placeOf(
+          hoveredSite.coordinate_cart,
+          cellLines,
+          geometry.lattice_vectors,
+          unitCell,
+          cellVectors ?? geometry.lattice_vectors,
+        );
   const n_highlighted =
     highlight === null
       ? drawn.length
@@ -1748,6 +2089,23 @@ export function PrimStructureView({
           {unitLatticeVectors === "origin" && (
             <LatticeVectors vectors={unitCell} labels={UNIT_CELL_LABELS}/>
           )}
+          {symmetryAxis !== null && cellVectors && geometry && (
+            <SymmetryAxisLine
+              axis={symmetryAxis}
+              atoms={atomPoints}
+              cellVectors={cellVectors}
+              primVectors={geometry.lattice_vectors}
+              largestSite={largestSite}
+              shift={shift}
+            />
+          )}
+          {inversionPoint !== null && geometry && (
+            <InversionPointMark
+              point={inversionPoint}
+              primVectors={geometry.lattice_vectors}
+              largestSite={largestSite}
+            />
+          )}
           {/* Always: the dial is not the only thing that may be following the
               camera, and a quaternion compared once a frame is not a cost. */}
           <ReportCameraOrientation link={link}/>
@@ -1800,7 +2158,8 @@ export function PrimStructureView({
               >
                 <div>
                   {`b=${hoveredSite.site.sublattice}, ${hoveredSite.site.site_name}`}
-                  {`, cell (${hoveredSite.image.join(", ")})`}
+                  {hoveredPlace?.cell &&
+                    `, ${hoveredPlace.label} (${hoveredPlace.cell.join(", ")})`}
                 </div>
                 <div>
                   {`occupants: ${hoveredSite.site.occ_dof.join(", ")}`}
@@ -1811,9 +2170,12 @@ export function PrimStructureView({
                   {`site symmetry: ${hoveredSite.site.pointgroup_international}`}
                   {` (${hoveredSite.site.pointgroup_schoenflies})`}
                 </div>
-                <div>
-                  {`x_frac = ${formatCoordinate(hoveredSite.site.coordinate_frac)}`}
-                </div>
+                {hoveredPlace && (
+                  <div>
+                    {`x_frac (${hoveredPlace.label}) = `}
+                    {formatCoordinate(hoveredPlace.frac)}
+                  </div>
+                )}
               </div>
             </Html>
           )}

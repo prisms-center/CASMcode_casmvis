@@ -72,32 +72,9 @@ describe("a block with nothing applied to it", () => {
   });
 });
 
-describe("cellShift says which cells are drawn, and does not place atoms", () => {
-  it("leaves every position alone", () => {
-    // This is the bug that put the catch-up jump on the atoms as well as the
-    // cells: `cellShift` moved them here, and `siteTransform` moved them
-    // again by the same whole cells.
-    const plain = makeDrawnSites(GEOMETRY, TWO_CELLS);
-    const shifted = makeDrawnSites(GEOMETRY, TWO_CELLS, null, [1, 0, 0]);
-    for (let i = 0; i < plain.length; i++) {
-      vectorCloseTo(
-        shifted[i].coordinate_cart,
-        plain[i].coordinate_cart,
-        `site ${i} moved by cellShift`,
-      );
-    }
-  });
-
-  it("reports each site in the cell the shift names", () => {
-    const drawn = makeDrawnSites(GEOMETRY, TWO_CELLS, null, [1, 0, 0]);
-    assert.deepEqual(drawn[0].image, [-1, 0, 0]);
-    assert.deepEqual(drawn[2].image, [0, 0, 0]);
-  });
-});
-
 describe("siteTransform carries the atoms, all of it", () => {
   it("translates them", () => {
-    const drawn = makeDrawnSites(GEOMETRY, TWO_CELLS, null, [0, 0, 0], {
+    const drawn = makeDrawnSites(GEOMETRY, TWO_CELLS, null, {
       matrix: [
         [1, 0, 0],
         [0, 1, 0],
@@ -110,7 +87,7 @@ describe("siteTransform carries the atoms, all of it", () => {
   });
 
   it("turns them about the origin, then translates", () => {
-    const drawn = makeDrawnSites(GEOMETRY, TWO_CELLS, null, [0, 0, 0], {
+    const drawn = makeDrawnSites(GEOMETRY, TWO_CELLS, null, {
       matrix: FOURFOLD_Z,
       translation: [0.0, 0.0, 0.0],
     });
@@ -118,12 +95,13 @@ describe("siteTransform carries the atoms, all of it", () => {
     vectorCloseTo(drawn[2].coordinate_cart, [0, A, 0], "quarter turn");
   });
 
-  it("carries the whole cells too, so the block moves exactly once", () => {
+  it("moves the block exactly once, whatever the lattice does", () => {
     // What the drawing does when a screw's translation has come round to a
-    // whole cell: the lattice takes it up, so `cellShift` names it, and the
-    // atoms are carried by the same amount through `siteTransform` -- once
-    // between them, not twice.
-    const drawn = makeDrawnSites(GEOMETRY, TWO_CELLS, null, [0, 0, -1], {
+    // whole cell. The atoms are carried by it here and nowhere else: there is
+    // no second place for a whole-cell shift to be applied, which is what put
+    // the catch-up jump on them twice before -- once with the cells and once
+    // with the translation that moved the cells.
+    const drawn = makeDrawnSites(GEOMETRY, TWO_CELLS, null, {
       matrix: [
         [1, 0, 0],
         [0, 1, 0],
@@ -132,8 +110,6 @@ describe("siteTransform carries the atoms, all of it", () => {
       translation: [0.0, 0.0, A],
     });
     vectorCloseTo(drawn[0].coordinate_cart, [0, 0, A], "one cell along c");
-    // And the site is reported in the cell the lattice moved to.
-    assert.deepEqual(drawn[0].image, [0, 0, 1]);
   });
 });
 

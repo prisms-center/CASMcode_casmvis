@@ -6,17 +6,13 @@
 // test says so directly.
 
 import type {PrimGeometryData, PrimSiteInfo} from "./primGeometry.ts";
-import {NO_CELL_SHIFT, NO_ROTATION, NO_TRANSLATION} from "./cellTranslation.ts";
+import {NO_ROTATION, NO_TRANSLATION} from "./cellTranslation.ts";
 
 // --- Drawing ---
 
 // One sphere to draw: a basis site, in one of the unit cells drawn.
 export interface DrawnSite {
   site: PrimSiteInfo;
-
-  // Which unit cell the site is drawn in, as (i, j, k) multiples of the
-  // lattice vectors.
-  image: [number, number, number];
 
   coordinate_cart: number[];
 }
@@ -31,11 +27,6 @@ export interface DrawnSite {
 // Every site is drawn once per cell and no more: a site at the cell origin is
 // not repeated at the other corners of its cell, since those are the same site
 // of neighboring cells, drawn when those cells are.
-// `cellShift` moves the whole block by that many prim cells, which is how the
-// drawn cell is brought around the Cartesian origin -- see
-// `centeringCellShift`. Each site is reported in the cell it is really drawn
-// in, so a shifted block reads off the same way an unshifted one does.
-//
 // `siteTransform` is the operation the sites have been carried by: an atom of
 // the block described here is drawn at `matrix x + translation`.
 //
@@ -50,13 +41,10 @@ export interface DrawnSite {
 // crystal from the one the atoms actually travelled to. Carrying them is the
 // only way to draw where they went.
 //
-// `cellShift` still says which cells are being drawn, and so what each site is
-// reported as sitting in; it does not place them.
 export function makeDrawnSites(
   geometry: PrimGeometryData,
   latticePoints: number[][],
   siteLatticePoints?: number[][] | null,
-  cellShift: number[] = NO_CELL_SHIFT,
   siteTransform: {matrix: number[][]; translation: number[]} = {
     matrix: NO_ROTATION,
     translation: NO_TRANSLATION,
@@ -76,17 +64,6 @@ export function makeDrawnSites(
   for (let index = 0; index < points.length; index++) {
     const [i, j, k] = points[index];
 
-    // Which cell the site ends up drawn in, for reporting only. `cellShift` is
-    // the whole cells the lattice has been moved by, and the site is moved by
-    // them too -- but through `siteTransform`, which carries all of it. Taking
-    // them off here as well would move the atoms twice, once with the cells
-    // and once with the translation that put the cells there.
-    const cell: [number, number, number] = [
-      i - cellShift[0],
-      j - cellShift[1],
-      k - cellShift[2],
-    ];
-
     const first = perSite ? index % n : 0;
     const last = perSite ? first : n - 1;
     for (let s = first; s <= last; s++) {
@@ -100,7 +77,6 @@ export function makeDrawnSites(
       const M = siteTransform.matrix;
       drawn.push({
         site,
-        image: cell,
         coordinate_cart: [0, 1, 2].map(
           (d) =>
             M[d][0] * x[0] +
