@@ -1618,8 +1618,30 @@ function FrameCamera({
     // Wide enough for the whole block however the view is placed: zoomed in
     // close, most of the cells are behind the camera's target, and they must
     // still be within the far plane.
-    camera.near = Math.max(distance * 0.01, 1e-4);
-    camera.far = (distance + 2.0 * radius) * 4.0;
+    const reach = (distance + 2.0 * radius) * 4.0;
+    if (orthographic.isOrthographicCamera) {
+      // Centered on the camera, so nothing in the viewport is clipped by depth.
+      //
+      // A parallel projection has no vanishing point: where the camera stands
+      // changes nothing about the image, only which slab of the world is
+      // drawn. That makes a near plane in front of it pure loss -- and a loss
+      // there is unrecoverable, because an orthographic zoom changes the
+      // camera's `zoom` and not its position, so a structure that has passed
+      // the near plane cannot be zoomed back to. A screw walks the block one
+      // cell along its axis every couple of applications and the camera does
+      // not follow, so it walks out through that plane and does not come back.
+      //
+      // The cost is that an atom behind the camera is drawn but cannot be
+      // hovered: three.js starts an orthographic pick ray at the middle of the
+      // slab, which is the camera itself.
+      camera.near = -reach;
+      camera.far = reach;
+    } else {
+      // A perspective camera has no such freedom -- what is behind it is
+      // behind it -- and zooming out dollies it back, which is the way out.
+      camera.near = Math.max(distance * 0.01, 1e-4);
+      camera.far = reach;
+    }
 
     camera.lookAt(view.target);
     camera.updateProjectionMatrix();
