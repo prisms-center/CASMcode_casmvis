@@ -74,6 +74,7 @@ import {ViewAxes, makeViewAxes} from "../lib/viewAxes";
 import PrimStructureView, {
   CELL_LINES_LABELS,
   LATTICE_VECTORS_LABELS,
+  MASTER_GRID_LABELS,
   MARKER_SCALE_MAX,
   MARKER_SCALE_MIN,
   ORIGIN_PLACEMENT_LABELS,
@@ -81,6 +82,7 @@ import PrimStructureView, {
   SITE_PLACEMENT_FOR_CELL_LINES,
   PrimCellLines,
   PrimColorBy,
+  PrimMasterGrid,
   PrimHighlight,
   PrimLatticeVectors,
   PrimOriginPlacement,
@@ -134,6 +136,12 @@ const TOUR_INTERVAL_MS = 1200;
 // pause whatever the operation, instead of a clock that has to be slow enough
 // for the slowest of them.
 const APPLY_PAUSE_MS = 500;
+
+// Below this a translation counts as having nothing left over for the atoms to
+// carry on their own, in Angstroms. The split has already taken off the whole
+// cells, with a tolerance of its own; this has only to tell a real fraction of
+// a cell from the rounding a long chain of Cartesian operations leaves behind.
+const REMAINDER_TOLERANCE = 1e-6;
 
 // Where the drawing stands relative to the cells the server describes.
 //
@@ -255,6 +263,20 @@ function ProjectPrimVisReactPageImpl() {
     centering: number[];
   } | null>(null);
 
+  // Whether an application is under way: set the instant one starts and
+  // cleared when the atoms land. See `applyOperation` for why a ref and not
+  // `motion` alone.
+  const applyInFlightRef = useRef(false);
+
+  // How long to wait before asking about the matrix now named -- which cells it
+  // holds, and what the operations do to it. The debounce is there for typing,
+  // and an applied operation is not typing: its matrix arrives whole, and until
+  // both answers come back the step cannot be followed by another. Waiting a
+  // quarter second to start asking is a quarter second of that, twice, every
+  // step.
+  const supercellDelayRef = useRef(SUPERCELL_DEBOUNCE_MS);
+  const equivalentsDelayRef = useRef(SUPERCELL_DEBOUNCE_MS);
+
   // Where the drawing stands, in Cartesian coordinates: what centering asks
   // for, and what the applied operations have carried the atoms by on top of
   // it.
@@ -298,6 +320,12 @@ function ProjectPrimVisReactPageImpl() {
     useState<PrimLatticeVectors>("origin");
   const [unitLatticeVectors, setUnitLatticeVectors] =
     useState<PrimLatticeVectors>("none");
+
+  // The fixed reference lattice drawn behind the cell lines, and what starts it
+  // over: it covers where the drawing has been since the last time the
+  // structure was put back.
+  const [masterGrid, setMasterGrid] = useState<PrimMasterGrid>("none");
+  const [gridReset, setGridReset] = useState(0);
 
   // On by default: a cell drawn with an atom at one corner and none at the
   // other seven is the stranger of the two pictures.
@@ -439,6 +467,36 @@ function ProjectPrimVisReactPageImpl() {
     setFrozenBase(null);
   };
 
+  // Put the structure back where it started: nothing carried at all, and the
+  // supercell now drawn drawn at rest. That is what the view's "Reset position"
+  // asks for.
+  //
+  // Every applied operation is a space group operation, so it carries the atoms
+  // from sites of the crystal onto sites of the crystal, and the accumulated
+  // rotation and translation are the composition of them all. That is why the
+  // two have to be dropped *together*: the rotation of a screw or a glide is
+  // not by itself an operation of the space group, so keeping it while
+  // subtracting the translation would leave the atoms nowhere the crystal has
+  // sites at all. Zeroing both gives the drawing the page would make on being
+  // opened at the matrix now in the boxes.
+  //
+  // The matrix itself is left alone. An operation lands on another supercell,
+  // and that is where the stepping has got to; putting the atoms back is not a
+  // reason to undo it.
+  //
+  // Anything in flight is cancelled first. Otherwise the operation whose atoms
+  // are still travelling lands after the reset -- its motion ends the moment
+  // the sites beneath it change -- and applies itself to the structure that has
+  // just been put back.
+  const resetPosition = () => {
+    setGridReset((token) => token + 1);
+    pendingRef.current = null;
+    applyInFlightRef.current = false;
+    setApplying(false);
+    setMotion(null);
+    forgetTranslation();
+  };
+
   const editTransformation = (
     edit: (next: TransformationMatrix) => void,
   ): void => {
@@ -470,64 +528,20 @@ function ProjectPrimVisReactPageImpl() {
     forgetTranslation();
   };
 
-  // Which run of equivalent supercells the current one falls in, and where it
-  // sits within that run. The equivalents are ordered by the cyclic subgroups
-  // relating them, so this names the operation the stepping turns by.
-  const equivalentBlock = useMemo(() => {
-    if (equivalents === null || equivalents.index < 0) {
-      return null;
-    }
-    const blocks = equivalents.blocks ?? [];
-    const which = blocks.findIndex(
-      (block) =>
-        equivalents.index >= block.first &&
-        equivalents.index < block.first + block.size,
-    );
-    if (which < 0) {
-      return null;
-    }
-    const block = blocks[which];
-    const step = `${equivalents.index - block.first + 1} / ${block.size}`;
-    return blocks.length > 1
-      ? `${block.description} · ${step} · run ${which + 1} / ${blocks.length}`
-      : `${block.description} · ${step}`;
-  }, [equivalents]);
-
   // Every operation of the prim factor group, to choose one to apply. The
   // label carries how many distinct supercells stepping with it reaches from
   // where the supercell is now -- 1 for one that leaves it alone.
+  //
+  // Which one is chosen is the user's alone. The equivalents are ordered by
+  // the cyclic subgroups relating them, and the operation a run steps by was
+  // once chosen here on their behalf -- but editing the matrix asks a fresh
+  // question about a different supercell, and answering it by moving the
+  // operation select is the page choosing an operation nobody asked for.
   const operations = equivalents?.operations ?? [];
   const operation =
     operationIndex === null
       ? undefined
       : operations.find((other) => other.operation === operationIndex);
-
-  // Until one is chosen, the operation the run of equivalents the supercell is
-  // in steps by, so that the controls open on the one the ordering itself
-  // uses. Only ever set while nothing is chosen, so it does not fight a choice.
-  //
-  // A supercell with no equivalents is stepped through by the identity, which
-  // would be a choice that goes nowhere -- and would then stick, since this
-  // does not overwrite. Nothing is chosen until there is something to choose.
-  useEffect(() => {
-    if (equivalents === null || operationIndex !== null) {
-      return;
-    }
-    const block = (equivalents.blocks ?? []).find(
-      (other) =>
-        equivalents.index >= other.first &&
-        equivalents.index < other.first + other.size,
-    );
-    if (block === undefined) {
-      return;
-    }
-    const generator = (equivalents.operations ?? []).find(
-      (other) => other.operation === block.generator,
-    );
-    if (generator !== undefined && generator.n_distinct > 1) {
-      setOperationIndex(generator.operation);
-    }
-  }, [equivalents, operationIndex]);
 
   // Aim the view at an operation, from where what it does is plainest.
   //
@@ -633,13 +647,10 @@ function ProjectPrimVisReactPageImpl() {
   // translation is the inverse's brought inside the unit cell, which moves the
   // atoms a lattice vector away from where they came.
   const applyOperation = (by: number) => {
-    // One at a time, and not until the last step is on screen. A press while
-    // the atoms are still travelling is ignored rather than queued: the second
-    // operation would have to set off from where the first was headed, and the
-    // structure there has not been drawn yet. The same goes for the moment
-    // between the atoms landing and the supercell they landed on arriving --
-    // brief, and after one lap the answers are cached and it is no wait at all.
-    if (operation === undefined || motion !== null || !drawnIsCurrent) {
+    // One at a time, and not until the last step is on screen whole. See
+    // `canApply`; the buttons are disabled by the same test, so a press that
+    // would do nothing looks like it will do nothing.
+    if (!canApply || applyInFlightRef.current) {
       return;
     }
     const applied =
@@ -680,6 +691,12 @@ function ProjectPrimVisReactPageImpl() {
       // even when nothing is being carried yet.
       centering: homeCentering,
     };
+    // Marked here and not left to `motion`, which is state: a press is a
+    // discrete event and react renders between two of them, but the atoms
+    // landing is written from a frame callback, and two presses either side of
+    // that would both read the state as clear. The ref is true the instant an
+    // application starts and false again only when one has finished.
+    applyInFlightRef.current = true;
     setMotion(path);
   };
 
@@ -694,8 +711,14 @@ function ProjectPrimVisReactPageImpl() {
   const handleMotionEnd = () => {
     const pending = pendingRef.current;
     pendingRef.current = null;
+    applyInFlightRef.current = false;
     setMotion(null);
     if (pending !== null) {
+      // Asked for at once rather than after the typing debounce: the atoms have
+      // landed, and what is missing is the cells they landed in and the
+      // operations that belong to those cells.
+      supercellDelayRef.current = 0;
+      equivalentsDelayRef.current = 0;
       setTransformation(pending.transformation);
       // What is in effect stays in effect until the supercell it belongs to is
       // replaced; its image waits alongside it. Both the centering and the
@@ -794,6 +817,37 @@ function ProjectPrimVisReactPageImpl() {
     );
   }, [supercell, drawnTransformation]);
 
+  // Whether the operations on offer describe the supercell now named.
+  //
+  // They come with the equivalents, which are a request of their own, and what
+  // each operation carries the supercell *onto* is an answer about the matrix
+  // that was asked about. An operation applied from a stale answer moves the
+  // atoms by the right operation -- its rotation and translation belong to the
+  // prim, not to any supercell -- while naming an image the last step has
+  // already landed on. The atoms take the step and the cell lines do not, and
+  // two quick presses leave them two steps apart.
+  const operationsAreCurrent = useMemo(() => {
+    if (equivalents === null) {
+      return false;
+    }
+    const T = equivalents.transformation_matrix_to_super;
+    return transformation.every((row, i) => row.every((x, j) => x === T[i][j]));
+  }, [equivalents, transformation]);
+
+  // Whether an operation can be applied now: one at a time, and not until the
+  // last is on screen whole.
+  //
+  // Whole means all of it. The atoms have to have landed; the supercell they
+  // landed on has to have been drawn around them; and the operations have to
+  // be the ones that belong to it. Each is a separate request, and each on its
+  // own is enough to make the next step land somewhere other than where it
+  // looks like it will.
+  const canApply =
+    operation !== undefined &&
+    motion === null &&
+    drawnIsCurrent &&
+    operationsAreCurrent;
+
   // Moving the block around the Cartesian origin, when that is asked for.
   //
   // What centering asks of the supercell now drawn, used whenever nothing is
@@ -832,6 +886,13 @@ function ProjectPrimVisReactPageImpl() {
         : null,
     [drawingOffset, geometry],
   );
+
+  // Whether anything of the drawing's translation was left for the atoms to
+  // carry alone. Taken from what is on screen rather than from the travelling
+  // alone, since it is the drawn cells the atoms are adrift from.
+  const hasRemainder =
+    drawingSplit !== null &&
+    drawingSplit.remainder.some((x) => Math.abs(x) > REMAINDER_TOLERANCE);
 
   // `cellShift` is subtracted from the lattice points, so moving the drawing
   // *by* whole cells means taking them off it.
@@ -888,10 +949,15 @@ function ProjectPrimVisReactPageImpl() {
     [carried.requested, geometry],
   );
 
-  // Taken from the whole travelling and not from what the atoms are left
-  // carrying: once a screw has been applied twice its remainder is nothing,
-  // but the structure has still marched a cell along the axis.
-  const hasTravelled = carried.requested.travelled.some((x) => Math.abs(x) > 1e-9);
+  // Whether there is anything to put back: the block is frozen at the first
+  // operation applied and released when the structure is reset, so it says so
+  // on its own.
+  //
+  // Not measured by how far the atoms have travelled, which is nothing at all
+  // for a pure rotation -- and a rotation carries the atoms as far as anything
+  // does. That left "Reset position" disabled after a 4-fold had swung the
+  // structure right round the origin.
+  const hasApplied = frozenBase !== null;
 
   // Atoms fill whatever cells are outlined, so the cell lines decide where the
   // sites are placed -- and a change to them is a different question for the
@@ -916,6 +982,9 @@ function ProjectPrimVisReactPageImpl() {
     if (!proj_id || transformationDeterminant(transformation) === 0) {
       return;
     }
+    const delay = equivalentsDelayRef.current;
+    equivalentsDelayRef.current = SUPERCELL_DEBOUNCE_MS;
+
     let cancelled = false;
     const timer = setTimeout(() => {
       fetchEquivalentSupercells(proj_id, transformation)
@@ -929,7 +998,7 @@ function ProjectPrimVisReactPageImpl() {
             setEquivalents(null);
           }
         });
-    }, SUPERCELL_DEBOUNCE_MS);
+    }, delay);
 
     return () => {
       cancelled = true;
@@ -969,17 +1038,17 @@ function ProjectPrimVisReactPageImpl() {
   const applyingRef = useRef(applying);
   applyingRef.current = applying;
   const pauseRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const drawnIsCurrentRef = useRef(false);
-  drawnIsCurrentRef.current = drawnIsCurrent;
+  const canApplyRef = useRef(false);
+  canApplyRef.current = canApply;
 
-  // The next step of the tour: after a pause, and not until the structure the
-  // atoms arrived at has been drawn.
+  // The next step of the run: after a pause, and not until the last step is on
+  // screen whole.
   //
-  // Waiting for the drawing is what keeps the steps honest. Which cells a
-  // supercell holds is a request, and until its answer arrives the atoms on
-  // screen are still the previous step's -- so an operation applied before
-  // then would set the wrong structure travelling. The wait is usually no wait
-  // at all: after one lap every answer is served from the cache.
+  // Waiting is what keeps the steps honest, and it waits on the same test a
+  // press does -- both of the answers a step needs, not just the cells. Asking
+  // again rather than giving up, because a step of a run that stopped waiting
+  // would end the run silently. The wait is usually no wait at all: after one
+  // lap every answer is served from the cache.
   const scheduleNextApply = () => {
     if (!applyingRef.current) {
       return;
@@ -989,7 +1058,7 @@ function ProjectPrimVisReactPageImpl() {
       if (!applyingRef.current) {
         return;
       }
-      if (!drawnIsCurrentRef.current) {
+      if (!canApplyRef.current) {
         scheduleNextApply();
         return;
       }
@@ -1023,6 +1092,11 @@ function ProjectPrimVisReactPageImpl() {
       return;
     }
 
+    // Consumed here, so one application asks at once and the next keystroke
+    // waits again.
+    const delay = supercellDelayRef.current;
+    supercellDelayRef.current = SUPERCELL_DEBOUNCE_MS;
+
     let cancelled = false;
     const timer = setTimeout(() => {
       fetchSupercell(proj_id, drawnTransformation, sitePlacement)
@@ -1037,13 +1111,61 @@ function ProjectPrimVisReactPageImpl() {
             setSupercellError(e?.response?.data?.detail ?? String(e));
           }
         });
-    }, SUPERCELL_DEBOUNCE_MS);
+    }, delay);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
   }, [proj_id, drawnTransformation, sitePlacement]);
+
+  // What the settings have to say about what is drawn, gathered in one place
+  // and shown under the view rather than beside the control that raises it.
+  //
+  // A message that comes and goes among the controls moves every control below
+  // it, and that is what made stepping through the operations of a symmetry
+  // group unusable: the left-handed warning appeared and vanished with the
+  // handedness of each cell the operation landed on, and the stepper walked out
+  // from under the pointer between one press and the next. Nothing is below
+  // these, so they can come and go freely.
+  const messages: {text: string; color: string}[] = [];
+  if (supercellError !== "") {
+    messages.push({text: supercellError, color: "error"});
+  }
+  if (determinant < 0) {
+    messages.push({
+      text: "A left-handed unit cell: the determinant is negative.",
+      color: "warning.main",
+    });
+  }
+  // What the cell lines could not follow. They end on lattice points, so the
+  // whole cells of a translation are theirs to take and the fraction a screw or
+  // a glide leaves over is not; the atoms carry that alone. Said only while
+  // there are lines to be adrift from, and it clears itself when the fraction
+  // comes round to a whole cell and the lines catch up.
+  if (cellLines !== "none" && hasRemainder) {
+    messages.push({
+      text:
+        "Fractional translations are not applied to cell lines. Some atoms " +
+        "may be drawn outside the cells shown.",
+      color: "text.secondary",
+    });
+  }
+  // Why "Show symmetry element" has drawn nothing.
+  if (
+    showElement &&
+    operation !== undefined &&
+    chosenElement.axis === null &&
+    chosenElement.point === null
+  ) {
+    messages.push({
+      text:
+        operation.op_type === "mirror" || operation.op_type === "glide"
+          ? "This operation has a plane, which is not drawn."
+          : "This operation has no axis or point to draw.",
+      color: "text.secondary",
+    });
+  }
 
   // The settings, in a rail down the right-hand side: they cost the view
   // width, which it has to spare, rather than height, which is what a tall
@@ -1067,6 +1189,49 @@ function ProjectPrimVisReactPageImpl() {
         Settings
       </Typography>
       <Divider sx={{marginBottom: 1}}/>
+
+      <SettingsPanel title="Highlighting">
+        <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
+          <FormControl sx={{width: SELECT_WIDTH}} size="small" disabled={!geometry}>
+            <InputLabel id="prim-highlight-label">Highlight</InputLabel>
+            <Select
+              labelId="prim-highlight-label"
+              label="Highlight"
+              value={highlightKey}
+              onChange={handleHighlightKeyChange}
+            >
+              <MenuItem value={NO_HIGHLIGHT}>(None)</MenuItem>
+              {SITE_ATTRIBUTES.map((attribute) => (
+                <MenuItem key={attribute.key} value={attribute.key}>
+                  {attribute.label}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <FormControl
+            sx={{width: SELECT_WIDTH}}
+            size="small"
+            disabled={highlightAttribute === null}
+          >
+            <InputLabel id="prim-highlight-value-label">Value</InputLabel>
+            <Select
+              labelId="prim-highlight-value-label"
+              label="Value"
+              value={highlightValues.includes(highlightValue) ? highlightValue : ""}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setHighlightValue(event.target.value)
+              }
+            >
+              {highlightValues.map((value) => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </Box>
+      </SettingsPanel>
 
       <SettingsPanel title="Markers">
         <Box sx={{display: "flex", gap: 4, flexWrap: "wrap"}}>
@@ -1175,7 +1340,6 @@ function ProjectPrimVisReactPageImpl() {
               the cyclic subgroups relating them, so stepping turns the cell in
               place rather than jumping between unrelated orientations. */}
           {equivalents !== null && equivalents.transformation_matrices.length > 0 && (
-            <Box>
             <Box sx={{display: "flex", gap: 0.5, alignItems: "center", flexWrap: "wrap"}}>
               <Typography variant="caption" color="text.secondary" sx={{marginRight: 0.5}}>
                 {`${equivalents.index < 0 ? "?" : equivalents.index + 1}`}
@@ -1206,18 +1370,40 @@ function ProjectPrimVisReactPageImpl() {
                 {touring ? <StopIcon fontSize="small"/> : <PlayArrowIcon fontSize="small"/>}
               </IconButton>
             </Box>
-            {/* The operation this run of equivalents steps by, and how far
-                through the run this one is. Nothing to say when the supercell
-                is the only one of its kind: the operation is the identity and
-                the run is the whole of it. */}
-            {equivalents.transformation_matrices.length > 1 && equivalentBlock !== null && (
-              <Typography variant="caption" color="text.secondary">
-                {equivalentBlock}
-              </Typography>
-            )}
-            </Box>
           )}
 
+          {/* Two one-press changes to the cell, drawn as the view's own Reset
+              buttons are, being the same kind of thing.
+              "Make canonical" gives CASM's canonical form, which is
+              right-handed, so it settles the handedness too; it is offered
+              whatever the matrix is, since pressing it on a cell that is
+              already canonical leaves it alone. Nothing is wrong with a
+              left-handed cell and CASM takes one, so "Make right-handed" is
+              live only when there is one to turn over -- disabled rather than
+              absent, so that editing the matrix does not move the controls
+              under it. */}
+          <Box sx={{display: "flex", alignItems: "center", gap: 1.5}}>
+            <Button variant="outlined" size="small" onClick={makeCanonical}>
+              Make canonical
+            </Button>
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={makeRightHanded}
+              disabled={determinant >= 0}
+            >
+              Make right-handed
+            </Button>
+          </Box>
+        </Box>
+      </SettingsPanel>
+
+      {/* Applying the prim's symmetry to what is drawn: which operation to
+          apply, and the element it turns the crystal about. How far the applied
+          operations have carried the atoms is reported under the view, beside
+          the button that undoes it. */}
+      <SettingsPanel title="Symmetry">
+        <Box sx={{display: "flex", flexDirection: "column", gap: 1}}>
           {/* Any operation of the prim factor group, to apply by hand rather
               than only the ones the ordering of the equivalents is built from.
               Choosing one looks down its axis, which is the view its turn is
@@ -1254,9 +1440,12 @@ function ProjectPrimVisReactPageImpl() {
                   ))}
                 </Select>
               </FormControl>
+              {/* The two steps are disabled while one is still landing, so a
+                  press that would be ignored looks ignored. Play is not: it is
+                  also how the run is stopped, and it paces itself. */}
               <IconButton
                 size="small"
-                disabled={operation === undefined}
+                disabled={!canApply}
                 onClick={() => applyOperation(-1)}
                 aria-label="apply the inverse operation"
               >
@@ -1264,7 +1453,7 @@ function ProjectPrimVisReactPageImpl() {
               </IconButton>
               <IconButton
                 size="small"
-                disabled={operation === undefined}
+                disabled={!canApply}
                 onClick={() => applyOperation(1)}
                 aria-label="apply the operation"
               >
@@ -1310,77 +1499,25 @@ function ProjectPrimVisReactPageImpl() {
               crystal about, drawn across the block, and the point it carries
               the crystal through, drawn as an open circle. A mirror or a glide
               has neither, its symmetry being a plane, and the identity has
-              nothing at all -- so the box says so rather than looking broken
-              when nothing appears. */}
+              nothing at all -- which the messages below the view say, rather
+              than the box looking broken when nothing appears. */}
           {operations.length > 0 && (
-            <Box>
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    size="small"
-                    checked={showElement}
-                    onChange={(event) => setShowElement(event.target.checked)}
-                  />
-                }
-                label={
-                  <Typography variant="caption" color="text.secondary">
-                    Show symmetry element
-                  </Typography>
-                }
-              />
-              {showElement &&
-                operation !== undefined &&
-                chosenElement.axis === null &&
-                chosenElement.point === null && (
-                  <Typography variant="caption" color="text.secondary" display="block">
-                    {operation.op_type === "mirror" || operation.op_type === "glide"
-                      ? "This operation has a plane, which is not drawn."
-                      : "This operation has no axis or point to draw."}
-                  </Typography>
-                )}
-            </Box>
+            <FormControlLabel
+              control={
+                <Checkbox
+                  size="small"
+                  checked={showElement}
+                  onChange={(event) => setShowElement(event.target.checked)}
+                />
+              }
+              label={
+                <Typography variant="caption" color="text.secondary">
+                  Show symmetry element
+                </Typography>
+              }
+            />
           )}
 
-          {/* How far the applied operations have carried the structure from
-              where it started. A whole number of cells means the lattice has
-              caught up with the atoms and the two are drawn together again;
-              anything else is the fraction a screw or a glide leaves the atoms
-              standing off their corners by. */}
-          {travelledSplit !== null && hasTravelled && (
-            <Typography variant="caption" color="text.secondary">
-              {`atoms translated ${formatCoordinate(travelledSplit.fractional)}`}
-            </Typography>
-          )}
-
-          {/* The canonical form of the unit cell, which is CASM's answer and
-              is right-handed, so it settles the handedness too. Offered
-              whatever the matrix is: pressing it on a cell that is already
-              canonical simply leaves it alone. */}
-          <Box>
-            <Button size="small" onClick={makeCanonical}>
-              Make canonical
-            </Button>
-          </Box>
-
-          {supercellError !== "" && (
-            <Typography variant="caption" color="error">
-              {supercellError}
-            </Typography>
-          )}
-
-          {/* Nothing is wrong with a left-handed cell, and CASM takes one --
-              but not everything that reads one assumes it, so it is worth
-              saying, with the one-click way out beside it. */}
-          {determinant < 0 && (
-            <Box sx={{display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap"}}>
-              <Typography variant="caption" color="warning.main">
-                A left-handed unit cell: the determinant is negative.
-              </Typography>
-              <Button size="small" onClick={makeRightHanded}>
-                Make right-handed
-              </Button>
-            </Box>
-          )}
         </Box>
       </SettingsPanel>
 
@@ -1422,6 +1559,27 @@ function ProjectPrimVisReactPageImpl() {
               {(Object.keys(CELL_LINES_LABELS) as PrimCellLines[]).map((key) => (
                 <MenuItem key={key} value={key}>
                   {CELL_LINES_LABELS[key]}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          {/* A fixed lattice drawn behind the cell lines, which turn with the
+              crystal. Off by default: it is there to be asked for when an
+              operation is being watched. */}
+          <FormControl sx={{width: SELECT_WIDTH}} size="small">
+            <InputLabel id="prim-master-grid-label">Master grid</InputLabel>
+            <Select
+              labelId="prim-master-grid-label"
+              label="Master grid"
+              value={masterGrid}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setMasterGrid(event.target.value as PrimMasterGrid)
+              }
+            >
+              {(Object.keys(MASTER_GRID_LABELS) as PrimMasterGrid[]).map((key) => (
+                <MenuItem key={key} value={key}>
+                  {MASTER_GRID_LABELS[key]}
                 </MenuItem>
               ))}
             </Select>
@@ -1533,49 +1691,6 @@ function ProjectPrimVisReactPageImpl() {
         </Box>
       </SettingsPanel>
 
-      <SettingsPanel title="Highlighting">
-        <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
-          <FormControl sx={{width: SELECT_WIDTH}} size="small" disabled={!geometry}>
-            <InputLabel id="prim-highlight-label">Highlight</InputLabel>
-            <Select
-              labelId="prim-highlight-label"
-              label="Highlight"
-              value={highlightKey}
-              onChange={handleHighlightKeyChange}
-            >
-              <MenuItem value={NO_HIGHLIGHT}>(None)</MenuItem>
-              {SITE_ATTRIBUTES.map((attribute) => (
-                <MenuItem key={attribute.key} value={attribute.key}>
-                  {attribute.label}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-
-          <FormControl
-            sx={{width: SELECT_WIDTH}}
-            size="small"
-            disabled={highlightAttribute === null}
-          >
-            <InputLabel id="prim-highlight-value-label">Value</InputLabel>
-            <Select
-              labelId="prim-highlight-value-label"
-              label="Value"
-              value={highlightValues.includes(highlightValue) ? highlightValue : ""}
-              onChange={(event: SelectChangeEvent<string>) =>
-                setHighlightValue(event.target.value)
-              }
-            >
-              {highlightValues.map((value) => (
-                <MenuItem key={value} value={value}>
-                  {value}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-        </Box>
-      </SettingsPanel>
-
       <SettingsPanel title="Projection axes" onExpandedChange={setAxesOpen}>
         <ProjectionAxesControl
           geometry={geometry}
@@ -1619,6 +1734,8 @@ function ProjectPrimVisReactPageImpl() {
           unitCellRepeats={mult}
           unitLatticeVectors={unitLatticeVectors}
           cellLines={cellLines}
+          masterGrid={masterGrid}
+          gridReset={gridReset}
           cellShift={cellShift}
           siteTransform={siteTransform}
           latticeVectors={latticeVectors}
@@ -1635,17 +1752,35 @@ function ProjectPrimVisReactPageImpl() {
           onMotionEnd={handleMotionEnd}
           symmetryAxis={chosenElement.axis}
           inversionPoint={chosenElement.point}
-          onResetPosition={forgetTranslation}
-          canResetPosition={hasTravelled}
         />
 
-        {geometry && (
-          <Typography variant="body2" sx={{marginTop: 1, color: "text.secondary"}}>
-            {`${geometry.sites.length} basis site(s), `}
-            {`${new Set(geometry.sites.map((site) => site.site_name)).size} `}
-            {`asymmetric unit(s), species: ${Object.keys(geometry.species).join(", ")}`}
-          </Typography>
-        )}
+        {/* Where the structure is, rather than where it is looked at from: the
+            two are separate, so that putting the atoms back does not disturb a
+            view that has been aimed, and re-aiming the view does not undo the
+            travelling. It sits under the view's own "Reset view" for that
+            reason, and beside what it undoes -- how far the applied operations
+            have carried the structure from where it started.
+
+            A whole number of cells there means the lattice has caught up with
+            the atoms and the two are drawn together again; anything else is the
+            fraction a screw or a glide leaves the atoms standing off their
+            corners by. Always shown, reading zero before anything is applied,
+            so that the first step moves nothing on the page. */}
+        <Box sx={{display: "flex", alignItems: "center", gap: 1.5, marginTop: 1}}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={resetPosition}
+            disabled={!hasApplied}
+          >
+            Reset position
+          </Button>
+          {travelledSplit !== null && (
+            <Typography variant="caption" color="text.secondary">
+              {`Total translation: ${formatCoordinate(travelledSplit.fractional)}`}
+            </Typography>
+          )}
+        </Box>
 
         <Typography
           variant="body2"
@@ -1653,6 +1788,23 @@ function ProjectPrimVisReactPageImpl() {
         >
           {VIEW_CAPTION}
         </Typography>
+
+        {messages.length > 0 && (
+          <Box
+            sx={{
+              marginTop: 1,
+              display: "flex",
+              flexDirection: "column",
+              gap: 0.5,
+            }}
+          >
+            {messages.map((message) => (
+              <Typography key={message.text} variant="body2" color={message.color}>
+                {message.text}
+              </Typography>
+            ))}
+          </Box>
+        )}
       </Box>
 
       {rail}

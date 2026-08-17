@@ -55,7 +55,7 @@ import {NO_CELL_SHIFT} from "./cellTranslation";
 import {DrawnSite, GhostSites, makeDrawnSites} from "./drawnSites";
 import {cellsHolding, fractionalIn} from "./drawnCells";
 import {SiteMotion, siteMotionAffine} from "./siteMotion";
-import {ViewAxes} from "./viewAxes";
+import {ViewAxes, invert, latticeMatrix} from "./viewAxes";
 import {axisDrawing, axisShadow, cellScale, pointsShadow} from "./symmetryElements";
 import type {SymmetryAxis} from "./symmetryElements";
 
@@ -334,6 +334,31 @@ export const CELL_FRACTION_LABELS: Record<PrimCellLines, string> = {
   none: "primitive cell",
 };
 
+// A fixed reference lattice drawn behind the structure, in the orientation the
+// cells had before anything was applied.
+//
+// The cell lines turn with the crystal, which is what keeps them around their
+// atoms; this is the frame they turned in. Drawn over the whole volume the cell
+// lines have covered since the drawing was last put back, so an operation can
+// be watched against something that stands still.
+export type PrimMasterGrid = "none" | "primitive" | "unit" | "supercell";
+
+export const MASTER_GRID_LABELS: Record<PrimMasterGrid, string> = {
+  none: "None",
+  primitive: "Primitive cells",
+  unit: "Unit cells",
+  supercell: "Supercells",
+};
+
+// Light blue, well clear of the grey the cell lines are drawn in and of the
+// three lattice vector colors, and pale enough to read as a background.
+export const MASTER_GRID_COLOR = "#4fa3e3";
+
+// Above this many lines the grid is left undrawn. A grid is a background, and
+// one dense enough to cost anything is one that has filled the view with lines
+// and hidden what it is a background for.
+const MASTER_GRID_LIMIT = 20000;
+
 export const CELL_LINES_LABELS: Record<PrimCellLines, string> = {
   primitive: "Primitive cells",
   unit: "Unit cells",
@@ -460,28 +485,47 @@ function makeSiteDrawParams(
 // the pointer -- not which cell it is in, not where the centering put it, and
 // not where an operation carried it. The unwrapped coordinate says all of
 // that: the whole part is the cell, the rest is the position within it.
+// All three are given, because the same atom has a different coordinate in
+// each and which one answers the question depends on the question.
+//
+// The prim cell is the one that says whether the atom is where the crystal has
+// a site: the whole part is the lattice point and the rest is the basis site's
+// own coordinate, and an operation of the space group carries a site onto a
+// site, so that rest is unchanged however many are applied. The unit cell and
+// the supercell say where the atom sits in what is drawn, which is a different
+// question, and their answers move as operations carry the drawing onto other
+// cells -- the supercell an operation lands on is spanned by different integer
+// combinations of the prim vectors, so 0.75 of it is not 0.75 of the prim.
 function placeOf(
   point: number[],
   cellLines: PrimCellLines,
   primVectors: number[][],
   unitCellVectors: number[][],
   superlatticeVectors: number[][],
-): {frac: number[]; cell: number[] | null; label: string} | null {
+): {
+  prim: number[] | null;
+  unit: number[] | null;
+  supercell: number[] | null;
+  cell: number[] | null;
+  label: string;
+} | null {
   const vectors =
     cellLines === "unit"
       ? unitCellVectors
       : cellLines === "supercell"
         ? superlatticeVectors
         : primVectors;
-  const frac = fractionalIn(vectors, point);
-  if (frac === null) {
-    return null;
-  }
+  const inCell = (cell: number[][]): number[] | null =>
+    cell.length === 3 ? fractionalIn(cell, point) : null;
+
   return {
-    frac,
+    prim: inCell(primVectors),
+    unit: inCell(unitCellVectors),
+    supercell: inCell(superlatticeVectors),
     // The cell holding it, by the same rule the outline is drawn by, so the
-    // readout and the cell drawn around the atom agree.
-    cell: cellsHolding(vectors, [point])[0] ?? null,
+    // readout and the cell drawn around the atom agree. Named against whatever
+    // is outlined, since that is the cell on screen to count.
+    cell: vectors.length === 3 ? (cellsHolding(vectors, [point])[0] ?? null) : null,
     label: CELL_FRACTION_LABELS[cellLines],
   };
 }
@@ -498,7 +542,7 @@ function placeOf(
 // which sets are drawn. Only an edge that really coincides with one is
 // dropped, since dropping a longer edge would leave the cell open.
 function CellEdges({
-  geometry,
+  primVectors,
   latticePoints,
   unitCellVectors,
   unitCellRepeats,
@@ -507,7 +551,10 @@ function CellEdges({
   drawnVectors,
   shift,
 }: {
-  geometry: PrimGeometryData;
+  // The primitive cell's three vectors, as drawn: turned by whatever has been
+  // applied to the crystal, which is what keeps them around their atoms.
+  primVectors: number[][];
+
   latticePoints: number[][];
   unitCellVectors: number[][];
 
@@ -573,7 +620,7 @@ function CellEdges({
 
     const [origins, vectors] =
       cellLines === "primitive"
-        ? [latticePoints, geometry.lattice_vectors]
+        ? [latticePoints, primVectors]
         : cellLines === "unit"
           ? [box(unitCellRepeats), unitCellVectors]
           : [[[0, 0, 0]], superlatticeVectors];
@@ -614,7 +661,7 @@ function CellEdges({
     }
     return pts;
   }, [
-    geometry,
+    primVectors,
     latticePoints,
     unitCellVectors,
     unitCellRepeats,
@@ -636,6 +683,102 @@ function CellEdges({
       lineWidth={1.0}
       transparent={true}
       opacity={0.7}
+    />
+  );
+}
+
+// The fixed reference lattice, drawn as full-length lines rather than cell by
+// cell: a line across the whole block costs the same as one cell's edge, and
+// the grid is a background rather than an outline of anything.
+function MasterGrid({
+  vectors,
+  bounds,
+}: {
+  // The grid's three vectors, in the orientation they had before anything was
+  // applied.
+  vectors: number[][];
+
+  // The Cartesian box to cover: every corner of it falls inside the grid.
+  bounds: {min: number[]; max: number[]} | null;
+}) {
+  const points = useMemo(() => {
+    if (bounds === null || vectors.length !== 3) {
+      return [];
+    }
+    const inverse = invert(latticeMatrix(vectors));
+    if (inverse === null) {
+      return [];
+    }
+
+    // The range of cells the box reaches, in the grid's own coordinates. Taken
+    // from all eight corners, since a box in Cartesian coordinates is not one
+    // in a triclinic lattice's.
+    const low = [Infinity, Infinity, Infinity];
+    const high = [-Infinity, -Infinity, -Infinity];
+    for (const i of [0, 1]) {
+      for (const j of [0, 1]) {
+        for (const k of [0, 1]) {
+          const corner = [
+            i === 0 ? bounds.min[0] : bounds.max[0],
+            j === 0 ? bounds.min[1] : bounds.max[1],
+            k === 0 ? bounds.min[2] : bounds.max[2],
+          ];
+          for (let d = 0; d < 3; d++) {
+            const x =
+              inverse[d][0] * corner[0] +
+              inverse[d][1] * corner[1] +
+              inverse[d][2] * corner[2];
+            low[d] = Math.min(low[d], x);
+            high[d] = Math.max(high[d], x);
+          }
+        }
+      }
+    }
+
+    const first = low.map((x) => Math.floor(x));
+    const last = high.map((x) => Math.ceil(x));
+    const count = [0, 1, 2].map((d) => last[d] - first[d] + 1);
+    const lines =
+      count[1] * count[2] + count[0] * count[2] + count[0] * count[1];
+    if (lines > MASTER_GRID_LIMIT) {
+      return [];
+    }
+
+    const at = (n: number[]): [number, number, number] =>
+      [0, 1, 2].map(
+        (d) => n[0] * vectors[0][d] + n[1] * vectors[1][d] + n[2] * vectors[2][d],
+      ) as [number, number, number];
+
+    const pts: [number, number, number][] = [];
+    for (const d of [0, 1, 2]) {
+      const [u, v] = [0, 1, 2].filter((other) => other !== d);
+      for (let i = first[u]; i <= last[u]; i++) {
+        for (let j = first[v]; j <= last[v]; j++) {
+          const start = [0, 0, 0];
+          start[u] = i;
+          start[v] = j;
+          start[d] = first[d];
+          const end = [...start];
+          end[d] = last[d];
+          pts.push(at(start), at(end));
+        }
+      }
+    }
+    return pts;
+  }, [vectors, bounds]);
+
+  if (points.length === 0) {
+    return null;
+  }
+
+  return (
+    <Line
+      points={points}
+      segments={true}
+      color={MASTER_GRID_COLOR}
+      lineWidth={1.0}
+      transparent={true}
+      opacity={0.35}
     />
   );
 }
@@ -1712,6 +1855,15 @@ export interface PrimStructureViewProps {
   // Which cell edges to draw.
   cellLines?: PrimCellLines;
 
+  // Which fixed reference lattice to draw behind them, if any. See
+  // `PrimMasterGrid`.
+  masterGrid?: PrimMasterGrid;
+
+  // Changing this starts the grid over, so that it covers only where the
+  // drawing has been since. The view's own "Reset view" does the same; this is
+  // for the caller's "Reset position", which the view knows nothing about.
+  gridReset?: number;
+
   // How many prim cells to move the whole drawn block by -- sites, cell edges
   // and lattice vectors alike. Whole cells, so every site stays a site of the
   // crystal; `centeringCellShift` is what gives the one that brings the
@@ -1780,14 +1932,6 @@ export interface PrimStructureViewProps {
   // the line.
   inversionPoint?: number[] | null;
 
-  // Called to put the structure back where it started, undoing the travelling
-  // the applied operations have done. A button for it is offered beside
-  // "Reset view" only when this is given -- the two are the same kind of
-  // thing, one for where the camera is and one for where the structure is --
-  // and it is disabled while the structure has not moved.
-  onResetPosition?: () => void;
-  canResetPosition?: boolean;
-
   colorBy?: PrimColorBy;
 
   // Sites to highlight; null highlights every site.
@@ -1834,6 +1978,8 @@ export function PrimStructureView({
   unitCellVectors,
   unitCellRepeats = 1,
   cellLines = "primitive",
+  masterGrid = "none",
+  gridReset = 0,
   cellShift = NO_CELL_SHIFT,
   siteTransform,
   latticeVectors = "origin",
@@ -1854,8 +2000,6 @@ export function PrimStructureView({
   onMotionEnd,
   symmetryAxis = null,
   inversionPoint = null,
-  onResetPosition,
-  canResetPosition = true,
 }: PrimStructureViewProps) {
   const controlsRef = useRef<any>(null);
   const [resetToken, setResetToken] = useState(0);
@@ -1929,6 +2073,10 @@ export function PrimStructureView({
       ghosts,
     ],
   );
+
+  // The images are drawn after the sites, so the sites are everything before
+  // them.
+  const n_ghosts = ghosts?.sublattices.length ?? 0;
 
   // Where the block has been moved to, in Cartesian coordinates: the shift is
   // in prim cells, and everything that is not a site is placed in Angstroms.
@@ -2013,6 +2161,96 @@ export function PrimStructureView({
     [drawn],
   );
 
+  // The primitive cell as it is drawn now: turned by whatever has been applied.
+  //
+  // An operation carries the crystal bodily, and the cell goes with it. The
+  // image of a primitive cell under an operation of the prim's symmetry is
+  // another primitive cell of the same lattice -- the rotation carries lattice
+  // vectors onto lattice vectors -- so the outline still ends on lattice points
+  // and still holds exactly the atoms it held before. It is the same choice the
+  // other cell lines make already, since the supercell an operation lands on is
+  // the turned supercell.
+  const primOutlineVectors = useMemo(() => {
+    const vectors = geometry?.lattice_vectors;
+    if (!vectors) {
+      return [];
+    }
+    const M = siteTransform?.matrix;
+    if (!M) {
+      return vectors;
+    }
+    return vectors.map((v) =>
+      [0, 1, 2].map((d) => M[d][0] * v[0] + M[d][1] * v[1] + M[d][2] * v[2]),
+    );
+  }, [geometry, siteTransform]);
+
+  // The grid's three vectors, in the orientation the cells had before anything
+  // was applied: the current ones turned back by what has been applied, since
+  // the drawn cell is the turned one and the grid is the frame it turned in.
+  const masterGridVectors = useMemo(() => {
+    if (masterGrid === "none" || !geometry) {
+      return [];
+    }
+    const M = siteTransform?.matrix;
+    // The transpose is the inverse: the Cartesian matrix of a crystal symmetry
+    // operation is orthogonal.
+    const unturn = (v: number[]) =>
+      M ? [0, 1, 2].map((d) => M[0][d] * v[0] + M[1][d] * v[1] + M[2][d] * v[2]) : v;
+    if (masterGrid === "primitive") {
+      return geometry.lattice_vectors;
+    }
+    const vectors = masterGrid === "unit" ? unitCell : cellVectors;
+    return (vectors ?? geometry.lattice_vectors).map(unturn);
+  }, [masterGrid, geometry, unitCell, cellVectors, siteTransform]);
+
+  // The Cartesian box the cell lines have covered since the grid was last
+  // started over, grown as the drawing moves. The block itself is a
+  // parallelepiped and the grid is a lattice, so what passes between them is
+  // the box around the block's eight corners.
+  const gridKey = `${resetToken}:${gridReset}`;
+  const [gridBounds, setGridBounds] = useState<{
+    key: string;
+    min: number[];
+    max: number[];
+  } | null>(null);
+
+  useEffect(() => {
+    if (masterGrid === "none" || !cellVectors) {
+      return;
+    }
+    const [A, B, C] = cellVectors;
+    const corners: number[][] = [];
+    for (const i of [0, 1]) {
+      for (const j of [0, 1]) {
+        for (const k of [0, 1]) {
+          corners.push(
+            [0, 1, 2].map(
+              (d) => shift[d] + i * A[d] + j * B[d] + k * C[d],
+            ),
+          );
+        }
+      }
+    }
+
+    setGridBounds((previous) => {
+      const started = previous === null || previous.key !== gridKey;
+      const min = [0, 1, 2].map((d) =>
+        Math.min(...corners.map((x) => x[d]), started ? Infinity : previous!.min[d]),
+      );
+      const max = [0, 1, 2].map((d) =>
+        Math.max(...corners.map((x) => x[d]), started ? -Infinity : previous!.max[d]),
+      );
+      if (
+        !started &&
+        min.every((x, d) => x === previous!.min[d]) &&
+        max.every((x, d) => x === previous!.max[d])
+      ) {
+        return previous;
+      }
+      return {key: gridKey, min, max};
+    });
+  }, [masterGrid, cellVectors, shift, gridKey]);
+
   // The largest site on screen, for the marks that have to clear one: the
   // outline is counted in, since a highlighted site wears one and it is the
   // outside of what is drawn that a mark has to stay clear of.
@@ -2075,9 +2313,6 @@ export function PrimStructureView({
           siteAttributeMatches(item.site, highlight.attribute, highlight.value),
         ).length;
 
-  // The images are drawn last, so the sites are everything before them.
-  const n_ghosts = ghosts?.sublattices.length ?? 0;
-
   return (
     <div style={{marginLeft: gutter, marginRight: gutter}}>
       <Typography
@@ -2120,8 +2355,12 @@ export function PrimStructureView({
           <directionalLight position={[0.6, -1.0, 0.8]} intensity={1.6}/>
           <directionalLight position={[-0.5, 0.8, -0.4]} intensity={0.5}/>
 
+          {masterGrid !== "none" && (
+            <MasterGrid vectors={masterGridVectors} bounds={gridBounds}/>
+          )}
+
           <CellEdges
-            geometry={geometry}
+            primVectors={primOutlineVectors}
             latticePoints={latticePoints}
             unitCellVectors={unitCell}
             unitCellRepeats={unitCellRepeats}
@@ -2220,10 +2459,22 @@ export function PrimStructureView({
                   {`site symmetry: ${hoveredSite.site.pointgroup_international}`}
                   {` (${hoveredSite.site.pointgroup_schoenflies})`}
                 </div>
-                {hoveredPlace && (
+                <div>{`x_cart = ${formatCoordinate(hoveredSite.coordinate_cart)}`}</div>
+                {/* Every cell on screen, in a fixed order, so the reading that
+                    answers the question at hand is always in the same place. */}
+                {hoveredPlace?.prim && (
                   <div>
-                    {`x_frac (${hoveredPlace.label}) = `}
-                    {formatCoordinate(hoveredPlace.frac)}
+                    {`x_frac (prim cell) = ${formatCoordinate(hoveredPlace.prim)}`}
+                  </div>
+                )}
+                {hoveredPlace?.unit && (
+                  <div>
+                    {`x_frac (unit cell) = ${formatCoordinate(hoveredPlace.unit)}`}
+                  </div>
+                )}
+                {hoveredPlace?.supercell && (
+                  <div>
+                    {`x_frac (supercell) = ${formatCoordinate(hoveredPlace.supercell)}`}
                   </div>
                 )}
               </div>
@@ -2272,20 +2523,6 @@ export function PrimStructureView({
         >
           Reset view
         </Button>
-        {/* Where the structure is, rather than where it is looked at from:
-            the two are separate, so that putting the atoms back does not
-            disturb a view that has been aimed, and re-aiming the view does
-            not undo the travelling. */}
-        {onResetPosition !== undefined && (
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={onResetPosition}
-            disabled={!canResetPosition}
-          >
-            Reset position
-          </Button>
-        )}
         <Typography variant="caption" color="text.secondary">
           {hoverEnabled
             ? "drag to rotate, scroll to zoom, hover a site for its data"
