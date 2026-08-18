@@ -56,6 +56,18 @@ import {DrawnSite, GhostSites, makeDrawnSites} from "./drawnSites";
 import {cellsHolding, fractionalIn} from "./drawnCells";
 import {SiteMotion, siteMotionAffine} from "./siteMotion";
 import {ViewAxes, invert, latticeMatrix} from "./viewAxes";
+import {
+  backgroundGridKey,
+  backgroundGridLines,
+  formatIndices,
+  inLatticeIndices,
+  makeBackgroundGrid,
+} from "./backgroundGrid";
+import type {
+  BackgroundGrid,
+  BackgroundGridCell,
+  Indices,
+} from "./backgroundGrid";
 import {axisDrawing, axisShadow, cellScale, pointsShadow} from "./symmetryElements";
 import type {SymmetryAxis} from "./symmetryElements";
 
@@ -358,6 +370,49 @@ export const MASTER_GRID_COLOR = "#4fa3e3";
 // one dense enough to cost anything is one that has filled the view with lines
 // and hidden what it is a background for.
 const MASTER_GRID_LIMIT = 20000;
+
+// The same lattice drawn flat behind the structure instead of through it: the
+// pattern its lattice points make on the screen, on a plane past the far side
+// of everything drawn. See `backgroundGrid.ts` for what the pattern is and when
+// there is one.
+//
+// Which lattice, again, since it is a separate question from what the master
+// grid is drawing -- the two can be shown together, or either alone.
+export type PrimBackgroundGrid = PrimMasterGrid;
+
+export const BACKGROUND_GRID_LABELS: Record<PrimBackgroundGrid, string> =
+  MASTER_GRID_LABELS;
+
+// Where the grid's own two vectors are named. The same three choices the other
+// sets of vectors have, except that "at the origin" is at the corner of the
+// grid: the origin's own shadow is behind the atoms, where a key cannot be
+// read.
+export const BACKGROUND_VECTORS_LABELS: Record<PrimLatticeVectors, string> = {
+  origin: "At the grid corner",
+  none: "None",
+  cartesian: "With the Cartesian axes",
+};
+
+// How far the camera may turn from the row the grid was worked out for before
+// the grid is taken away, in degrees.
+//
+// It is not a tolerance on the arithmetic -- that is `backgroundGrid.ts`'s --
+// but on the mouse: a drag turns the view by degrees at a time, and this only
+// has to be small enough that the first frame of one is past it. Panning and
+// zooming do not turn the view at all, and neither does turning in the plane
+// of the screen, so none of those disturb the grid.
+const BACKGROUND_GRID_HOLD = 0.25;
+
+// The vectors the "chosen" cell starts from: a and b, which are a grid for
+// some views and nothing for others, and are there to be edited.
+export const BACKGROUND_GRID_CHOSEN_DEFAULT = [
+  [1, 0, 0],
+  [0, 1, 0],
+];
+
+// What the two vectors are called where they are drawn as a dial, which has no
+// room for their indices.
+const BACKGROUND_GRID_LABELS_SHORT = ["g1", "g2"];
 
 export const CELL_LINES_LABELS: Record<PrimCellLines, string> = {
   primitive: "Primitive cells",
@@ -783,6 +838,166 @@ function MasterGrid({
   );
 }
 
+// The background grid: the pattern of the lattice's shadows, drawn flat on a
+// plane behind everything else.
+//
+// Two families of lines, one along each of the two shadows, far enough back to
+// be behind the block and run far enough across to pass it on every side. What
+// they are drawn from is worked out in `backgroundGrid.ts`; all that is left
+// here is where to put them.
+function BackgroundGridLines({
+  shadows,
+  axis,
+  bounds,
+}: {
+  // The two directions the lines run in, in Cartesian coordinates. Both lie in
+  // the plane of the screen.
+  shadows: number[][];
+
+  // The view axis, out of the screen toward the viewer: a unit vector, and the
+  // direction the plane is pushed back along.
+  axis: number[];
+
+  // The Cartesian box to cover, as for `MasterGrid`.
+  bounds: {min: number[]; max: number[]} | null;
+}) {
+  const points = useMemo(
+    () => backgroundGridLines(shadows, axis, bounds, MASTER_GRID_LIMIT),
+    [shadows, axis, bounds],
+  );
+
+  if (points.length === 0) {
+    return null;
+  }
+
+  return (
+    <Line
+      points={points}
+      segments={true}
+      color={MASTER_GRID_COLOR}
+      lineWidth={1.0}
+      transparent={true}
+      opacity={0.35}
+    />
+  );
+}
+
+// The two grid vectors drawn on the grid plane, labeled, so that which
+// direction is which can be read off the picture.
+//
+// At the corner of the grid the two run away from, which is off the block on
+// the lower left: drawn from the origin they would be behind the atoms, and a
+// key is no use where it cannot be seen. They are the shadows rather than the
+// vectors themselves, but under a parallel projection those are the same thing
+// on screen -- the arrow is as long and points the way the grid line does.
+function BackgroundGridKey({
+  shadows,
+  axis,
+  bounds,
+  labels,
+}: {
+  shadows: number[][];
+  axis: number[];
+  bounds: {min: number[]; max: number[]} | null;
+  labels: string[];
+}) {
+  const corner = useMemo(
+    () => backgroundGridKey(shadows, axis, bounds),
+    [shadows, axis, bounds],
+  );
+  if (corner === null) {
+    return null;
+  }
+
+  return (
+    <>
+      {shadows.map((shadow, i) => {
+        const tip = [0, 1, 2].map((d) => corner[d] + shadow[d]) as [
+          number,
+          number,
+          number,
+        ];
+        return (
+          <group key={i}>
+            <Line
+              points={[[corner[0], corner[1], corner[2]], tip]}
+              color={MASTER_GRID_COLOR}
+              lineWidth={2.0}
+            />
+            <Html position={tip} style={{pointerEvents: "none", userSelect: "none"}}>
+              <div
+                style={{
+                  transform: "translate(6px, -50%)",
+                  color: MASTER_GRID_COLOR,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {labels[i]}
+              </div>
+            </Html>
+          </group>
+        );
+      })}
+    </>
+  );
+}
+
+// The grid's three vectors written out, and what they are written in.
+//
+// Said in the primitive lattice vectors a, b, c whenever they can be, since
+// that is what they mean in the crystal, and the grid may have been drawn from
+// the unit cells or the supercells instead. Every vector of those is a vector
+// of the primitive lattice, so the only way this falls back to the grid's own
+// indices is a lattice that is not a superlattice of the prim at all.
+function backgroundGridSaid(
+  grid: BackgroundGrid,
+  gridVectors: number[][],
+  primVectors: number[][],
+): {vectors: string[]; axis: string; cells: string} {
+  const all = [grid.vectors[0], grid.vectors[1], grid.axis];
+  const inPrim = all.map((n) => inLatticeIndices(gridVectors, primVectors, n));
+  const everyone = inPrim.every((n) => n !== null);
+  const said = (everyone ? (inPrim as Indices[]) : all).map(formatIndices);
+  return {
+    vectors: [said[0], said[1]],
+    axis: said[2],
+    cells: everyone ? "a, b, c" : "grid cells",
+  };
+}
+
+// What the background grid is made of, in a line under the view: the two
+// vectors and the row, along with anything about them that is not what was
+// asked for -- a cell holding more than one lattice point, or a fall back to
+// the finest where the view axes are not directions in the crystal.
+function backgroundGridMessage(
+  grid: BackgroundGrid | null,
+  error: string | null,
+  asked: BackgroundGridCell,
+  gridVectors: number[][],
+  primVectors: number[][],
+): string {
+  if (grid === null) {
+    return error === null ? "" : `no background grid: ${error}`;
+  }
+
+  const said = backgroundGridSaid(grid, gridVectors, primVectors);
+  const notes: string[] = [];
+  if (asked === "axes" && grid.cell === "finest") {
+    notes.push("finest: no lattice row along b1 or b2");
+  }
+  if (grid.multiplicity !== 1) {
+    notes.push(`${grid.multiplicity} lattice points per cell`);
+  }
+
+  return (
+    `background grid: ${said.vectors[0]}, ${said.vectors[1]}` +
+    ` along ${said.axis}, in ${said.cells}` +
+    (notes.length === 0 ? "" : ` (${notes.join("; ")})`)
+  );
+}
+
 // The line a symmetry operation turns the crystal about, drawn across the
 // block of cells on screen.
 //
@@ -1122,27 +1337,41 @@ function ReportCameraOrientation({link}: { link: CameraOrientationLink }) {
 // Cartesian axes beside it do. Lengths are to scale with each other, with the longest vector
 // filling the dial, so a cell that is long in one direction looks it.
 function LatticeAxesDial({
-  geometry,
+  vectors,
+  labels,
+  colors = LATTICE_VECTOR_COLORS,
+  slot,
   link,
 }: {
-  geometry: PrimGeometryData;
+  // The vectors to draw, in Cartesian coordinates, as rows. Two or three of
+  // them: the background grid has only two.
+  vectors: number[][];
+
+  // What each is called, in the same order.
+  labels: string[];
+
+  // What each is drawn in, in the same order. The lattice vector colors unless
+  // given, which is what the cells' own vectors are drawn in elsewhere.
+  colors?: string[];
+
+  // Which dial this is, counting from the gizmo leftward. More than one set of
+  // vectors can be shown at once, and they stand in a row.
+  slot: number;
+
   link: CameraOrientationLink;
 }) {
-  const labels = ["a", "b", "c"];
-  const lineRefs = useRef<(SVGLineElement | null)[]>([null, null, null]);
-  const labelRefs = useRef<(SVGTextElement | null)[]>([null, null, null]);
+  const lineRefs = useRef<(SVGLineElement | null)[]>([]);
+  const labelRefs = useRef<(SVGTextElement | null)[]>([]);
 
-  // The three vectors in the dial's own units: direction from the prim,
-  // length relative to the longest of them. Changes only with the prim.
+  // The vectors in the dial's own units: direction from the lattice, length
+  // relative to the longest of them.
   const spokes = useMemo(() => {
-    const vectors = geometry.lattice_vectors.map(
-      (v) => new THREE.Vector3(v[0], v[1], v[2]),
-    );
-    const longest = Math.max(...vectors.map((v) => v.length()));
-    return vectors.map((v) =>
+    const drawn = vectors.map((v) => new THREE.Vector3(v[0], v[1], v[2]));
+    const longest = Math.max(...drawn.map((v) => v.length()));
+    return drawn.map((v) =>
       v.clone().multiplyScalar(longest > 0 ? DIAL_RADIUS / longest : 0),
     );
-  }, [geometry]);
+  }, [vectors]);
 
   useLayoutEffect(() => {
     const center = DIAL_SIZE / 2;
@@ -1187,8 +1416,13 @@ function LatticeAxesDial({
     <div
       style={{
         position: "absolute",
-        // Clear of the gizmo, and centered on it.
-        right: GIZMO_MARGIN + GIZMO_RADIUS + DIAL_GAP,
+        // Clear of the gizmo, and centered on it. A second set of vectors
+        // stands a dial's width further left again.
+        right:
+          GIZMO_MARGIN +
+          GIZMO_RADIUS +
+          DIAL_GAP +
+          slot * (DIAL_SIZE + DIAL_GAP),
         bottom: GIZMO_MARGIN - DIAL_SIZE / 2,
         width: DIAL_SIZE,
         height: DIAL_SIZE,
@@ -1218,7 +1452,7 @@ function LatticeAxesDial({
               y1={center}
               x2={center}
               y2={center}
-              stroke={LATTICE_VECTOR_COLORS[i]}
+              stroke={colors[i]}
               strokeWidth={2}
               strokeLinecap="round"
             />
@@ -1228,7 +1462,7 @@ function LatticeAxesDial({
               }}
               x={center}
               y={center}
-              fill={LATTICE_VECTOR_COLORS[i]}
+              fill={colors[i]}
               fontSize={12}
               fontWeight={600}
               textAnchor="middle"
@@ -1859,6 +2093,27 @@ export interface PrimStructureViewProps {
   // `PrimMasterGrid`.
   masterGrid?: PrimMasterGrid;
 
+  // Which lattice to draw flat behind the structure as a background grid, if
+  // any. See `PrimBackgroundGrid`.
+  //
+  // Worked out when the view axes are set, and whenever this changes, from
+  // wherever the view is looking then; there is no grid unless it is looking
+  // along a row of that lattice's points. Turning the view away takes it down
+  // again, since what it is a picture of is that one direction of view.
+  backgroundGrid?: PrimBackgroundGrid;
+
+  // Which two lattice vectors to draw it from. See `BackgroundGridCell`.
+  backgroundGridCell?: BackgroundGridCell;
+
+  // The two vectors to draw it from when the cell is "chosen", as whole
+  // indices in the primitive lattice vectors -- which is how the readout says
+  // them, whichever lattice the grid is drawn from.
+  backgroundGridChosen?: number[][];
+
+  // Where the two vectors are shown, as for `latticeVectors`: as a key at the
+  // corner of the grid, not shown, or as a dial in the corner of the view.
+  backgroundGridVectors?: PrimLatticeVectors;
+
   // Changing this starts the grid over, so that it covers only where the
   // drawing has been since. The view's own "Reset view" does the same; this is
   // for the caller's "Reset position", which the view knows nothing about.
@@ -1979,6 +2234,10 @@ export function PrimStructureView({
   unitCellRepeats = 1,
   cellLines = "primitive",
   masterGrid = "none",
+  backgroundGrid = "none",
+  backgroundGridCell = "axes",
+  backgroundGridChosen = BACKGROUND_GRID_CHOSEN_DEFAULT,
+  backgroundGridVectors = "origin",
   gridReset = 0,
   cellShift = NO_CELL_SHIFT,
   siteTransform,
@@ -2184,24 +2443,61 @@ export function PrimStructureView({
     );
   }, [geometry, siteTransform]);
 
-  // The grid's three vectors, in the orientation the cells had before anything
-  // was applied: the current ones turned back by what has been applied, since
-  // the drawn cell is the turned one and the grid is the frame it turned in.
-  const masterGridVectors = useMemo(() => {
-    if (masterGrid === "none" || !geometry) {
-      return [];
+  // The three vectors of whichever lattice a grid is drawn from, in the
+  // orientation the cells had before anything was applied: the current ones
+  // turned back by what has been applied, since the drawn cell is the turned
+  // one and the grid is the frame it turned in.
+  const gridVectorsOf = useCallback(
+    (kind: PrimMasterGrid) => {
+      if (kind === "none" || !geometry) {
+        return [];
+      }
+      const M = siteTransform?.matrix;
+      // The transpose is the inverse: the Cartesian matrix of a crystal
+      // symmetry operation is orthogonal.
+      const unturn = (v: number[]) =>
+        M
+          ? [0, 1, 2].map((d) => M[0][d] * v[0] + M[1][d] * v[1] + M[2][d] * v[2])
+          : v;
+      if (kind === "primitive") {
+        return geometry.lattice_vectors;
+      }
+      const vectors = kind === "unit" ? unitCell : cellVectors;
+      return (vectors ?? geometry.lattice_vectors).map(unturn);
+    },
+    [geometry, unitCell, cellVectors, siteTransform],
+  );
+
+  const masterGridVectors = useMemo(
+    () => gridVectorsOf(masterGrid),
+    [gridVectorsOf, masterGrid],
+  );
+
+  const backgroundLatticeVectors = useMemo(
+    () => gridVectorsOf(backgroundGrid),
+    [gridVectorsOf, backgroundGrid],
+  );
+
+  // The chosen vectors in the grid lattice's own indices, since that is what
+  // the grid is worked out in. They are typed in the primitive lattice
+  // vectors, which for a grid of unit cells or supercells is a different set
+  // of numbers -- and not always a vector of that lattice at all, which is
+  // what null says.
+  const chosenGridVectors = useMemo(() => {
+    if (backgroundGridCell !== "chosen" || !geometry) {
+      return null;
     }
-    const M = siteTransform?.matrix;
-    // The transpose is the inverse: the Cartesian matrix of a crystal symmetry
-    // operation is orthogonal.
-    const unturn = (v: number[]) =>
-      M ? [0, 1, 2].map((d) => M[0][d] * v[0] + M[1][d] * v[1] + M[2][d] * v[2]) : v;
-    if (masterGrid === "primitive") {
-      return geometry.lattice_vectors;
-    }
-    const vectors = masterGrid === "unit" ? unitCell : cellVectors;
-    return (vectors ?? geometry.lattice_vectors).map(unturn);
-  }, [masterGrid, geometry, unitCell, cellVectors, siteTransform]);
+    const converted = backgroundGridChosen.map((v) =>
+      inLatticeIndices(
+        geometry.lattice_vectors,
+        backgroundLatticeVectors,
+        [v[0], v[1], v[2]],
+      ),
+    );
+    return converted[0] !== null && converted[1] !== null
+      ? ([converted[0], converted[1]] as [Indices, Indices])
+      : null;
+  }, [backgroundGridCell, backgroundGridChosen, backgroundLatticeVectors, geometry]);
 
   // The Cartesian box the cell lines have covered since the grid was last
   // started over, grown as the drawing moves. The block itself is a
@@ -2215,7 +2511,7 @@ export function PrimStructureView({
   } | null>(null);
 
   useEffect(() => {
-    if (masterGrid === "none" || !cellVectors) {
+    if ((masterGrid === "none" && backgroundGrid === "none") || !cellVectors) {
       return;
     }
     const [A, B, C] = cellVectors;
@@ -2249,7 +2545,115 @@ export function PrimStructureView({
       }
       return {key: gridKey, min, max};
     });
-  }, [masterGrid, cellVectors, shift, gridKey]);
+  }, [masterGrid, backgroundGrid, cellVectors, shift, gridKey]);
+
+  // The background grid, and the view axis it was worked out for.
+  //
+  // Held rather than derived, because it is a picture of one direction of view
+  // and not of the structure: it is worked out when the view axes are set or
+  // when a different lattice is asked for, and it is taken down again -- not
+  // worked out afresh -- when the view is turned away from what it was drawn
+  // for. Orbiting the view is how a grid ends, and setting or snapping the
+  // axes is how another one starts.
+  const [background, setBackground] = useState<{
+    // Null when there is none to draw, with `error` saying why.
+    grid: BackgroundGrid | null;
+    axis: number[];
+    error: string | null;
+  } | null>(null);
+
+  // The axes as they were last handed to the view, so that a run of the effect
+  // below can tell axes that have just arrived -- and that the camera has not
+  // moved to yet -- from a run for some other reason, where the camera is
+  // already where the grid should be worked out from.
+  const appliedAxesRef = useRef<ViewAxes | null>(null);
+
+  useEffect(() => {
+    const arrived = viewAxes !== appliedAxesRef.current;
+    appliedAxesRef.current = viewAxes;
+
+    if (backgroundGrid === "none" || backgroundLatticeVectors.length !== 3) {
+      setBackground(null);
+      return;
+    }
+    if (projection !== "orthographic") {
+      // A plane behind the structure is only in step with it under a parallel
+      // projection: with a vanishing point it would be drawn smaller than the
+      // structure it is a background for, and its lines would no longer pass
+      // through where the lattice points are.
+      setBackground({
+        grid: null,
+        axis: [0, 0, 1],
+        error: "orthographic projection only",
+      });
+      return;
+    }
+
+    const axes =
+      arrived && viewAxes !== null
+        ? viewAxes
+        : viewAxesFromCamera(link.quaternion);
+    const axis = axes.b3;
+    const {grid, error} = makeBackgroundGrid(
+      backgroundLatticeVectors,
+      axes,
+      backgroundGridCell,
+      chosenGridVectors,
+    );
+
+    // The same grid again is the same object again: this runs on every change
+    // to the lattice it is drawn from, and an operation applied to the crystal
+    // is such a change without being a change to the grid -- the lattice comes
+    // back to itself. Holding what is already held keeps the drawn lines from
+    // being rebuilt, and keeps the watch below from being started over.
+    setBackground((previous) => {
+      const next = {grid, axis, error};
+      return previous !== null &&
+        JSON.stringify(previous) === JSON.stringify(next)
+        ? previous
+        : next;
+    });
+  }, [
+    backgroundGrid,
+    backgroundLatticeVectors,
+    backgroundGridCell,
+    chosenGridVectors,
+    viewAxes,
+    projection,
+    link,
+  ]);
+
+  // Take the grid down once the view has been turned off the row it was drawn
+  // for.
+  //
+  // Only after the camera has been seen on that row: axes that have just been
+  // set are applied a frame later than they arrive, and until then the camera
+  // is still wherever it was before, which is not a reason to take down a grid
+  // that was worked out for where it is going.
+  const heldRef = useRef(false);
+  useEffect(() => {
+    heldRef.current = false;
+    if (background === null || background.grid === null) {
+      return;
+    }
+    const hold = Math.cos((BACKGROUND_GRID_HOLD * Math.PI) / 180.0);
+    return subscribeToCameraOrientation(link, (quaternion) => {
+      const b3 = viewAxesFromCamera(quaternion).b3;
+      const along =
+        b3[0] * background.axis[0] +
+        b3[1] * background.axis[1] +
+        b3[2] * background.axis[2];
+      if (along > hold) {
+        heldRef.current = true;
+      } else if (heldRef.current) {
+        setBackground({
+          grid: null,
+          axis: background.axis,
+          error: "the view has been turned off the row",
+        });
+      }
+    });
+  }, [background, link]);
 
   // The largest site on screen, for the marks that have to clear one: the
   // outline is counted in, since a highlighted site wears one and it is the
@@ -2357,6 +2761,28 @@ export function PrimStructureView({
 
           {masterGrid !== "none" && (
             <MasterGrid vectors={masterGridVectors} bounds={gridBounds}/>
+          )}
+
+          {background?.grid && (
+            <BackgroundGridLines
+              shadows={background.grid.shadows}
+              axis={background.axis}
+              bounds={gridBounds}
+            />
+          )}
+          {background?.grid && backgroundGridVectors === "origin" && (
+            <BackgroundGridKey
+              shadows={background.grid.shadows}
+              axis={background.axis}
+              bounds={gridBounds}
+              labels={
+                backgroundGridSaid(
+                  background.grid,
+                  backgroundLatticeVectors,
+                  geometry.lattice_vectors,
+                ).vectors
+              }
+            />
           )}
 
           <CellEdges
@@ -2507,9 +2933,45 @@ export function PrimStructureView({
             <GizmoViewport labelColor="white" axisHeadScale={1}/>
           </GizmoHelper>
         </Canvas>
-        {latticeVectors === "cartesian" && (
-          <LatticeAxesDial geometry={geometry} link={link}/>
-        )}
+        {/* The dials asked for, standing in a row leftward from the gizmo.
+            Built as a list so that each knows how many are ahead of it. */}
+        {[
+          latticeVectors === "cartesian"
+            ? {
+                key: "prim",
+                vectors: geometry.lattice_vectors,
+                labels: PRIMITIVE_LABELS,
+                colors: undefined,
+              }
+            : null,
+          unitLatticeVectors === "cartesian"
+            ? {
+                key: "unit",
+                vectors: unitCell,
+                labels: UNIT_CELL_LABELS,
+                colors: undefined,
+              }
+            : null,
+          backgroundGridVectors === "cartesian" && background?.grid
+            ? {
+                key: "background",
+                vectors: background.grid.shadows,
+                labels: BACKGROUND_GRID_LABELS_SHORT,
+                colors: [MASTER_GRID_COLOR, MASTER_GRID_COLOR],
+              }
+            : null,
+        ]
+          .filter((dial) => dial !== null)
+          .map((dial, slot) => (
+            <LatticeAxesDial
+              key={dial.key}
+              vectors={dial.vectors}
+              labels={dial.labels}
+              colors={dial.colors}
+              slot={slot}
+              link={link}
+            />
+          ))}
       </div>
       <Box
         sx={{display: "flex", alignItems: "center", gap: 1.5, marginTop: 1}}
@@ -2529,6 +2991,24 @@ export function PrimStructureView({
             : `drag to rotate, scroll to zoom, no hover above ${HOVER_LIMIT.toLocaleString()} sites`}
         </Typography>
       </Box>
+      {/* What the grid behind the structure is made of, or why there is none.
+          Only when one has been asked for: with the setting off there is
+          nothing to report. */}
+      {backgroundGrid !== "none" && background !== null && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{display: "block", marginTop: 0.5}}
+        >
+          {backgroundGridMessage(
+            background.grid,
+            background.error,
+            backgroundGridCell,
+            backgroundLatticeVectors,
+            geometry.lattice_vectors,
+          )}
+        </Typography>
+      )}
     </div>
   );
 }

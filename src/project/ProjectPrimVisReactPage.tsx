@@ -71,7 +71,12 @@ import SettingsPanel from "../lib/SettingsPanel";
 import {SiteMotion, makeSiteMotion} from "../lib/siteMotion";
 import {inversionPoint, operationAxis} from "../lib/symmetryElements";
 import {ViewAxes, makeViewAxes} from "../lib/viewAxes";
+import {BACKGROUND_GRID_CELL_LABELS} from "../lib/backgroundGrid";
+import type {BackgroundGridCell} from "../lib/backgroundGrid";
 import PrimStructureView, {
+  BACKGROUND_GRID_CHOSEN_DEFAULT,
+  BACKGROUND_GRID_LABELS,
+  BACKGROUND_VECTORS_LABELS,
   CELL_LINES_LABELS,
   LATTICE_VECTORS_LABELS,
   MASTER_GRID_LABELS,
@@ -80,6 +85,7 @@ import PrimStructureView, {
   ORIGIN_PLACEMENT_LABELS,
   PROJECTION_LABELS,
   SITE_PLACEMENT_FOR_CELL_LINES,
+  PrimBackgroundGrid,
   PrimCellLines,
   PrimColorBy,
   PrimMasterGrid,
@@ -325,6 +331,14 @@ function ProjectPrimVisReactPageImpl() {
   // over: it covers where the drawing has been since the last time the
   // structure was put back.
   const [masterGrid, setMasterGrid] = useState<PrimMasterGrid>("none");
+  const [backgroundGrid, setBackgroundGrid] = useState<PrimBackgroundGrid>("none");
+  const [backgroundGridCell, setBackgroundGridCell] =
+    useState<BackgroundGridCell>("axes");
+  const [backgroundGridChosen, setBackgroundGridChosen] = useState<number[][]>(
+    BACKGROUND_GRID_CHOSEN_DEFAULT,
+  );
+  const [backgroundGridVectors, setBackgroundGridVectors] =
+    useState<PrimLatticeVectors>("origin");
   const [gridReset, setGridReset] = useState(0);
 
   // On by default: a cell drawn with an atom at one corner and none at the
@@ -1691,6 +1705,138 @@ function ProjectPrimVisReactPageImpl() {
         </Box>
       </SettingsPanel>
 
+      {/* The lattice drawn flat behind the structure: which lattice, which two
+          of its vectors, and where those two are named.
+
+          There is only a grid to draw while the view looks along a row of that
+          lattice's points, which is what the projection axes are for: it is
+          worked out when they are set, and comes down again when the view is
+          orbited away. */}
+      <SettingsPanel title="Background grid">
+        <Box sx={{display: "flex", flexDirection: "column", gap: 2}}>
+          <FormControl size="small" fullWidth={true}>
+            <InputLabel id="prim-background-grid-label">Lattice</InputLabel>
+            <Select
+              labelId="prim-background-grid-label"
+              label="Lattice"
+              value={backgroundGrid}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setBackgroundGrid(event.target.value as PrimBackgroundGrid)
+              }
+            >
+              {(Object.keys(BACKGROUND_GRID_LABELS) as PrimBackgroundGrid[]).map(
+                (key) => (
+                  <MenuItem key={key} value={key}>
+                    {BACKGROUND_GRID_LABELS[key]}
+                  </MenuItem>
+                ),
+              )}
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" fullWidth={true}>
+            <InputLabel id="prim-background-cell-label">Grid cell</InputLabel>
+            <Select
+              labelId="prim-background-cell-label"
+              label="Grid cell"
+              value={backgroundGridCell}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setBackgroundGridCell(event.target.value as BackgroundGridCell)
+              }
+            >
+              {(
+                Object.keys(BACKGROUND_GRID_CELL_LABELS) as BackgroundGridCell[]
+              ).map((key) => (
+                <MenuItem key={key} value={key}>
+                  {BACKGROUND_GRID_CELL_LABELS[key]}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <Typography variant="caption" color="text.secondary">
+            {backgroundGridCell === "axes"
+              ? "The shortest lattice vectors in the plane of the screen " +
+                "running along b1 and b2: the axes the view was set to. " +
+                "Coarser than the finest, and square with the screen."
+              : backgroundGridCell === "finest"
+                ? "The two shortest lattice vectors whose shadows step " +
+                  "between neighboring lattice points on screen. Every " +
+                  "lattice point falls on the grid, and the cell may lie " +
+                  "across the screen rather than square with it."
+                : "Two lattice vectors, in the primitive lattice vectors a, " +
+                  "b, c. Neither may lie along the view, and the two may not " +
+                  "be parallel on screen."}
+          </Typography>
+
+          {/* Only where they are what is drawn: two rows of three, laid out
+              like the axes to set in the projection axes panel. */}
+          {backgroundGridCell === "chosen" &&
+            [0, 1].map((row) => (
+              <Box
+                key={row}
+                sx={{display: "flex", gap: 1, alignItems: "flex-start"}}
+              >
+                <Typography
+                  variant="body2"
+                  sx={{width: 26, fontWeight: 600, marginTop: "10px"}}
+                >
+                  {`g${row + 1}`}
+                </Typography>
+                <Box
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(3, 1fr)",
+                    gap: 1,
+                  }}
+                >
+                  {[0, 1, 2].map((i) => (
+                    <TextField
+                      key={i}
+                      type="number"
+                      size="small"
+                      value={backgroundGridChosen[row][i]}
+                      onChange={(event) =>
+                        setBackgroundGridChosen((previous) => {
+                          const next = previous.map((v) => [...v]);
+                          const parsed = Number(event.target.value);
+                          next[row][i] = Number.isFinite(parsed)
+                            ? Math.round(parsed)
+                            : 0;
+                          return next;
+                        })
+                      }
+                      inputProps={{step: 1}}
+                    />
+                  ))}
+                </Box>
+              </Box>
+            ))}
+
+          <FormControl size="small" fullWidth={true}>
+            <InputLabel id="prim-background-vectors-label">
+              Grid vectors
+            </InputLabel>
+            <Select
+              labelId="prim-background-vectors-label"
+              label="Grid vectors"
+              value={backgroundGridVectors}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setBackgroundGridVectors(event.target.value as PrimLatticeVectors)
+              }
+            >
+              {(Object.keys(BACKGROUND_VECTORS_LABELS) as PrimLatticeVectors[]).map(
+                (key) => (
+                  <MenuItem key={key} value={key}>
+                    {BACKGROUND_VECTORS_LABELS[key]}
+                  </MenuItem>
+                ),
+              )}
+            </Select>
+          </FormControl>
+        </Box>
+      </SettingsPanel>
+
       <SettingsPanel title="Projection axes" onExpandedChange={setAxesOpen}>
         <ProjectionAxesControl
           geometry={geometry}
@@ -1735,6 +1881,10 @@ function ProjectPrimVisReactPageImpl() {
           unitLatticeVectors={unitLatticeVectors}
           cellLines={cellLines}
           masterGrid={masterGrid}
+          backgroundGrid={backgroundGrid}
+          backgroundGridCell={backgroundGridCell}
+          backgroundGridChosen={backgroundGridChosen}
+          backgroundGridVectors={backgroundGridVectors}
           gridReset={gridReset}
           cellShift={cellShift}
           siteTransform={siteTransform}
