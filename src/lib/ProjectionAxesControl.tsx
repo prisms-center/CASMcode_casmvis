@@ -77,14 +77,37 @@ function formatInput(x: number): string {
 // row of cells, and the rows line up under one another within a section.
 const LABEL_WIDTH = 26;
 const CELL_WIDTH = 62;
+// A step down with the rest of the interface; still the largest of the small
+// sizes, since these are the numbers being read.
+const CELL_FONT_SIZE = 12;
 const NEARBY_CELL_WIDTH = 40;
 const ANGLE_WIDTH = 44;
-// Wide enough for a negative index with four decimals, which is what an axis
-// that cannot be reduced to whole indices is written back as. A number field
-// spends about 17px of that on its stepper arrows.
-const INPUT_WIDTH = 112;
+// The width of a field of the axes to set: a cell's, so that four of them fit
+// across the rail on one line, and an index is typed directly under the one it
+// is read from in the sections above.
+const INPUT_WIDTH = CELL_WIDTH;
 const CELL_GAP = 6;
 const MAX_INDEX_WIDTH = 100;
+
+// What that width costs a field. A negative index with four decimals -- what
+// an axis that cannot be reduced to whole indices is written back as -- has to
+// fit within it, which at the size a field is given by default it does not:
+// the text is at the size of a cell above, the padding is tighter, and the
+// stepper arrows, which are worth less here than the room they take, are gone.
+// The arrow keys still step the value.
+const INPUT_SX = {
+  width: INPUT_WIDTH,
+  "& .MuiOutlinedInput-input": {
+    fontSize: CELL_FONT_SIZE,
+    paddingLeft: "4px",
+    paddingRight: "4px",
+    "&::-webkit-outer-spin-button, &::-webkit-inner-spin-button": {
+      WebkitAppearance: "none",
+      margin: 0,
+    },
+    MozAppearance: "textfield",
+  },
+};
 
 // One titled block of the control, with an optional widget in its heading.
 function Section({
@@ -135,9 +158,7 @@ function Cell({
         width,
         textAlign: "right",
         fontFamily: "monospace",
-        // A step down with the rest of the interface; still the largest of
-        // the small sizes, since these are the numbers being read.
-        fontSize: 12,
+        fontSize: CELL_FONT_SIZE,
         opacity: dim ? 0.6 : 1,
       }}
     />
@@ -529,21 +550,17 @@ export function ProjectionAxesControl({
         {[priority[0], priority[1]].map((axis) => (
           <Box
             key={axis}
-            sx={{display: "flex", gap: `${CELL_GAP}px`, alignItems: "flex-start"}}
+            sx={{display: "flex", gap: `${CELL_GAP}px`, alignItems: "center"}}
           >
-            <Typography
-              variant="body2"
-              // Beside the first row of fields rather than centered on all of
-              // them, which for two rows leaves the label against the second.
-              sx={{width: LABEL_WIDTH, fontWeight: 600, marginTop: "10px"}}
-            >
+            <Typography variant="body2" sx={{width: LABEL_WIDTH, fontWeight: 600}}>
               {`b${axis}`}
             </Typography>
-            {/* Two to a row: four indices do not fit across the rail. */}
+            {/* All of an axis on one line, in the columns it is read in
+                above; see INPUT_SX for what the fields give up to fit. */}
             <Box
               sx={{
                 display: "grid",
-                gridTemplateColumns: `repeat(2, ${INPUT_WIDTH}px)`,
+                gridTemplateColumns: `repeat(${size}, ${INPUT_WIDTH}px)`,
                 gap: `${CELL_GAP}px`,
               }}
             >
@@ -556,6 +573,7 @@ export function ProjectionAxesControl({
                   value={input[mode][axis - 1][i] ?? "0"}
                   onChange={(event) => setComponent(axis, i, event.target.value)}
                   inputProps={{step: mode === "cart" ? 0.1 : 1}}
+                  sx={INPUT_SX}
                 />
               ))}
             </Box>
