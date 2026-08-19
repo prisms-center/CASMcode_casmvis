@@ -981,6 +981,12 @@ function ProjectPrimVisReactPageImpl() {
   // The unit cell the matrix names, which is the supercell divided back down
   // by the multiplier: the supercell is `T * mult`, so its vectors are `mult`
   // times the unit cell's, and no second request is needed to find them.
+  //
+  // In the naming the readout uses -- see `placeOf` in `PrimStructureView` --
+  // this is U = P T, for P the prim's own vectors and T the matrix in the
+  // boxes, and what the server sent is S = U m. T is the matrix as it stands
+  // now, which an applied operation replaces with the image supercell's, so U
+  // and S turn with the crystal where P does not.
   const unitCellVectors = useMemo(
     () =>
       supercell

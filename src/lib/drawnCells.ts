@@ -82,6 +82,14 @@ export function cellsHolding(
 // one to fold away. What it is measured against is the caller's to choose --
 // the prim cell, a unit cell, or the supercell -- since the same atom has a
 // different coordinate in each and only the caller knows which is on screen.
+//
+// Those three are P, U = P T and S = U m, and which is which matters: P never
+// transforms, while U and S turn with the crystal as operations are applied.
+// `PrimStructureView`'s `placeOf` is where that is written down, and it is the
+// one place that decides which of them a reading is against; this function
+// only inverts what it is handed. `cellVectors` are rows, as the payloads hold
+// them, and `latticeMatrix` transposes them into the column vector matrix the
+// convention names.
 export function fractionalIn(
   cellVectors: number[][],
   point: number[],

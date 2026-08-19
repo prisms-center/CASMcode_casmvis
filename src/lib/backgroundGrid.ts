@@ -1,19 +1,14 @@
-// The background grid: the shadow a lattice casts on the screen.
+// The background grid: a choice of 2d lattice, in a plane parallel to the screen,
+// on a subset of the lattice points, drawn behind the atoms as a guide to the
+// viewer's eye and for orientation in space.
 //
-// A flat grid drawn behind the atoms, in the plane of the screen, whose lines
-// run between the places the master grid's lattice points land in the picture.
-// The master grid itself is drawn in three dimensions, through and around the
-// structure; this is the same lattice seen only as the pattern it makes on a
-// backdrop.
-//
-// It is drawn only when the view looks along a row of lattice points, and that
-// restriction is what makes it worth having. Under a parallel projection every
-// lattice point of such a row lands in the same place on screen, so a lattice
-// that is infinite along the view axis casts a pattern of shadows that repeats
-// in only two directions. Every lattice point falls on a node of that pattern,
-// and how far back the grid is drawn changes nothing about where its lines are:
-// there is no origin to choose. Looking along anything else the shadows never
-// repeat -- they fill the screen -- and there is nothing to draw.
+// Currently, it is drawn only when the following conditions hold: 1) there is a vector
+// connecting lattice points that is exactly parallel to the viewing direction (b3),
+// and 2) there are non-parallel vectors connecting lattice points in the same plane as
+// the screen (b1, b2), and 3) the user has chosen "Orthographic projection". These
+// conditions allow drawing a background grid without there being any free choice of
+// where to set the origin. It would be possible to modify it to only require condition
+// (2) and pick the origin by convention or user choice.
 //
 // Two vectors are wanted, then, and which two is a choice rather than a fact.
 // See `BackgroundGridCell` for the three ways of settling it.
