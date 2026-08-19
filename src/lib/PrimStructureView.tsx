@@ -70,8 +70,15 @@ import type {
   BackgroundGridCell,
   Indices,
 } from "./backgroundGrid";
-import {axisDrawing, axisShadow, cellScale, pointsShadow} from "./symmetryElements";
-import type {SymmetryAxis} from "./symmetryElements";
+import {
+  axisDrawing,
+  axisShadow,
+  blockCorners,
+  cellScale,
+  planeDrawing,
+  pointsShadow,
+} from "./symmetryElements";
+import type {SymmetryAxis, SymmetryPlane} from "./symmetryElements";
 
 // Unit cell edges, and the three lattice vectors of the cell at the origin.
 // The lattice vector colors are the axis colors of the orientation gizmo, so
@@ -79,10 +86,25 @@ import type {SymmetryAxis} from "./symmetryElements";
 export const CELL_COLOR = "#888888";
 export const LATTICE_VECTOR_COLORS = ["#d62728", "#2ca02c", "#1f77b4"];
 
-// A symmetry axis. Category10's purple, which is clear of the three lattice
-// vector colors and of the grey the cell edges are drawn in -- an axis lying
-// along a cell edge has to be tellable from it.
+// A symmetry element: the line an operation turns about, the point it carries
+// the crystal through, and the plane it reflects it across. Category10's
+// purple, which is clear of the three lattice vector colors and of the grey
+// the cell edges are drawn in -- an axis lying along a cell edge has to be
+// tellable from it.
+//
+// One color for the three, since they are one thing between them: an operation
+// has whichever of them it has, and only ever one at a time to speak of.
 export const SYMMETRY_AXIS_COLOR = "#9467bd";
+
+// How solid the face of a symmetry plane is drawn.
+//
+// A plane is the one symmetry element with an inside, and it is drawn among
+// the atoms rather than beside them -- a mirror plane of a crystal cuts
+// through the middle of the block, with sites on both sides of it and often
+// sitting in it. Faint enough that the atoms behind it are still read as
+// atoms, and solid enough that the plane is read as a surface and not as a
+// stray outline.
+export const SYMMETRY_PLANE_OPACITY = 0.16;
 
 // Sides on the cone. Enough that its silhouette is a smooth triangle, its
 // end-on disc a circle, and the highlight travelling around it unbroken, at a
@@ -1179,6 +1201,168 @@ function AxisArrowhead({
   );
 }
 
+// The plane a symmetry operation reflects the crystal across: a mirror's, or a
+// glide's with the arrow of its translation lying in it.
+//
+// Drawn as a translucent patch with its edge picked out, in the color of the
+// axis a rotation gets, since an operation has one element or the other and
+// never both. Translucent because the plane is a surface the crystal is drawn
+// *on both sides of*: a solid one would hide half the block, and the half it
+// hid would be the half being carried onto the half left showing.
+//
+// Where it is drawn is a fact about the crystal, like the axis: nothing here
+// follows `shift` or the applied operations. How far it reaches is measured
+// against the atoms -- see `planeShadow` for why, and `planeDrawing` for the
+// margin it keeps around them.
+function SymmetryPlanePatch({
+  plane,
+  atoms,
+  cellVectors,
+  primVectors,
+  glideAnchor,
+  largestSite,
+  shift,
+}: {
+  plane: SymmetryPlane;
+
+  // The atoms on screen, which is what the patch is measured against.
+  atoms: number[][];
+
+  // The block, which stands in only when there are no atoms to measure -- an
+  // empty prim, or a highlight that has set every site aside.
+  cellVectors: number[][];
+
+  // The prim lattice, which the glide's arrowhead is sized from.
+  primVectors: number[][];
+
+  // The site a glide's arrow is hung on: the atom that started at the first of
+  // the prim's basis, where whatever has been applied has since carried it.
+  // See `glideArrow`.
+  glideAnchor: number[] | null;
+
+  // The radius of the largest site drawn, which the patch reaches past.
+  largestSite: number;
+
+  shift: number[];
+}) {
+  const drawing = useMemo(
+    () =>
+      planeDrawing(
+        plane,
+        atoms.length > 0 ? atoms : blockCorners(cellVectors, shift),
+        primVectors,
+        largestSite,
+        glideAnchor,
+      ),
+    [plane, atoms, cellVectors, shift, primVectors, largestSite, glideAnchor],
+  );
+
+  // The patch is flat, so it is drawn flat -- in the plane's own coordinates,
+  // at z = 0 -- and the group is what puts it on the plane. The frame is
+  // right-handed with the normal, so this is a rotation and the arrow is not
+  // drawn mirrored.
+  const placement = useMemo(() => {
+    if (drawing === null) {
+      return null;
+    }
+    const {origin, u, w} = drawing;
+    const across = new THREE.Vector3(u[0], u[1], u[2]);
+    const up = new THREE.Vector3(w[0], w[1], w[2]);
+    const quaternion = new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(
+        across,
+        up,
+        new THREE.Vector3().crossVectors(across, up),
+      ),
+    );
+    return {
+      position: new THREE.Vector3(origin[0], origin[1], origin[2]),
+      quaternion,
+    };
+  }, [drawing]);
+
+  // The face, as a triangle fan from the first vertex of the outline -- which
+  // is a triangulation of it because the outline is convex, being a hull.
+  const face = useMemo(() => {
+    if (drawing === null) {
+      return null;
+    }
+    const {outline} = drawing;
+    const shape = new THREE.Shape();
+    shape.moveTo(outline[0][0], outline[0][1]);
+    for (const [s, t] of outline.slice(1)) {
+      shape.lineTo(s, t);
+    }
+    shape.closePath();
+    return shape;
+  }, [drawing]);
+
+  // The rim, closed by repeating the first point.
+  const rim = useMemo(() => {
+    if (drawing === null) {
+      return [];
+    }
+    const loop = drawing.outline.map(
+      ([s, t]) => [s, t, 0.0] as [number, number, number],
+    );
+    return [...loop, loop[0]];
+  }, [drawing]);
+
+  if (drawing === null || placement === null || face === null) {
+    return null;
+  }
+  return (
+    <group position={placement.position} quaternion={placement.quaternion}>
+      <mesh>
+        <shapeGeometry args={[face]}/>
+        {/* Unlit, so that the two faces of the plane are the same color: a
+            plane has no front and no back, and lighting one side of it would
+            say it had. Written to the color buffer and not to the depth
+            buffer, so the atoms behind it show through rather than punching a
+            hole in it -- three.js draws transparent meshes after the opaque
+            ones, so what is in front of the plane still hides it. Offset back
+            a touch so the rim drawn on top does not fight it for the same
+            depth. */}
+        <meshBasicMaterial
+          color={SYMMETRY_AXIS_COLOR}
+          transparent={true}
+          opacity={SYMMETRY_PLANE_OPACITY}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+          polygonOffset={true}
+          polygonOffsetFactor={1}
+          polygonOffsetUnits={1}
+        />
+      </mesh>
+      <Line points={rim} color={SYMMETRY_AXIS_COLOR} lineWidth={2.5}/>
+      {drawing.glide !== null && (
+        <>
+          {/* The glide's own translation, from the shadow of a site to the
+              shadow of the site it carries that one to. What separates a glide
+              from a mirror is this and nothing else, so it is drawn at the
+              crystal's scale and in full, among the atoms it is read
+              between. */}
+          <Line
+            points={drawing.glide.map(([s, t]) => [s, t, 0.0])}
+            color={SYMMETRY_AXIS_COLOR}
+            lineWidth={2.5}
+          />
+          <AxisArrowhead
+            tip={[drawing.glide[1][0], drawing.glide[1][1], 0.0]}
+            direction={[
+              drawing.glide[1][0] - drawing.glide[0][0],
+              drawing.glide[1][1] - drawing.glide[0][1],
+              0.0,
+            ]}
+            length={drawing.headLength}
+            radius={drawing.headRadius}
+          />
+        </>
+      )}
+    </group>
+  );
+}
+
 // The point a symmetry operation carries the crystal through: the center of
 // the inversion, or of the inversion that finishes a rotoinversion once its
 // turn is done. Drawn as an open circle, in the color of the axis it sits on.
@@ -2224,6 +2408,14 @@ export interface PrimStructureViewProps {
   // alongside the block rather than through it.
   symmetryAxis?: SymmetryAxis | null;
 
+  // The plane an operation reflects the crystal across, from `operationPlane`,
+  // drawn as a translucent patch across the block. Null draws none.
+  //
+  // A mirror and a glide are the operations that have one, and they have no
+  // line and no point -- so this and `symmetryAxis` are never both given for
+  // the same operation.
+  symmetryPlane?: SymmetryPlane | null;
+
   // The point an operation carries the crystal through, from `inversionPoint`,
   // drawn as an open circle. Null draws none.
   //
@@ -2304,6 +2496,7 @@ export function PrimStructureView({
   motion = null,
   onMotionEnd,
   symmetryAxis = null,
+  symmetryPlane = null,
   inversionPoint = null,
 }: PrimStructureViewProps) {
   const controlsRef = useRef<any>(null);
@@ -2457,11 +2650,38 @@ export function PrimStructureView({
     [geometry, occupantColors, colorBy, highlight, selectedColorFactor],
   );
 
-  // The atoms as drawn, which is what the symmetry axis is measured against.
+  // The atoms as drawn, which is what a symmetry axis or plane is measured
+  // against.
   const atomPoints = useMemo(
     () => drawn.map((item) => item.coordinate_cart),
     [drawn],
   );
+
+  // Where the atom that started at the first basis site is now: the site a
+  // glide's arrow is hung on -- see `glideArrow`.
+  //
+  // Carried by `siteTransform`, which is exactly what carries the atoms, so
+  // the anchor is the drawn position of a real atom and not a point near one.
+  // It follows from that that it moves when they do: apply the glide and the
+  // atom lands where the arrow's head was, so the arrow steps along by one
+  // glide translation and draws the next step of the same row. `siteTransform`
+  // is settled when the atoms land, alongside the cell lines, so the arrow
+  // stands still while they travel and moves once with them.
+  const glideAnchor = useMemo(() => {
+    const start = geometry?.sites[0]?.coordinate_cart;
+    if (!start) {
+      return null;
+    }
+    const M = siteTransform?.matrix;
+    const t = siteTransform?.translation;
+    if (!M || !t) {
+      return start;
+    }
+    return [0, 1, 2].map(
+      (d) =>
+        M[d][0] * start[0] + M[d][1] * start[1] + M[d][2] * start[2] + t[d],
+    );
+  }, [geometry, siteTransform]);
 
   // The primitive cell as it is drawn now: turned by whatever has been applied.
   //
@@ -2872,6 +3092,17 @@ export function PrimStructureView({
               atoms={atomPoints}
               cellVectors={cellVectors}
               primVectors={geometry.lattice_vectors}
+              largestSite={largestSite}
+              shift={shift}
+            />
+          )}
+          {symmetryPlane !== null && cellVectors && geometry && (
+            <SymmetryPlanePatch
+              plane={symmetryPlane}
+              atoms={atomPoints}
+              cellVectors={cellVectors}
+              primVectors={geometry.lattice_vectors}
+              glideAnchor={glideAnchor}
               largestSite={largestSite}
               shift={shift}
             />

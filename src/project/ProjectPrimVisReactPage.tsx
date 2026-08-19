@@ -75,7 +75,11 @@ import {
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
 import SettingsPanel from "../lib/SettingsPanel";
 import {SiteMotion, makeSiteMotion} from "../lib/siteMotion";
-import {inversionPoint, operationAxis} from "../lib/symmetryElements";
+import {
+  inversionPoint,
+  operationAxis,
+  operationPlane,
+} from "../lib/symmetryElements";
 import {ViewAxes, makeViewAxes} from "../lib/viewAxes";
 import {BACKGROUND_GRID_CELL_LABELS} from "../lib/backgroundGrid";
 import type {BackgroundGridCell} from "../lib/backgroundGrid";
@@ -633,23 +637,24 @@ function ProjectPrimVisReactPageImpl() {
   };
 
   // What there is to draw of the chosen operation itself: the line it turns
-  // the crystal about, and the point it carries the crystal through.
+  // the crystal about, the plane it reflects the crystal across, and the point
+  // it carries the crystal through.
   //
   // Taken apart the same way the travelling is, and by the same function, so
-  // what is drawn is what the atoms will actually be carried around and
-  // through -- including a screw axis' offset from the origin, which
-  // `makeSiteMotion` finds by solving for the fixed point of the turn.
-  // Building it here rather than reusing the motion in flight is what lets it
-  // be drawn before an operation is applied, and to stay drawn after the atoms
-  // have landed.
+  // what is drawn is what the atoms will actually be carried around, across,
+  // and through -- including a screw axis' or a glide plane's offset from the
+  // origin, which `makeSiteMotion` finds by solving for the operation's fixed
+  // points. Building it here rather than reusing the motion in flight is what
+  // lets it be drawn before an operation is applied, and to stay drawn after
+  // the atoms have landed.
   //
-  // Most operations have one of the two and some have neither: a rotation and
-  // a screw a line, the inversion a point, a rotoinversion both -- its point
-  // on its line -- and a mirror or a glide neither, their symmetry being a
-  // plane. The identity has nothing at all.
+  // Every operation but the identity has one of the three, and one has two: a
+  // rotation and a screw a line, a mirror and a glide a plane, the inversion a
+  // point, and a rotoinversion a line and the point on it that it inverts
+  // through.
   const chosenElement = useMemo(() => {
     if (!showElement || operation === undefined) {
-      return {axis: null, point: null};
+      return {axis: null, plane: null, point: null};
     }
     const motion = makeSiteMotion(
       operation.matrix,
@@ -658,6 +663,7 @@ function ProjectPrimVisReactPageImpl() {
     );
     return {
       axis: operationAxis(motion, operation.op_type),
+      plane: operationPlane(motion, operation.op_type),
       point: inversionPoint(motion),
     };
   }, [showElement, operation]);
@@ -1208,18 +1214,18 @@ function ProjectPrimVisReactPageImpl() {
       color: "text.secondary",
     });
   }
-  // Why "Show symmetry element" has drawn nothing.
+  // Why "Show symmetry element" has drawn nothing. The identity is what is
+  // left once the rest have their line, their plane, or their point: it moves
+  // no atom, and there is nowhere it does so.
   if (
     showElement &&
     operation !== undefined &&
     chosenElement.axis === null &&
+    chosenElement.plane === null &&
     chosenElement.point === null
   ) {
     messages.push({
-      text:
-        operation.op_type === "mirror" || operation.op_type === "glide"
-          ? "This operation has a plane, which is not drawn."
-          : "This operation has no axis or point to draw.",
+      text: "This operation has no axis, plane, or point to draw.",
       color: "text.secondary",
     });
   }
@@ -1553,11 +1559,12 @@ function ProjectPrimVisReactPageImpl() {
           )}
 
           {/* The operation's own symmetry element: the line it turns the
-              crystal about, drawn across the block, and the point it carries
-              the crystal through, drawn as an open circle. A mirror or a glide
-              has neither, its symmetry being a plane, and the identity has
-              nothing at all -- which the messages below the view say, rather
-              than the box looking broken when nothing appears. */}
+              crystal about, drawn across the block; the plane it reflects the
+              crystal across, drawn as a translucent patch with a glide's
+              translation arrowed in it; and the point it carries the crystal
+              through, drawn as an open circle. The identity has none of them
+              -- which the messages below the view say, rather than the box
+              looking broken when nothing appears. */}
           {operations.length > 0 && (
             <FormControlLabel
               control={
@@ -1945,6 +1952,7 @@ function ProjectPrimVisReactPageImpl() {
           motion={motion}
           onMotionEnd={handleMotionEnd}
           symmetryAxis={chosenElement.axis}
+          symmetryPlane={chosenElement.plane}
           inversionPoint={chosenElement.point}
         />
 

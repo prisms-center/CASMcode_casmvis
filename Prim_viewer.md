@@ -2,7 +2,7 @@
 
 The Prim viewer allows users to visually inspect a CASM Prim, supercells, and allowed symmetry operations.
 
-The documentation provides definitions of the quantities used to draw the sites and the cell lines, and the equations that update them as symmetry operations are applied.
+The documentation provides definitions of the quantities used to draw sites, cell lines, and symmetry elements, and the equations that update them as symmetry operations are applied.
 
 It also provides definitions of data displayed in the Prim viewer.
 
@@ -159,6 +159,96 @@ For a $2_1$ screw with $\mathbf{\tau} = \tfrac{1}{2}\mathbf{c}$ and $\mathbf{R}\
 A $4_1$ screw takes four applications, and a $6_1$ screw six to return to $\mathbf{\rho}^{(k)} = \mathbf{0}$.
 
 
+## Drawing symmetry elements
+
+Symmetry elements are the points, axes, and planes about which a symmetry operation acts.
+Inversion and rotoinversion operations have a point of inversion.
+Rotation, screw, and rotoinversion operations have an axis of rotation.
+Mirror and glide operations have a plane.
+Screw and glide operations also have a vector defining a fractional translation.
+The "Symmetry" settings allow selecting a prim factor group operation so that its symmetry elements and the effect of the symmetry operation can be visualized.
+When the symmetry operation is "applied", an animation moves the drawn sites from initial to final positions according to the action of the symmetry operation, but the crystal remains the same: only which set of sites and cell lines is drawn gets updated.
+Similarly, applying an operation does not move the symmetry elements themselves: they are fixed by the selected operation's $(\mathbf{R}, \mathbf{\tau})$ alone.
+Only what is drawn of them is updated, according to which sites are drawn: which portion of an axis, which patch of a plane, and where in that plane a glide arrow sits.
+To make the action of the operation visually clear, symmetry elements are redrawn once the sites have landed at their new positions, at the same time the cell lines are redrawn.
+
+### Inversion points
+
+To do...
+
+### Rotation axes
+
+To do...
+
+### Mirror and glide planes
+
+To draw mirror and glide planes, we begin with the symmetry operation components $(\mathbf{R}, \mathbf{\tau})$, where $\mathbf{R}$ is a reflection, with a unit normal $\hat{\mathbf{n}}$.
+The translation, $\mathbf{\tau}$, splits along that normal into the part that places the plane and the part that lies in it:
+
+$$\mathbf{\tau} = (\mathbf{\tau}\cdot\hat{\mathbf{n}})\,\hat{\mathbf{n}} + \mathbf{g}, \qquad \mathbf{g} = \mathbf{\tau} - (\mathbf{\tau}\cdot\hat{\mathbf{n}})\,\hat{\mathbf{n}}$$
+
+$\mathbf{g}$ is the glide translation, and $\mathbf{g} = \mathbf{0}$ for a mirror.
+The plane is the set of points the operation leaves fixed across $\hat{\mathbf{n}}$, and it passes through
+
+$$\mathbf{q} = \tfrac{1}{2}(\mathbf{\tau}\cdot\hat{\mathbf{n}})\,\hat{\mathbf{n}},$$
+
+the point of the plane nearest the Cartesian origin.
+
+The perpendicular projection of a point onto the plane, the *shadow*, is
+
+$$\Pi(\mathbf{x}) = \mathbf{x} - \left((\mathbf{x}-\mathbf{q})\cdot\hat{\mathbf{n}}\right)\hat{\mathbf{n}}$$
+
+A reflection leaves every in-plane coordinate as it was, so the shadow of a site and the shadow of the site the operation carries it to differ by the glide translation exactly,
+
+$$\Pi(\mathbf{R}\mathbf{x} + \mathbf{\tau}) = \Pi(\mathbf{x}) + \mathbf{g}.$$
+
+
+#### Drawing a patch of a mirror or glide plane
+
+To effectively visualize the mirroring of sites across a mirror or glide plane, the patch of the plane that is drawn is determined by finding the convex hull of the shadows of the drawn sites, plus a margin.
+The patch is determined from the position of the drawn sites only, not cell lines or any other part of the visualization, using the following procedure:
+
+1. $H$ is the convex hull of $\left\{\Pi\left(\mathbf{x}^{(k)}_{c,b}\right)\right\}$ over every drawn site, periodic images included.
+   In the case that no sites are drawn, the eight corners of the drawn supercell stand in for them.
+2. Each edge of $H$ is pushed outward within the plane by a margin $\mu$, and consecutive edges are then run on until they meet again.
+   So each edge of the patch is parallel to the edge of $H$ it came from and exactly $\mu$ beyond it, and each corner of $H$ is still a corner of the patch.
+3. $\mu = \max\left(\alpha w,\ s\right)$, where $w$ is the greatest distance between two points of $H$, $s$ is the radius of the largest drawn site with its highlight outline counted, and $\alpha = 0.15$ is a fixed constant.
+   The first term runs the plane out past the set of drawn sites to maintain the apparent thickness of the margin when the camera zooms out to fit large supercells.
+   The second ensures the margin is large enough to appear around the sites, no matter how large they are drawn.
+4. Where two edges meet at an angle sharp enough that the pushed-out edges would meet more than $4\mu$ from the corner, that corner is cut off square at distance $\mu$ instead.
+   This prevents a long spike where the shadows are nearly collinear and the hull closes to a sharp point at each end.
+5. If $H$ has fewer than three corners — when the shadows are all one point, or all on one line — the patch is the square or rectangle with each side exactly $\mu$ from $H$, oriented along the line of shadows where there is one.
+
+It follows from $\Pi(\mathbf{R}\mathbf{x}+\mathbf{\tau}) = \Pi(\mathbf{x}) + \mathbf{g}$ that applying the operation itself moves every shadow by $\mathbf{g}$ and no more.
+For a mirror, the hull, and so the patch, is exactly unchanged; for a glide it slides by $\mathbf{g}$ along the plane.
+Neither turns it nor changes its size.
+
+The patch is drawn as a translucent face with its rim outlined, in the color the other symmetry elements are drawn in, so that sites on both sides of the plane may be seen.
+
+#### Drawing the glide arrow
+
+A mirror is drawn as the patch alone.
+For a glide plane, one arrow is drawn lying in the plane, from
+
+$$\Pi\left(\mathbf{x}^{(k)}_{0}\right) \quad \text{to} \quad \Pi\left(\mathbf{x}^{(k)}_{0}\right) + \mathbf{g}$$
+
+where $\mathbf{x}^{(k)}_{0}$ is the current position of the atom drawn from basis site $b = 0$ of the primitive cell at the origin: $\mathbf{x}^{(0)}_{0} = \mathbf{P}\mathbf{r}_0$, and updated by $\mathbf{R}^{(k)}$, $\mathbf{c}^{(k)}$ and $\mathbf{\tau}^{(k)}$ as described in the section "Site positions" after any symmetry operations have been applied.
+The shadow of basis site $b = 0$ is chosen to anchor the glide arrow position simply because it is always well-defined.
+By the same identity, applying the operation carries the anchoring site's shadow onto the head of the arrow, so the arrow is translated by exactly $\mathbf{g}$; applying the inverse translates it by $-\mathbf{g}$.
+
+The glide arrow is capped with a cone of length $h$ and base radius $r$, calculated using:
+
+$$h = \min\left(\tfrac{1}{4}\sqrt[3]{\left|\det\mathbf{P}\right|},\ \tfrac{1}{2}\left|\mathbf{g}\right|\right), \qquad r = 0.36\,h.$$
+
+The first term used to determine $h$ sets the size of the arrowhead to the scale of the crystal.
+The second term prevents the head from swallowing an arrow shorter than the head itself would be.
+
+Drawing the glide translation between shadow positions serves to very clearly show a user how the glide translation relates to the basis site positions.
+There is a downside, however. 
+If the site sizes are large, the glide arrow may be hidden behind the sites, especially if they are located in the glide plane.
+We accept this consequence, and the user may reduce the site sizes if necessary, but we do not attempt to automatically resize the sites.
+
+
 ## Hover readout
 
 When the pointer hovers over a site, the following data on the site is shown:
@@ -187,5 +277,10 @@ The fractional coordinates may be outside the range `[0, 1)`.
 - `makeDrawnSites` — $\mathbf{x}^{(k)}_{c,b}$, in `src/lib/drawnSites.ts`.
 - `composeSiteReps`, `applySiteRep` — $(\mathbf{M}^{(k)}, \sigma^{(k)}, \mathbf{t}^{(k)})$ and $\left(b^{(k)}_{c}, \mathbf{u}^{(k)}_{c,b}\right)$, in `src/lib/siteCoordinateRep.ts`.
 - `CellEdges` — $\mathbf{y}^{(k)}$, in `src/lib/PrimStructureView.tsx`.
+- `operationPlane` — $\hat{\mathbf{n}}$, $\mathbf{q}$ and $\mathbf{g}$, in `src/lib/symmetryElements.ts`. Taken from `makeSiteMotion`, in `src/lib/siteMotion.ts`, which solves for the operation's fixed points to place the path the atoms travel; the drawn plane and the travelling atoms agree because they come from the same answer.
+- `planeShadow` — $\Pi$ and $H$, in `src/lib/symmetryElements.ts`.
+- `planeDrawing`, `grow` — $\mu$ and the patch, in the same file.
+- `glideArrow` — the arrow, in the same file. Its anchor $\mathbf{x}^{(k)}_{0}$ is `glideAnchor`, in `src/lib/PrimStructureView.tsx`.
+- `SymmetryPlanePatch` — the drawn face, rim and arrow, in the same file.
 - `make_supercell_response` — $\mathbf{l}_c$, $\mathbf{l}_{c,b}$ and $\mathbf{S}$, in `casm/vis/api/prim.py` of `CASMcode_project`.
 - `make_supercell_operation_images` — $(\mathbf{M}_k, \sigma_k, \mathbf{t}_k)$, from `Prim.integral_site_coordinate_symgroup_rep`, in `python/libcasm/configuration/_supercell_orbit.py` of `CASMcode_configuration`.
