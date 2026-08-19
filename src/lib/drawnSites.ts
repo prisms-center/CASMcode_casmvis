@@ -15,6 +15,14 @@ export interface DrawnSite {
   site: PrimSiteInfo;
 
   coordinate_cart: number[];
+
+  // The integral site coordinate `(b, i, j, k)` this atom was placed at,
+  // before `siteTransform` carried it anywhere -- `site.sublattice` is `b`,
+  // and this is `(i, j, k)`. Kept alongside the Cartesian coordinate so that a
+  // symmetry operation's `SiteCoordinateRepData` can be applied to it
+  // directly, which is exact, rather than matching the carried Cartesian
+  // point back to a basis site, which is only ever right up to a tolerance.
+  cell: [number, number, number];
 }
 
 // The periodic images that close the drawn cells, as the server describes
@@ -87,6 +95,7 @@ export function makeDrawnSites(
           M[d][2] * x[2] +
           siteTransform.translation[d],
       ),
+      cell: [i, j, k],
     });
   };
 

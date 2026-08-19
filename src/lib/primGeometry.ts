@@ -199,6 +199,29 @@ export interface EquivalentSupercellBlock {
   axis: number[];
 }
 
+// Transforms an integral site coordinate `(b, i, j, k)` by one operation, in
+// integer arithmetic alone.
+//
+// Mirrors `IntegralSiteCoordinateRepData` in casm.vis.api.prim, which mirrors
+// `libcasm.xtal.IntegralSiteCoordinateRep.to_dict()`. For a site of
+// sublattice `b` and unit cell indices `u`, the operation carries it to
+// sublattice `sublattice_after[b]` and unit cell indices
+// `matrix_frac @ u + tau_frac[b]` -- exact, and the counterpart of `matrix`
+// and `translation` below, which move a Cartesian coordinate and need a
+// tolerance to say which site it landed on.
+export interface SiteCoordinateRepData {
+  // The sublattice each sublattice is carried to, by index: sublattice `b` is
+  // carried to `sublattice_after[b]`.
+  sublattice_after: number[];
+
+  // The integer matrix P^-1 R P applied to unit cell indices, as its rows.
+  matrix_frac: number[][];
+
+  // The unit cell indices added after `matrix_frac`, by the initial
+  // sublattice: sublattice `b` picks up `tau_frac[b]`.
+  tau_frac: number[][];
+}
+
 // What one operation of the prim factor group does to a supercell.
 //
 // Mirrors `SupercellOperation` in casm.vis.api.prim.
@@ -247,6 +270,10 @@ export interface SupercellOperationData {
   // left-handed cell, which the view draws as readily as a right-handed one --
   // the inversion, for instance, gives the cell reflected through the origin.
   transformation_matrix_to_super: number[][];
+
+  // Transforms an integral site coordinate `(b, i, j, k)` by this operation,
+  // exactly.
+  site_rep: SiteCoordinateRepData;
 }
 
 // The supercells symmetrically equivalent to one supercell.

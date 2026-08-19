@@ -42,6 +42,7 @@ import {
   PrimGeometryData,
   PrimSiteAttribute,
   SITE_ATTRIBUTES,
+  SiteCoordinateRepData,
   SupercellData,
   SupercellOperationData,
   TransformationMatrix,
@@ -66,6 +67,11 @@ import {
   invertOperation,
   splitCellTranslation,
 } from "../lib/cellTranslation";
+import {
+  composeSiteReps,
+  identitySiteRep,
+  invertSiteRep,
+} from "../lib/siteCoordinateRep";
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
 import SettingsPanel from "../lib/SettingsPanel";
 import {SiteMotion, makeSiteMotion} from "../lib/siteMotion";
@@ -163,6 +169,14 @@ interface CarriedOffsets {
 
   centering: number[] | null;
   travelled: number[];
+
+  // The same run of operations, read as CASM's exact integer site coordinate
+  // rep instead of a Cartesian rotation -- what the hover readout applies to
+  // a site's own `(b, i, j, k)` to say where it is now. Null for the
+  // identity, the same way `centering` null means nothing is carried: no
+  // prim is loaded yet to build one from, and none is needed while it would
+  // only be the identity.
+  siteRep: SiteCoordinateRepData | null;
 }
 
 // Nothing carried: the block sits where the drawn supercell says, and the
@@ -171,6 +185,7 @@ const AT_HOME: CarriedOffsets = {
   rotation: NO_ROTATION,
   centering: null,
   travelled: NO_TRANSLATION,
+  siteRep: null,
 };
 
 // How wide one entry of the transformation matrix is. Three of them and the
@@ -267,6 +282,7 @@ function ProjectPrimVisReactPageImpl() {
     matrix: number[][];
     translation: number[];
     centering: number[];
+    siteRep: SiteCoordinateRepData;
   } | null>(null);
 
   // Whether an application is under way: set the instant one starts and
@@ -682,11 +698,16 @@ function ProjectPrimVisReactPageImpl() {
     ];
 
     // What actually moves the atoms: the operation as it stands going forward,
-    // and the step that undoes it going back.
+    // and the step that undoes it going back. `siteRep` is built the same
+    // way, and for the same reason `invertOperation` builds `matrix` and
+    // `translation` rather than reading them off `applied`: CASM stores each
+    // factor group element's translation brought inside the unit cell, so the
+    // inverse operation's own entry does not always exactly undo `operation`.
     const {matrix, translation} =
       by < 0
         ? invertOperation(operation.matrix, operation.translation)
         : {matrix: applied.matrix, translation: applied.translation};
+    const siteRep = by < 0 ? invertSiteRep(operation.site_rep) : applied.site_rep;
 
     // The identity moves no atom, and there is nothing to watch. The axis is a
     // line, and an operation and its inverse share it, so either entry's names
@@ -701,6 +722,7 @@ function ProjectPrimVisReactPageImpl() {
       transformation: next,
       matrix,
       translation,
+      siteRep,
       // What centering is asking for right now, so that the step can turn it
       // even when nothing is being carried yet.
       centering: homeCentering,
@@ -756,6 +778,10 @@ function ProjectPrimVisReactPageImpl() {
               before.travelled,
               pending.matrix,
               pending.translation,
+            ),
+            siteRep: composeSiteReps(
+              pending.siteRep,
+              before.siteRep ?? identitySiteRep(geometry?.sites.length ?? 0),
             ),
           },
         };
@@ -950,6 +976,17 @@ function ProjectPrimVisReactPageImpl() {
       ),
     };
   }, [carried.requested, homeCentering]);
+
+  // The exact counterpart of `siteTransform`, for the hover readout: the same
+  // run of operations, read as a site coordinate rep instead of a Cartesian
+  // matrix and translation. The identity when nothing has been carried, or
+  // before a prim has loaded to build one from.
+  const siteRep = useMemo(
+    () =>
+      carried.requested.siteRep ??
+      (geometry ? identitySiteRep(geometry.sites.length) : undefined),
+    [carried.requested.siteRep, geometry],
+  );
 
   // How far the operations alone have carried the atoms -- centering left out,
   // since that is where the block is meant to sit rather than travelling it
@@ -1894,6 +1931,7 @@ function ProjectPrimVisReactPageImpl() {
           gridReset={gridReset}
           cellShift={cellShift}
           siteTransform={siteTransform}
+          siteRep={siteRep}
           latticeVectors={latticeVectors}
           colorBy={COLOR_BY}
           highlight={highlight}

@@ -86,6 +86,27 @@ $\mathbf{R}^{(k)}$ and $\mathbf{\tau}^{(k)}$ are the rotation and the translatio
 The running translation is not a sum of the $\mathbf{\tau}_k$: each operation rotates the translation accumulated so far before adding its own.
 The centering is rotated and nothing is added to it, so $\mathbf{c}^{(k)} = \mathbf{R}^{(k)}\mathbf{c}^{(0)}$.
 
+## Integral site coordinate reps
+
+CASM's own answer to where an operation carries a site $(b, \mathbf{u})$, $\mathbf{u} = [i,j,k]^\top$, is a triple $(\mathbf{M}, \sigma, \mathbf{t})$: the integer matrix $\mathbf{M} = \mathbf{P}^{-1}\mathbf{R}\mathbf{P}$, a permutation $\sigma$ of the sublattices, and one translation $\mathbf{t}_b \in \mathbb{Z}^3$ per sublattice $b$.
+The site is carried to
+
+$$(b', \mathbf{u}') = \left(\sigma(b),\ \mathbf{M}\mathbf{u} + \mathbf{t}_b\right)$$
+
+in integer arithmetic alone -- exact, and with no tolerance needed to say which site of the prim basis it landed on, unlike matching the Cartesian image $\mathbf{R}\mathbf{x} + \mathbf{\tau}$ back to one.
+
+After $k$ operations, a running $(\mathbf{M}^{(k)}, \sigma^{(k)}, \mathbf{t}^{(k)})$ is accumulated the same way $\mathbf{R}^{(k)}$ and $\mathbf{\tau}^{(k)}$ are:
+
+$$\mathbf{M}^{(0)} = \mathbf{I}, \qquad \sigma^{(0)} = \mathrm{id}$$
+
+$$\mathbf{M}^{(k)} = \mathbf{M}_k\mathbf{M}^{(k-1)}, \qquad \sigma^{(k)} = \sigma_k \circ \sigma^{(k-1)}, \qquad \mathbf{t}^{(k)}_b = \mathbf{M}_k\,\mathbf{t}^{(k-1)}_b + \mathbf{t}_{k,\,\sigma^{(k-1)}(b)}$$
+
+and applied to the site's own initial coordinate $\left(b, \mathbf{l}_{c,b}\right)$:
+
+$$\left(b^{(k)}_{c}, \mathbf{u}^{(k)}_{c,b}\right) = \left(\sigma^{(k)}(b),\ \mathbf{M}^{(k)}\mathbf{l}_{c,b} + \mathbf{t}^{(k)}_{b}\right)$$
+
+This is what `b` and `(i, j, k)` in the hover readout show, and it agrees with $\mathbf{x}^{(k)}_{c,b}$ by construction: $(\mathbf{M}, \sigma, \mathbf{t})$ is built by CASM from the same operation $(\mathbf{R}, \mathbf{\tau})$, from `libcasm.configuration.Prim.integral_site_coordinate_symgroup_rep`.
+
 ## Site positions
 
 $$\mathbf{x}^{(k)}_{c,b} = \mathbf{R}^{(k)}\mathbf{x}^{(0)}_{c,b} + \mathbf{c}^{(k)} + \mathbf{\tau}^{(k)}$$
@@ -142,7 +163,7 @@ A $4_1$ screw takes four applications, and a $6_1$ screw six to return to $\math
 
 When the pointer hovers over a site, the following data on the site is shown:
 
-- `b=<b>, <site_name>, (i, j, k)=<(i, j, k>` — the sublattice index, a label for the asymmetric unit the site belongs to (`s1`, `s2`, ...), and the primitive unit cell indices for the site.
+- `b=<b>, <site_name>, (i, j, k)=<(i, j, k>` — $b^{(k)}_c$ and $\mathbf{u}^{(k)}_{c,b}$: the sublattice index, a label for the asymmetric unit the site belongs to (`s1`, `s2`, ...), and the primitive unit cell indices for the site. Read from where the atom is *now*, not from the sublattice it was drawn from: an applied operation can carry a site onto a different sublattice of $\mathbf{P}$, and `b` follows it there.
 
 - `occupants: ...` — the occupants allowed on the site, and `; DoF: ...` for its local continuous DoF, when it has any.
 
@@ -164,5 +185,7 @@ The fractional coordinates may be outside the range `[0, 1)`.
 - `centeringCellShift`, `centeringOffset` — $\mathbf{c}^{(0)}$, in the same file.
 - `splitCellTranslation` — $\mathbf{n}^{(k)}$, $\mathbf{\Delta}^{(k)}$ and $\mathbf{\rho}^{(k)}$, in the same file.
 - `makeDrawnSites` — $\mathbf{x}^{(k)}_{c,b}$, in `src/lib/drawnSites.ts`.
+- `composeSiteReps`, `applySiteRep` — $(\mathbf{M}^{(k)}, \sigma^{(k)}, \mathbf{t}^{(k)})$ and $\left(b^{(k)}_{c}, \mathbf{u}^{(k)}_{c,b}\right)$, in `src/lib/siteCoordinateRep.ts`.
 - `CellEdges` — $\mathbf{y}^{(k)}$, in `src/lib/PrimStructureView.tsx`.
 - `make_supercell_response` — $\mathbf{l}_c$, $\mathbf{l}_{c,b}$ and $\mathbf{S}$, in `casm/vis/api/prim.py` of `CASMcode_project`.
+- `make_supercell_operation_images` — $(\mathbf{M}_k, \sigma_k, \mathbf{t}_k)$, from `Prim.integral_site_coordinate_symgroup_rep`, in `python/libcasm/configuration/_supercell_orbit.py` of `CASMcode_configuration`.

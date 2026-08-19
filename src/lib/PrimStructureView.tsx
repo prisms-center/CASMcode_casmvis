@@ -44,6 +44,7 @@ import {
   PrimSiteAttribute,
   PrimSiteInfo,
   PrimSitePlacement,
+  SiteCoordinateRepData,
   adjustColor,
   formatCoordinate,
   makeOccupantColors,
@@ -53,7 +54,8 @@ import {
 } from "./primGeometry";
 import {NO_CELL_SHIFT} from "./cellTranslation";
 import {DrawnSite, GhostSites, makeDrawnSites} from "./drawnSites";
-import {cellsHolding, fractionalIn} from "./drawnCells";
+import {fractionalIn} from "./drawnCells";
+import {applySiteRep, identitySiteRep} from "./siteCoordinateRep";
 import {SiteMotion, siteMotionAffine} from "./siteMotion";
 import {ViewAxes, invert, latticeMatrix} from "./viewAxes";
 import {
@@ -337,15 +339,6 @@ export interface PrimHighlight {
 // cell, holding the two primitive cells its determinant counts.
 export type PrimCellLines = "primitive" | "unit" | "supercell" | "none";
 
-// What the hover readout's fractional coordinate is measured against: the
-// cell being outlined. With none drawn, the prim cell.
-export const CELL_FRACTION_LABELS: Record<PrimCellLines, string> = {
-  primitive: "primitive cell",
-  unit: "unit cell",
-  supercell: "supercell",
-  none: "primitive cell",
-};
-
 // A fixed reference lattice drawn behind the structure, in the orientation the
 // cells had before anything was applied.
 //
@@ -525,14 +518,12 @@ function makeSiteDrawParams(
   });
 }
 
-// Where an atom is, for the hover readout: its coordinate in the cell being
-// outlined, and which of those cells it is in.
+// Where an atom is, for the hover readout: its coordinate in each of the
+// three cells there are to read it against.
 //
-// Measured against the lattice the cell lines are set to, and named so there
-// is no doubt which: the same atom is at 1.25 of a prim cell and 0.125 of an
-// eight-cell supercell, and neither is more the answer than the other. With no
-// cell lines drawn there is nothing on screen to read against, and the prim
-// cell stands in.
+// Named so there is no doubt which: the same atom is at 1.25 of a prim cell
+// and 0.125 of an eight-cell supercell, and neither is more the answer than
+// the other.
 //
 // The three lattices, and which one each reading is against:
 //
@@ -577,25 +568,15 @@ function makeSiteDrawParams(
 // reading that says the atom is on a site of the crystal, and it is CASM's
 // `IntegralSiteCoordinate` convention: `b` names the basis site and (i, j, k)
 // the unit cell, both in the untransformed prim, so a site named that way
-// means the same thing here, in a query, and in a file on disk. A coordinate
-// that means something else depending on which operations happen to have been
-// applied to a view is not a coordinate anyone can use. `unit` and `supercell`
-// are against U and S, which is to say against the cell now named in the
-// settings -- a different question, whose answer moves as operations carry the
-// drawing onto other cells.
-//
-// The turned prim vectors the outline is drawn from (`primOutlineVectors` --
-// P with the applied operation's rotation in front of it) are none of these
-// three, and no reading here is against them. The tempting reason to use them
-// for `cell` is that the outline turns with the crystal and this does not, so
-// the readout names a cell that is not the one drawn around the atom. Leave
-// them disagreeing. The outline is a picture of where the atoms went; this is
-// a coordinate of the crystal. Against the turned vectors `cell` would give
-// the cell the atom *set off* in, indexed in a lattice CASM has no name for,
-// in place of the cell it is in now.
+// means the same thing here, in a query, and in a file on disk -- see
+// `siteCoordinateRep.ts`, which reads that pair off exactly rather than from
+// this reading's floor. A coordinate that means something else depending on
+// which operations happen to have been applied to a view is not a coordinate
+// anyone can use. `unit` and `supercell` are against U and S, which is to say
+// against the cell now named in the settings -- a different question, whose
+// answer moves as operations carry the drawing onto other cells.
 function placeOf(
   point: number[],
-  cellLines: PrimCellLines,
   // P: the prim as the crystal has it, the lattice vectors the payload came
   // with, and never the turned ones the outline is drawn from. See above.
   primVectors: number[][],
@@ -607,15 +588,7 @@ function placeOf(
   prim: number[] | null;
   unit: number[] | null;
   supercell: number[] | null;
-  cell: number[] | null;
-  label: string;
 } | null {
-  const vectors =
-    cellLines === "unit"
-      ? unitCellVectors
-      : cellLines === "supercell"
-        ? superlatticeVectors
-        : primVectors;
   const inCell = (cell: number[][]): number[] | null =>
     cell.length === 3 ? fractionalIn(cell, point) : null;
 
@@ -623,12 +596,6 @@ function placeOf(
     prim: inCell(primVectors),
     unit: inCell(unitCellVectors),
     supercell: inCell(superlatticeVectors),
-    // Which cell of P, U or S holds it, according to which the cell lines are
-    // set to -- `floor` of the reading above it, by the rule the outline is
-    // drawn by. In P that is the (i, j, k) of the atom's integral site
-    // coordinate.
-    cell: vectors.length === 3 ? (cellsHolding(vectors, [point])[0] ?? null) : null,
-    label: CELL_FRACTION_LABELS[cellLines],
   };
 }
 
@@ -2200,6 +2167,14 @@ export interface PrimStructureViewProps {
   // they started on.
   siteTransform?: {matrix: number[][]; translation: number[]};
 
+  // The same run of operations `siteTransform` carries the sites by, read as
+  // a `SiteCoordinateRepData` instead of a Cartesian matrix and translation --
+  // the exact counterpart, composed the same way. Applied to a drawn site's
+  // own `(b, i, j, k)` for the hover readout, which is what CASM's own answer
+  // is asked for rather than matched back from `coordinate_cart`. Undefined or
+  // the identity before anything has been applied.
+  siteRep?: SiteCoordinateRepData;
+
   // U = P T, the unit cell the transformation matrix names, in Cartesian
   // coordinates, as rows. The supercell is this cell multiplied
   // `unitCellRepeats` times along each of its own vectors, so S = U m for m
@@ -2311,6 +2286,7 @@ export function PrimStructureView({
   gridReset = 0,
   cellShift = NO_CELL_SHIFT,
   siteTransform,
+  siteRep,
   latticeVectors = "origin",
   unitLatticeVectors = "none",
   colorBy = "default_occ",
@@ -2775,11 +2751,27 @@ export function PrimStructureView({
       ? null
       : placeOf(
           hoveredSite.coordinate_cart,
-          cellLines,
           geometry.lattice_vectors,
           unitCell,
           cellVectors ?? geometry.lattice_vectors,
         );
+  // The site the pointer is over now, and which primitive cell it is in --
+  // CASM's integral site coordinate `(b, i, j, k)`, read off exactly by
+  // applying the run of operations' `siteRep` to the site the atom was drawn
+  // from. Not the same as `hoveredSite.site`, which is frozen at that
+  // placement: an applied operation can carry a site onto a different
+  // sublattice of `P`, and this follows it there.
+  const hoveredCurrentSite = (() => {
+    if (hoveredSite === null) {
+      return null;
+    }
+    const {sublattice, cell} = applySiteRep(
+      siteRep ?? identitySiteRep(geometry.sites.length),
+      hoveredSite.site.sublattice,
+      hoveredSite.cell,
+    );
+    return {site: geometry.sites[sublattice], cell};
+  })();
   const n_highlighted =
     highlight === null
       ? drawn.length
@@ -2920,7 +2912,7 @@ export function PrimStructureView({
             motionRef={motionRef}
           />
 
-          {hoveredSite && (
+          {hoveredSite && hoveredCurrentSite && (
             <Html
               position={[
                 hoveredSite.coordinate_cart[0],
@@ -2942,18 +2934,17 @@ export function PrimStructureView({
                 }}
               >
                 <div>
-                  {`b=${hoveredSite.site.sublattice}, ${hoveredSite.site.site_name}`}
-                  {hoveredPlace?.cell &&
-                    `, ${hoveredPlace.label} (${hoveredPlace.cell.join(", ")})`}
+                  {`b=${hoveredCurrentSite.site.sublattice}, ${hoveredCurrentSite.site.site_name}`}
+                  {`, (i, j, k)=(${hoveredCurrentSite.cell.join(", ")})`}
                 </div>
                 <div>
-                  {`occupants: ${hoveredSite.site.occ_dof.join(", ")}`}
-                  {hoveredSite.site.local_dof.length > 0 &&
-                    `; DoF: ${hoveredSite.site.local_dof.join(", ")}`}
+                  {`occupants: ${hoveredCurrentSite.site.occ_dof.join(", ")}`}
+                  {hoveredCurrentSite.site.local_dof.length > 0 &&
+                    `; DoF: ${hoveredCurrentSite.site.local_dof.join(", ")}`}
                 </div>
                 <div>
-                  {`site symmetry: ${hoveredSite.site.pointgroup_international}`}
-                  {` (${hoveredSite.site.pointgroup_schoenflies})`}
+                  {`site symmetry: ${hoveredCurrentSite.site.pointgroup_international}`}
+                  {` (${hoveredCurrentSite.site.pointgroup_schoenflies})`}
                 </div>
                 <div>{`x_cart = ${formatCoordinate(hoveredSite.coordinate_cart)}`}</div>
                 {/* Every cell on screen, in a fixed order, so the reading that
