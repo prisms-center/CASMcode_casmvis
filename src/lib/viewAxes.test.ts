@@ -19,6 +19,8 @@ import assert from "node:assert/strict";
 import type {ViewAxes, ViewAxesMode, ViewAxesOrder} from "./viewAxes.ts";
 import {
   MAX_INDEX_LIMIT,
+  VIEW_AXES_MODE_CELL,
+  VIEW_AXES_MODE_LABELS,
   VIEW_AXES_ORDERS,
   fromCartesian,
   fromMillerBravais,
@@ -72,18 +74,18 @@ function cross(u: number[], v: number[]): number[] {
 describe("the lattice matrix", () => {
   it("holds the lattice vectors as columns, given them as rows", () => {
     // Column 0 is a, so the matrix times (1, 0, 0) is a.
-    assertClose(toCartesian([1, 0, 0], "frac", HEX), [3, 0, 0]);
-    assertClose(toCartesian([0, 1, 0], "frac", HEX), [-1.5, 3 * SQRT3_HALF, 0]);
-    assertClose(toCartesian([0, 0, 1], "frac", HEX), [0, 0, 5]);
+    assertClose(toCartesian([1, 0, 0], "frac_prim", HEX), [3, 0, 0]);
+    assertClose(toCartesian([0, 1, 0], "frac_prim", HEX), [-1.5, 3 * SQRT3_HALF, 0]);
+    assertClose(toCartesian([0, 0, 1], "frac_prim", HEX), [0, 0, 5]);
   });
 
   it("inverts", () => {
-    assertClose(fromCartesian([3, 0, 0], "frac", HEX_INV), [1, 0, 0], 1e-12);
-    assertClose(fromCartesian([0, 0, 5], "frac", HEX_INV), [0, 0, 1], 1e-12);
+    assertClose(fromCartesian([3, 0, 0], "frac_prim", HEX_INV), [1, 0, 0], 1e-12);
+    assertClose(fromCartesian([0, 0, 5], "frac_prim", HEX_INV), [0, 0, 1], 1e-12);
     // A general direction, there and back.
     const frac = [0.3, -1.7, 2.2];
-    const cart = toCartesian(frac, "frac", HEX);
-    assertClose(fromCartesian(cart, "frac", HEX_INV), frac, 1e-12);
+    const cart = toCartesian(frac, "frac_prim", HEX);
+    assertClose(fromCartesian(cart, "frac_prim", HEX_INV), frac, 1e-12);
   });
 
   it("reports no inverse for a degenerate lattice", () => {
@@ -103,7 +105,7 @@ describe("the lattice matrix", () => {
 describe("Miller-Bravais directions", () => {
   it("takes four indices", () => {
     assert.equal(modeSize("miller_bravais"), 4);
-    assert.equal(modeSize("frac"), 3);
+    assert.equal(modeSize("frac_prim"), 3);
     assert.equal(modeSize("cart"), 3);
   });
 
@@ -150,6 +152,85 @@ describe("Miller-Bravais directions", () => {
       [1, 0, -1, 2],
       1e-12,
     );
+  });
+});
+
+describe("the cell a mode is read against", () => {
+  // U = P T, for T = [[2, 1, 0], [0, 1, 0], [0, 0, 1]] by columns: a cell two
+  // prim cells long along a1 and sheared, so that its second vector is a1 + a2
+  // and lies along no vector of the prim.
+  const UNIT_ROWS = [
+    [6.0, 0.0, 0.0],
+    [1.5, 3.0 * SQRT3_HALF, 0.0],
+    [0.0, 0.0, 5.0],
+  ];
+  const UNIT = latticeMatrix(UNIT_ROWS);
+  const UNIT_INV = invert(UNIT)!;
+
+  // S = U m for m = 2, the supercell the multiplier makes of that cell.
+  const SUPER = latticeMatrix(UNIT_ROWS.map((v) => v.map((x) => 2 * x)));
+  const SUPER_INV = invert(SUPER)!;
+
+  // a1 + a2, which is the unit cell's second vector.
+  const A1_PLUS_A2 = [1.5, 3.0 * SQRT3_HALF, 0.0];
+
+  it("names a cell for every mode", () => {
+    assert.deepEqual(VIEW_AXES_MODE_CELL, {
+      frac_prim: "prim",
+      frac_unit: "unit",
+      frac_supercell: "supercell",
+      // Neither of these reads an index against a cell of the settings:
+      // Cartesian needs no lattice, and Miller-Bravais indices are the prim's.
+      cart: "prim",
+      miller_bravais: "prim",
+    });
+    assert.deepEqual(
+      Object.keys(VIEW_AXES_MODE_CELL).sort(),
+      Object.keys(VIEW_AXES_MODE_LABELS).sort(),
+    );
+  });
+
+  it("takes three indices in each of the fractional modes", () => {
+    assert.equal(modeSize("frac_prim"), 3);
+    assert.equal(modeSize("frac_unit"), 3);
+    assert.equal(modeSize("frac_supercell"), 3);
+  });
+
+  it("reads the same indices as different directions in different cells", () => {
+    // [0 1 0] is the second vector of whichever cell is handed in: a2 in the
+    // prim, a1 + a2 in the unit cell, which do not even point the same way.
+    assertClose(toCartesian([0, 1, 0], "frac_prim", HEX), [-1.5, 3 * SQRT3_HALF, 0]);
+    assertClose(toCartesian([0, 1, 0], "frac_unit", UNIT), A1_PLUS_A2);
+    // The supercell is that cell doubled, so the same indices are twice as far
+    // along -- the same direction, which is all a view axis is.
+    assertClose(toCartesian([0, 1, 0], "frac_supercell", SUPER), [
+      2 * A1_PLUS_A2[0],
+      2 * A1_PLUS_A2[1],
+      0,
+    ]);
+  });
+
+  it("reads one direction as different indices in different cells", () => {
+    assertClose(fromCartesian(A1_PLUS_A2, "frac_prim", HEX_INV), [1, 1, 0]);
+    assertClose(fromCartesian(A1_PLUS_A2, "frac_unit", UNIT_INV), [0, 1, 0]);
+    assertClose(fromCartesian(A1_PLUS_A2, "frac_supercell", SUPER_INV), [0, 0.5, 0]);
+  });
+
+  it("searches for whole indices in the cell the mode names", () => {
+    // [0 1 0] of the unit cell is a1 + a2, which has whole indices in the prim
+    // as well; [0 0 1] of neither is anything but c.
+    const inUnit = integerDirections("frac_unit", UNIT, 1);
+    const along = (direction: number[]) =>
+      inUnit.find((candidate) =>
+        candidate.indices.every((x, i) => x === direction[i]),
+      )!;
+    const length = Math.hypot(A1_PLUS_A2[0], A1_PLUS_A2[1], 0);
+    assertClose(
+      along([0, 1, 0]).direction,
+      A1_PLUS_A2.map((x) => x / length),
+      1e-12,
+    );
+    assertClose(along([1, 0, 0]).direction, [1, 0, 0]);
   });
 });
 
@@ -251,13 +332,24 @@ describe("building view axes", () => {
   });
 
   it("takes input in any mode, for the same axes", () => {
-    // c and a1 of the hexagonal lattice, said three ways.
+    // c and a1 of the hexagonal lattice, said every way there is. The
+    // fractional modes differ only in which cell's lattice is handed in --
+    // here HEX for all three, so the same indices are the same direction. The
+    // test below is the one that gives them different cells.
     const given: Record<ViewAxesMode, [number[], number[]]> = {
       cart: [
         [0, 0, 5],
         [3, 0, 0],
       ],
-      frac: [
+      frac_prim: [
+        [0, 0, 1],
+        [1, 0, 0],
+      ],
+      frac_unit: [
+        [0, 0, 1],
+        [1, 0, 0],
+      ],
+      frac_supercell: [
         [0, 0, 1],
         [1, 0, 0],
       ],
@@ -335,7 +427,7 @@ describe("directions with whole indices", () => {
   ]);
 
   it("leaves out the zero direction and any with a common factor", () => {
-    const directions = integerDirections("frac", CUBIC, 2);
+    const directions = integerDirections("frac_prim", CUBIC, 2);
     const indices = directions.map((d) => d.indices.join(" "));
 
     assert.ok(!indices.includes("0 0 0"));
@@ -363,19 +455,19 @@ describe("directions with whole indices", () => {
   });
 
   it("normalizes each direction", () => {
-    for (const {direction} of integerDirections("frac", HEX, 3)) {
+    for (const {direction} of integerDirections("frac_prim", HEX, 3)) {
       assert.ok(Math.abs(Math.hypot(...direction) - 1) < 1e-12);
     }
   });
 
   it("clamps the index limit rather than enumerating forever", () => {
     assert.deepEqual(
-      integerDirections("frac", CUBIC, 0).length,
-      integerDirections("frac", CUBIC, 1).length,
+      integerDirections("frac_prim", CUBIC, 0).length,
+      integerDirections("frac_prim", CUBIC, 1).length,
     );
     assert.deepEqual(
-      integerDirections("frac", CUBIC, 1000).length,
-      integerDirections("frac", CUBIC, MAX_INDEX_LIMIT).length,
+      integerDirections("frac_prim", CUBIC, 1000).length,
+      integerDirections("frac_prim", CUBIC, MAX_INDEX_LIMIT).length,
     );
   });
 });
@@ -388,7 +480,7 @@ describe("the nearest direction with whole indices", () => {
   ]);
 
   it("finds a direction it is given exactly, at no angle from it", () => {
-    const candidates = integerDirections("frac", CUBIC, 6);
+    const candidates = integerDirections("frac_prim", CUBIC, 6);
     const third = 1 / Math.sqrt(3);
     const nearest = nearestIntegerDirection([third, third, third], candidates)!;
 
@@ -397,14 +489,14 @@ describe("the nearest direction with whole indices", () => {
   });
 
   it("reports the indices without a common factor", () => {
-    const candidates = integerDirections("frac", CUBIC, 6);
+    const candidates = integerDirections("frac_prim", CUBIC, 6);
     // [2 2 0] as a direction; [1 1 0] as indices.
     const nearest = nearestIntegerDirection([2, 2, 0], candidates)!;
     assert.deepEqual(nearest.indices, [1, 1, 0]);
   });
 
   it("keeps the sense of the direction, not just its axis", () => {
-    const candidates = integerDirections("frac", CUBIC, 6);
+    const candidates = integerDirections("frac_prim", CUBIC, 6);
     assert.deepEqual(
       nearestIntegerDirection([-1, 0, 0], candidates)!.indices,
       [-1, 0, 0],
@@ -412,7 +504,7 @@ describe("the nearest direction with whole indices", () => {
   });
 
   it("comes back with the angle it had to move", () => {
-    const candidates = integerDirections("frac", CUBIC, 6);
+    const candidates = integerDirections("frac_prim", CUBIC, 6);
     // 10 degrees off [1 0 0], in the x-y plane, is nearer [1 0 0] than any
     // other direction: the next one round is [6 1 0], at 9.46 degrees.
     const radians = (10 * Math.PI) / 180;
@@ -430,13 +522,13 @@ describe("the nearest direction with whole indices", () => {
   it("is held to the index limit it was given", () => {
     const target = [5, 1, 0];
     assert.deepEqual(
-      nearestIntegerDirection(target, integerDirections("frac", CUBIC, 6))!
+      nearestIntegerDirection(target, integerDirections("frac_prim", CUBIC, 6))!
         .indices,
       [5, 1, 0],
     );
     // Out of reach at a limit of 3, so the nearest within it wins.
     assert.deepEqual(
-      nearestIntegerDirection(target, integerDirections("frac", CUBIC, 3))!
+      nearestIntegerDirection(target, integerDirections("frac_prim", CUBIC, 3))!
         .indices,
       [3, 1, 0],
     );
@@ -453,7 +545,7 @@ describe("the nearest direction with whole indices", () => {
       [2, -1, -1, 0],
     );
     assert.deepEqual(
-      nearestIntegerDirection([1, 0, 0], integerDirections("frac", HEX, 6))!
+      nearestIntegerDirection([1, 0, 0], integerDirections("frac_prim", HEX, 6))!
         .indices,
       [1, 0, 0],
     );
@@ -467,7 +559,7 @@ describe("the nearest direction with whole indices", () => {
   });
 
   it("skips candidates parallel to a direction already taken", () => {
-    const candidates = integerDirections("frac", CUBIC, 6);
+    const candidates = integerDirections("frac_prim", CUBIC, 6);
     // Asked for [1 0 0] again, with [1 0 0] already spoken for: the nearest
     // usable direction is the next one round, which is not parallel to it.
     const nearest = nearestIntegerDirection([1, 0, 0], candidates, [1, 0, 0])!;
@@ -478,7 +570,7 @@ describe("the nearest direction with whole indices", () => {
 
   it("has nothing to say about a direction of zero length", () => {
     assert.equal(
-      nearestIntegerDirection([0, 0, 0], integerDirections("frac", CUBIC, 6)),
+      nearestIntegerDirection([0, 0, 0], integerDirections("frac_prim", CUBIC, 6)),
       null,
     );
   });

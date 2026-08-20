@@ -10,18 +10,51 @@
 // coordinates are convenient: the first is matched exactly, the second is made
 // orthogonal to it, and the third completes the set. The view can also be
 // turned a step at a time about its own axes, as it can there.
+//
+// Beyond that view: fractional indices can be given in the unit cell or the
+// supercell of the settings as well as in the prim, which the Bokeh view, of
+// the prim alone, has no counterpart for.
 
 // Coordinates a view axis can be given in.
 //
-// Fractional and Miller-Bravais are directions in the lattice, so they follow
-// the crystal: [1 0 0] is the a axis whatever shape the cell is. Cartesian is
-// the frame the structure is drawn in.
-export type ViewAxesMode = "frac" | "cart" | "miller_bravais";
+// Fractional and Miller-Bravais are directions in a lattice, so they follow
+// the crystal: [1 0 0] is that lattice's a axis whatever shape the cell is.
+// Cartesian is the frame the structure is drawn in.
+//
+// Fractions of which cell is the caller's to say: the prim's P, the unit cell
+// U, or the supercell S -- the same three the hover readout gives a site's
+// coordinate in. See `VIEW_AXES_MODE_CELL`.
+export type ViewAxesMode =
+  | "frac_prim"
+  | "frac_unit"
+  | "frac_supercell"
+  | "cart"
+  | "miller_bravais";
 
 export const VIEW_AXES_MODE_LABELS: Record<ViewAxesMode, string> = {
-  frac: "Fractional",
+  frac_prim: "Fractional (prim)",
+  frac_unit: "Fractional (unit)",
+  frac_supercell: "Fractional (supercell)",
   cart: "Cartesian",
   miller_bravais: "Miller-Bravais",
+};
+
+// Which cell a mode's numbers are fractions of.
+//
+// The arithmetic is the same for all three -- L times the indices -- so what
+// tells them apart is only which lattice is handed to the functions below,
+// and this says which that is. Cartesian does not use a lattice at all;
+// Miller-Bravais indices are the prim's, being a way of writing directions in
+// a hexagonal or trigonal *prim* lattice, so both name the prim here and the
+// caller has one lattice to look up rather than a special case to remember.
+export type ViewAxesCell = "prim" | "unit" | "supercell";
+
+export const VIEW_AXES_MODE_CELL: Record<ViewAxesMode, ViewAxesCell> = {
+  frac_prim: "prim",
+  frac_unit: "unit",
+  frac_supercell: "supercell",
+  cart: "prim",
+  miller_bravais: "prim",
 };
 
 // How many numbers an axis takes in each mode. Miller-Bravais is the four
@@ -62,7 +95,8 @@ export interface ViewAxes {
 // times a fractional coordinate is a Cartesian one.
 //
 // `lattice_vectors` from the prim geometry holds a, b, c as rows, hence the
-// transpose.
+// transpose; the unit cell's and the supercell's vectors are given the same
+// way, so any of the three cells reaches its lattice through here.
 export type Matrix3 = [
   [number, number, number],
   [number, number, number],
@@ -119,6 +153,9 @@ export function toMillerBravais(uvw: number[]): [number, number, number, number]
 }
 
 // A view axis as given, in Cartesian coordinates.
+//
+// `L` is the lattice of the cell the mode names -- `VIEW_AXES_MODE_CELL[mode]`
+// -- so a direction in the unit cell is this same call against U.
 export function toCartesian(
   v: number[],
   mode: ViewAxesMode,
@@ -127,14 +164,15 @@ export function toCartesian(
   if (mode === "cart") {
     return [v[0], v[1], v[2]];
   }
-  if (mode === "frac") {
-    return apply(L, v);
+  if (mode === "miller_bravais") {
+    return apply(L, fromMillerBravais(v));
   }
-  return apply(L, fromMillerBravais(v));
+  return apply(L, v);
 }
 
 // A Cartesian view axis in the coordinates it is being shown in. The inverse
-// of `toCartesian`, so a length four result in Miller-Bravais mode.
+// of `toCartesian`, against the same lattice, so a length four result in
+// Miller-Bravais mode.
 export function fromCartesian(
   v: number[],
   mode: ViewAxesMode,
@@ -144,7 +182,7 @@ export function fromCartesian(
     return [v[0], v[1], v[2]];
   }
   const frac = apply(L_inv, v);
-  return mode === "frac" ? frac : toMillerBravais(frac);
+  return mode === "miller_bravais" ? toMillerBravais(frac) : frac;
 }
 
 function almostInt(value: number, tol = 1e-5): boolean {

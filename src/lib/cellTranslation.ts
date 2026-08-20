@@ -75,7 +75,7 @@ export function centeringOffset(
 ): [number, number, number] {
   const whole = toCartesian(
     centeringCellShift(T),
-    "frac",
+    "frac_prim",
     latticeMatrix(latticeVectors),
   );
   return [-whole[0], -whole[1], -whole[2]];
@@ -131,7 +131,7 @@ export function splitCellTranslation(
     };
   }
 
-  const fractional = fromCartesian(translation, "frac", P_inv) as [
+  const fractional = fromCartesian(translation, "frac_prim", P_inv) as [
     number,
     number,
     number,
@@ -145,7 +145,7 @@ export function splitCellTranslation(
     number,
     number,
   ];
-  const whole = toCartesian(cells, "frac", P);
+  const whole = toCartesian(cells, "frac_prim", P);
 
   return {
     fractional,

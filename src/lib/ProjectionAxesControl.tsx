@@ -7,6 +7,11 @@
 // along with the nearest directions with whole indices, which the view can be
 // snapped to.
 //
+// Fractions of which cell is a choice: the prim, the unit cell, or the
+// supercell, the same three the hover readout gives a site's coordinate in.
+// The prim is the crystal's own and never moves; the other two are the cell
+// as it is drawn, and turn as operations are applied.
+//
 // The mouse turns the view, but not finely: the rotate buttons step it about
 // its own axes, as that view's do, which is how a zone axis found by orbiting
 // is brought upright without being lost.
@@ -35,9 +40,12 @@ import {
   MAX_INDEX_LIMIT,
   MAX_INDEX_MIN,
   ROTATION_ANGLE_DEFAULT,
+  VIEW_AXES_MODE_CELL,
   VIEW_AXES_MODE_LABELS,
   VIEW_AXES_ORDERS,
+  Matrix3,
   ViewAxes,
+  ViewAxesCell,
   ViewAxesMode,
   ViewAxesOrder,
   fromCartesian,
@@ -51,6 +59,13 @@ import {
   scaleToIntIfPossible,
   toCartesian,
 } from "./viewAxes";
+
+// What the cell a fractional mode names is, in the words the hover readout
+// gives a site's three coordinates in.
+const MODE_HELP =
+  "Fractions of the prim cell, the unit cell, or the supercell. The prim's " +
+  "are the crystal's own axes and stay where they are; the other two are the " +
+  "cell as it is drawn, which turns as operations are applied.";
 
 // What the axes to set mean, in the words of the Bokeh view's own tooltip.
 const ORDER_HELP =
@@ -66,7 +81,30 @@ type AxesInput = Record<ViewAxesMode, string[][]>;
 function emptyInput(): AxesInput {
   const rows = (size: number) =>
     [0, 1, 2].map(() => new Array<string>(size).fill("0"));
-  return {frac: rows(3), cart: rows(3), miller_bravais: rows(4)};
+  return {
+    frac_prim: rows(3),
+    frac_unit: rows(3),
+    frac_supercell: rows(3),
+    cart: rows(3),
+    miller_bravais: rows(4),
+  };
+}
+
+// A cell's lattice vectors, as rows in Cartesian coordinates, read as the
+// column vector matrix and its inverse. Null for a cell that is not known yet,
+// or one whose vectors are flat -- a supercell being typed passes through
+// matrices that name no cell at all.
+interface CellLattice {
+  L: Matrix3 | null;
+  L_inv: Matrix3 | null;
+}
+
+function cellLattice(vectors: number[][] | undefined): CellLattice {
+  if (!vectors || vectors.length !== 3) {
+    return {L: null, L_inv: null};
+  }
+  const matrix = latticeMatrix(vectors);
+  return {L: matrix, L_inv: invert(matrix)};
 }
 
 function formatInput(x: number): string {
@@ -168,6 +206,20 @@ function Cell({
 export interface ProjectionAxesControlProps {
   geometry: PrimGeometryData | null;
 
+  // U = P T and S = U m, the unit cell and supercell of the settings, each as
+  // rows in Cartesian coordinates -- the same form `geometry.lattice_vectors`
+  // takes, and the same vectors the cells are drawn from. What the fractional
+  // modes are fractions of, alongside the prim's own P.
+  //
+  // These are the cells as they stand now: an applied operation replaces the
+  // transformation matrix with the image supercell's, so they turn with the
+  // crystal where P does not, and a direction typed in them is a direction in
+  // the cell on screen. Undefined until the supercell has been fetched, or
+  // while a matrix that names no supercell is being typed, and the modes that
+  // want them cannot be chosen until they arrive.
+  unitCellVectors?: number[][];
+  superlatticeVectors?: number[][];
+
   // Whether the control can be seen. It is kept mounted while it cannot --
   // so that a typed but unapplied set of axes survives a look at something
   // else -- but there is no point following the camera into a hidden readout.
@@ -183,6 +235,8 @@ export interface ProjectionAxesControlProps {
 
 export function ProjectionAxesControl({
   geometry,
+  unitCellVectors,
+  superlatticeVectors,
   visible = true,
   link,
   onApply,
@@ -215,16 +269,30 @@ export function ProjectionAxesControl({
       : parsed;
   }, [angleText]);
 
-  // The lattice, as the column vector matrix and its inverse: what carries a
-  // direction between fractional or Miller-Bravais indices and Cartesian
-  // coordinates.
-  const {L, L_inv} = useMemo(() => {
-    if (!geometry) {
-      return {L: null, L_inv: null};
-    }
-    const matrix = latticeMatrix(geometry.lattice_vectors);
-    return {L: matrix, L_inv: invert(matrix)};
-  }, [geometry]);
+  // The cells a direction can be given in, each as the column vector matrix
+  // and its inverse: what carries a direction between fractional or
+  // Miller-Bravais indices and Cartesian coordinates.
+  //
+  // One memo each rather than one for the three together, so that a supercell
+  // that arrives or is retyped leaves the prim's matrices as the objects they
+  // were. They are what the effects below watch, and refilling the fields is
+  // what a change to them means: a cell the reading does not use has no
+  // business emptying what is half typed into another one.
+  const primCell = useMemo(() => cellLattice(geometry?.lattice_vectors), [geometry]);
+  const unitCell = useMemo(() => cellLattice(unitCellVectors), [unitCellVectors]);
+  const superCell = useMemo(
+    () => cellLattice(superlatticeVectors),
+    [superlatticeVectors],
+  );
+  const cells: Record<ViewAxesCell, CellLattice> = {
+    prim: primCell,
+    unit: unitCell,
+    supercell: superCell,
+  };
+
+  // The one the mode is read against. Only the fractional modes differ here;
+  // Cartesian needs no lattice and Miller-Bravais indices are the prim's.
+  const {L, L_inv} = cells[VIEW_AXES_MODE_CELL[mode]];
 
   // Every direction with whole indices the nearby axes may be chosen from.
   // Worked out once per lattice, mode, and index limit, rather than on every
@@ -246,7 +314,25 @@ export function ProjectionAxesControl({
   const angleRefs = useRef<(HTMLSpanElement | null)[]>([null, null, null]);
 
   useEffect(() => {
-    if (!visible || L_inv === null) {
+    if (!visible) {
+      return;
+    }
+    if (L_inv === null) {
+      // No cell to read the axes against: one still being fetched, or a
+      // transformation matrix that names none. Blanked rather than left as
+      // they were, which would stand the last cell's numbers under the name
+      // of a different one.
+      for (const row of [0, 1, 2]) {
+        for (const cell of [
+          ...currentRefs.current[row],
+          ...nearbyRefs.current[row],
+          angleRefs.current[row],
+        ]) {
+          if (cell) {
+            cell.textContent = "";
+          }
+        }
+      }
       return;
     }
     const draw = (quaternion: THREE.Quaternion) => {
@@ -308,7 +394,11 @@ export function ProjectionAxesControl({
     }
     fill(viewAxesFromCamera(link.quaternion));
     setError(null);
-  }, [visible, mode, order, geometry, link]);
+    // `L_inv` rather than `geometry`: the cell the numbers are fractions of is
+    // what they are read against, and a supercell that has been retyped or
+    // turned by an applied operation makes what stands in the fields a
+    // reading in a cell that is no longer there.
+  }, [visible, mode, order, L_inv, link]);
 
   // The same, from indices already worked out rather than from axes.
   const fillIndices = (byAxis: [number, number[]][]) => {
@@ -430,8 +520,14 @@ export function ProjectionAxesControl({
               setMode(event.target.value as ViewAxesMode)
             }
           >
+            {/* A mode whose cell has not arrived cannot be chosen: with no
+                lattice to read against there is nothing to show in it. */}
             {(Object.keys(VIEW_AXES_MODE_LABELS) as ViewAxesMode[]).map((key) => (
-              <MenuItem key={key} value={key}>
+              <MenuItem
+                key={key}
+                value={key}
+                disabled={cells[VIEW_AXES_MODE_CELL[key]].L === null}
+              >
                 {VIEW_AXES_MODE_LABELS[key]}
               </MenuItem>
             ))}
@@ -456,6 +552,14 @@ export function ProjectionAxesControl({
           </Select>
         </FormControl>
       </Box>
+
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{display: "block", marginTop: 1}}
+      >
+        {MODE_HELP}
+      </Typography>
 
       <Typography
         variant="caption"

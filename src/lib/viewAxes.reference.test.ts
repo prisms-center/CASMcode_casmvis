@@ -51,10 +51,30 @@ const LATTICES: Record<string, number[][]> = {
   ],
 };
 
+// The modes the Bokeh view has, which are the ones there is a reference for.
+//
+// The react view's other two, `frac_unit` and `frac_supercell`, are `frac_prim`
+// against the unit cell's or the supercell's lattice instead of the prim's --
+// the same arithmetic, differing only in the lattice handed in, which the
+// sweep over two lattices below already covers. There is nothing in
+// `casm.project.plot` to hold them to: the Bokeh view sets its axes from the
+// prim alone.
+type ReferenceMode = Extract<
+  ViewAxesMode,
+  "frac_prim" | "cart" | "miller_bravais"
+>;
+
+// What `projaxes_input_mode` calls each of them on the python side.
+const PYTHON_MODES: Record<ReferenceMode, string> = {
+  frac_prim: "frac",
+  cart: "cart",
+  miller_bravais: "miller_bravais",
+};
+
 // Directions to set the axes from: low index ones, a couple of higher index
 // ones, and one that cannot be reduced to whole indices, which the readout
 // has to handle as well.
-const INPUTS: Record<ViewAxesMode, number[][]> = {
+const INPUTS: Record<ReferenceMode, number[][]> = {
   cart: [
     [1, 0, 0],
     [0, 0, 1],
@@ -63,7 +83,7 @@ const INPUTS: Record<ViewAxesMode, number[][]> = {
     [0, 1, -1],
     [1, 0.37, 0.11],
   ],
-  frac: [
+  frac_prim: [
     [1, 0, 0],
     [0, 0, 1],
     [1, 1, 0],
@@ -104,7 +124,7 @@ const DEGENERATE: number[][][] = [
 
 interface Case {
   lattice: string;
-  mode: ViewAxesMode;
+  mode: ReferenceMode;
   order: ViewAxesOrder;
   first: number[];
   second: number[];
@@ -142,7 +162,7 @@ function makeRotations(): Rotation[] {
 function makeCases(): Case[] {
   const cases: Case[] = [];
   for (const lattice of Object.keys(LATTICES)) {
-    for (const mode of Object.keys(INPUTS) as ViewAxesMode[]) {
+    for (const mode of Object.keys(INPUTS) as ReferenceMode[]) {
       for (const order of Object.keys(VIEW_AXES_ORDERS) as ViewAxesOrder[]) {
         const inputs = INPUTS[mode];
         for (let i = 0; i < inputs.length; i++) {
@@ -200,7 +220,16 @@ describe("the view axes math against casm.project.plot", () => {
 
   before(() => {
     const run = spawnSync(PYTHON, [SCRIPT], {
-      input: JSON.stringify({lattices: LATTICES, cases, rotations}),
+      // Under the names the Bokeh view gives the modes, which is what
+      // `projaxes_input_mode` takes.
+      input: JSON.stringify({
+        lattices: LATTICES,
+        cases: cases.map((testCase) => ({
+          ...testCase,
+          mode: PYTHON_MODES[testCase.mode],
+        })),
+        rotations,
+      }),
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
     });

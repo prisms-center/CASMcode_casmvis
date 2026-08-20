@@ -1890,6 +1890,8 @@ function ProjectPrimVisReactPageImpl() {
       <SettingsPanel title="Projection axes" onExpandedChange={setAxesOpen}>
         <ProjectionAxesControl
           geometry={geometry}
+          unitCellVectors={unitCellVectors}
+          superlatticeVectors={supercell?.superlattice_vectors}
           visible={axesOpen}
           link={orientationLink}
           onApply={setViewAxes}

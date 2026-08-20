@@ -269,6 +269,24 @@ When the pointer hovers over a site, the following data on the site is shown:
 
 The fractional coordinates may be outside the range `[0, 1)`.
 
+## Projection axes
+
+The "Projection axes" settings aim the view along directions given in the crystal.
+
+$\mathbf{b}_1$, $\mathbf{b}_2$, $\mathbf{b}_3$ — the view axes: orthonormal and right-handed, with $\mathbf{b}_1$ to the right on screen, $\mathbf{b}_2$ up, and $\mathbf{b}_3$ out of the screen toward the viewer. Two are given, in the order the "Axes to set" names: the first is matched exactly, the second is made orthogonal to it, and the third completes the set.
+
+A direction $\mathbf{d}$ is given as three or four indices, in the "Mode" chosen:
+
+- `Fractional (prim)` — $\mathbf{d} = \mathbf{P}\mathbf{d}_{frac}$, indices referenced to the primitive cell lattice vectors, $\mathbf{P}$.
+- `Fractional (unit)` — $\mathbf{d} = \mathbf{U}\mathbf{d}_{frac}$, indices referenced to the unit cell lattice vectors, $\mathbf{U}$.
+- `Fractional (supercell)` — $\mathbf{d} = \mathbf{S}\mathbf{d}_{frac}$, indices referenced to the supercell lattice vectors, $\mathbf{S}$.
+- `Cartesian` — $\mathbf{d}$ itself.
+- `Miller-Bravais` — the four index form `(U V T W)` of a direction in $\mathbf{P}$, for hexagonal and trigonal lattices, where $T = -(U + V)$. It is `(u v w) = (U - T, V - T, W)`, and then as `Fractional (prim)`.
+
+These are the same three cells the hover readout gives a site's coordinate in, and the same distinction applies: $\mathbf{P}$ is set by the prim and never changes, so a direction given in `Fractional (prim)` or `Miller-Bravais` indices is the same direction in the crystal however many symmetry operations have been applied. $\mathbf{U}$ and $\mathbf{S}$ are the cell as it is drawn — applying an operation replaces $\mathbf{T}^{unit}$ with the image supercell's matrix — so a direction given in them follows the cell on screen.
+
+A direction is shown scaled to whole indices where that can be done, and the readouts beside the input give the axes the view is looking along now, in the same mode, along with the nearest direction with whole indices to each. Whole indices means whole in the cell the mode names: `Fractional (supercell)` searches over integer combinations of $\mathbf{S}$.
+
 ## Where this is implemented
 
 - `composeRotations`, `accumulateTranslation` — $\mathbf{R}^{(k)}$ and $\mathbf{\tau}^{(k)}$, in `src/lib/cellTranslation.ts`.
@@ -282,5 +300,6 @@ The fractional coordinates may be outside the range `[0, 1)`.
 - `planeDrawing`, `grow` — $\mu$ and the patch, in the same file.
 - `glideArrow` — the arrow, in the same file. Its anchor $\mathbf{x}^{(k)}_{0}$ is `glideAnchor`, in `src/lib/PrimStructureView.tsx`.
 - `SymmetryPlanePatch` — the drawn face, rim and arrow, in the same file.
+- `toCartesian`, `fromCartesian`, `VIEW_AXES_MODE_CELL` — $\mathbf{d}$ and which of $\mathbf{P}$, $\mathbf{U}$, $\mathbf{S}$ a mode is read against, in `src/lib/viewAxes.ts`. `ProjectionAxesControl`, in `src/lib/ProjectionAxesControl.tsx`, is the settings themselves; `viewAxes.reference.test.ts` holds the math to the Bokeh prim view's own, `casm.project.plot._ViewControl`.
 - `make_supercell_response` — $\mathbf{l}_c$, $\mathbf{l}_{c,b}$ and $\mathbf{S}$, in `casm/vis/api/prim.py` of `CASMcode_project`.
 - `make_supercell_operation_images` — $(\mathbf{M}_k, \sigma_k, \mathbf{t}_k)$, from `Prim.integral_site_coordinate_symgroup_rep`, in `python/libcasm/configuration/_supercell_orbit.py` of `CASMcode_configuration`.
