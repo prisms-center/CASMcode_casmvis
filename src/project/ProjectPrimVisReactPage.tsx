@@ -201,6 +201,15 @@ const ENTRY_WIDTH = 72;
 // across, which is the widest thing in it.
 const RAIL_WIDTH = 372;
 
+// How tall the state text box is, in rows, and how much room is kept under it
+// for what came of the last press. Both are fixed: the settings rail changes
+// height when a panel is opened or closed and at no other time, so neither a
+// long state pasted into the box nor a fault reported under it may push what
+// is below it around. Three lines of caption is room for a fault or two, and
+// more than that scrolls.
+const STATE_BOX_ROWS = 10;
+const STATE_MESSAGE_HEIGHT = 56;
+
 // How wide a setting's select is. Only one fits across the rail, so they share
 // a width and read as a column rather than as a ragged stack. What decides the
 // number is the longest label and the longest choice under one -- "Primitive
@@ -2236,8 +2245,11 @@ function ProjectPrimVisReactPageImpl() {
 
           <TextField
             multiline={true}
-            minRows={6}
-            maxRows={20}
+            // Fixed, not grown to fit: the rail's height is not to change
+            // except when a panel is opened or closed, and a box that grew
+            // with what was pasted into it would move everything under it.
+            // A longer state scrolls inside the box.
+            rows={STATE_BOX_ROWS}
             value={stateText}
             onChange={(event) => setStateText(event.target.value)}
             placeholder="Paste a state here, then Restore"
@@ -2253,17 +2265,21 @@ function ProjectPrimVisReactPageImpl() {
             }}
           />
 
-          {stateProblems.length > 0 && (
-            <Alert severity="warning" sx={{whiteSpace: "pre-line"}}>
-              {`Nothing was applied.\n${stateProblems.join("\n")}`}
-            </Alert>
-          )}
-
-          {stateNote !== "" && stateProblems.length === 0 && (
-            <Typography variant="caption" color="text.secondary">
-              {stateNote}
+          {/* Room for what came of the last press, kept whether or not there
+              is anything to say, and scrolled rather than grown when there is
+              a lot: a message that appeared and disappeared would move the
+              rail under it. */}
+          <Box sx={{height: STATE_MESSAGE_HEIGHT, overflowY: "auto"}}>
+            <Typography
+              variant="caption"
+              color={stateProblems.length > 0 ? "warning.main" : "text.secondary"}
+              sx={{display: "block", whiteSpace: "pre-line"}}
+            >
+              {stateProblems.length > 0
+                ? `Nothing was applied.\n${stateProblems.join("\n")}`
+                : stateNote}
             </Typography>
-          )}
+          </Box>
 
           <Typography variant="caption" color="text.secondary">
             Everything in this rail, the operations applied to the crystal, and

@@ -18,7 +18,6 @@
 
 import {useEffect, useMemo, useRef, useState} from "react";
 
-import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import FormControl from "@mui/material/FormControl";
@@ -127,6 +126,12 @@ const ANGLE_WIDTH = 44;
 const INPUT_WIDTH = CELL_WIDTH;
 const CELL_GAP = 6;
 const MAX_INDEX_WIDTH = 100;
+
+// How much room is kept for a complaint about the axes typed in. Two lines of
+// caption, which is what the longest of them takes across the rail; it is kept
+// whether or not there is one, so that the rail does not change height for a
+// message. See where it is drawn.
+const ERROR_HEIGHT = 37;
 
 // What that width costs a field. A negative index with four decimals -- what
 // an axis that cannot be reduced to whole indices is written back as -- has to
@@ -609,11 +614,19 @@ export function ProjectionAxesControl({
         {ORDER_HELP}
       </Typography>
 
-      {error && (
-        <Alert severity="warning" sx={{marginTop: 1}}>
-          {error}
-        </Alert>
-      )}
+      {/* Room for a complaint about what was typed, kept whether or not there
+          is one: the rail changes height when a panel is opened or closed and
+          at no other time, and a warning that came and went would move the
+          readouts under it. */}
+      <Box sx={{height: ERROR_HEIGHT, overflowY: "auto", marginTop: 1}}>
+        <Typography
+          variant="caption"
+          color="warning.main"
+          sx={{display: "block"}}
+        >
+          {error ?? ""}
+        </Typography>
+      </Box>
 
       {/* The three sections stack down the rail rather than sitting side by
           side: one axis per row within each, so b1, b2, b3 still line up
