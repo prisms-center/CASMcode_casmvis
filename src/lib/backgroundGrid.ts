@@ -739,29 +739,6 @@ export function backgroundGridKey(
   return node(shadows, axis, where.depth, where.first[0], where.first[1]);
 }
 
-// A lattice vector of one lattice, in the whole-number coordinates of another
-// it is a vector of. Null if it is not one of that lattice's vectors.
-//
-// What the readout is for: the grid may be drawn from the unit cells or the
-// supercells, and a vector of those means little until it is said in terms of
-// the primitive lattice vectors a, b, c.
-export function inLatticeIndices(
-  latticeVectors: number[][],
-  otherVectors: number[][],
-  indices: Indices,
-): Indices | null {
-  if (latticeVectors.length !== 3 || otherVectors.length !== 3) {
-    return null;
-  }
-  const other_inv = invert(latticeMatrix(otherVectors));
-  if (other_inv === null) {
-    return null;
-  }
-  const frac = apply(other_inv, apply(latticeMatrix(latticeVectors), indices));
-  const whole = frac.map((x) => Math.round(x)) as Indices;
-  return frac.every((x, d) => Math.abs(x - whole[d]) < 1e-6) ? whole : null;
-}
-
 // Indices as a crystallographer writes them: [1 -1 0].
 export function formatIndices(indices: number[]): string {
   return `[${indices.join(" ")}]`;

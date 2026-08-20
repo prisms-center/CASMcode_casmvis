@@ -18,7 +18,6 @@ import assert from "node:assert/strict";
 import {
   backgroundGridLines,
   formatIndices,
-  inLatticeIndices,
   makeBackgroundGrid,
 } from "./backgroundGrid.ts";
 import type {BackgroundGrid, Indices} from "./backgroundGrid.ts";
@@ -294,21 +293,6 @@ describe("makeBackgroundGrid", () => {
     assert.ok(grid);
     assert.deepEqual(grid.axis, [0, 0, -1]);
     checkGrid(CUBIC, [0.0, 0.0, -1.0], grid);
-  });
-});
-
-describe("inLatticeIndices", () => {
-  it("says a supercell vector in terms of the prim's", () => {
-    const supercell = CUBIC.map((v) => v.map((x) => 2.0 * x));
-    assert.deepEqual(inLatticeIndices(supercell, CUBIC, [1, 0, 0]), [2, 0, 0]);
-    assert.deepEqual(inLatticeIndices(supercell, CUBIC, [0, 1, -1]), [0, 2, -2]);
-  });
-
-  it("says an fcc vector in terms of the cubic cell it sits in", () => {
-    // a1 = (0, A/2, A/2) is half of b + c of the cube, which is not a vector
-    // of the cube's lattice at all. The cube's own x axis is a2 + a3 - a1.
-    assert.equal(inLatticeIndices(FCC, CUBIC, [1, 0, 0]), null);
-    assert.deepEqual(inLatticeIndices(FCC, CUBIC, [-1, 1, 1]), [1, 0, 0]);
   });
 });
 

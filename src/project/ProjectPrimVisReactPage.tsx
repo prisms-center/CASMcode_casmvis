@@ -1814,9 +1814,9 @@ function ProjectPrimVisReactPageImpl() {
                   "between neighboring lattice points on screen. Every " +
                   "lattice point falls on the grid, and the cell may lie " +
                   "across the screen rather than square with it."
-                : "Two lattice vectors, in the primitive lattice vectors a, " +
-                  "b, c. Neither may lie along the view, and the two may not " +
-                  "be parallel on screen."}
+                : "Two lattice vectors, in the indices of the lattice above " +
+                  "-- [1 0 0] is that lattice's first vector. Neither may lie " +
+                  "along the view, and the two may not be parallel on screen."}
           </Typography>
 
           {/* Only where they are what is drawn: two rows of three, laid out

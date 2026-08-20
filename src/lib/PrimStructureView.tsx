@@ -62,7 +62,6 @@ import {
   backgroundGridKey,
   backgroundGridLines,
   formatIndices,
-  inLatticeIndices,
   makeBackgroundGrid,
 } from "./backgroundGrid";
 import type {
@@ -996,24 +995,24 @@ function BackgroundGridKey({
 
 // The grid's three vectors written out, and what they are written in.
 //
-// Said in the primitive lattice vectors a, b, c whenever they can be, since
-// that is what they mean in the crystal, and the grid may have been drawn from
-// the unit cells or the supercells instead. Every vector of those is a vector
-// of the primitive lattice, so the only way this falls back to the grid's own
-// indices is a lattice that is not a superlattice of the prim at all.
+// In the indices of the lattice the grid is drawn from, which is the one the
+// "Lattice" setting names: the grid is a picture of that lattice's points, and
+// [1 0 0] beside a line of it is that lattice's first vector. Said in the
+// primitive vectors instead, a grid of unit cells would label a cell it draws
+// one of with the indices of a cell it does not, and the two vectors typed for
+// a chosen cell -- which are that lattice's as well -- would come back as
+// different numbers than were asked for.
 function backgroundGridSaid(
   grid: BackgroundGrid,
-  gridVectors: number[][],
-  primVectors: number[][],
+  kind: PrimBackgroundGrid,
 ): {vectors: string[]; axis: string; cells: string} {
-  const all = [grid.vectors[0], grid.vectors[1], grid.axis];
-  const inPrim = all.map((n) => inLatticeIndices(gridVectors, primVectors, n));
-  const everyone = inPrim.every((n) => n !== null);
-  const said = (everyone ? (inPrim as Indices[]) : all).map(formatIndices);
+  const said = [grid.vectors[0], grid.vectors[1], grid.axis].map(formatIndices);
   return {
     vectors: [said[0], said[1]],
     axis: said[2],
-    cells: everyone ? "a, b, c" : "grid cells",
+    // The setting's own words for the lattice, so that what the indices are
+    // against is named the way it was chosen.
+    cells: BACKGROUND_GRID_LABELS[kind].toLowerCase(),
   };
 }
 
@@ -1025,14 +1024,13 @@ function backgroundGridMessage(
   grid: BackgroundGrid | null,
   error: string | null,
   asked: BackgroundGridCell,
-  gridVectors: number[][],
-  primVectors: number[][],
+  kind: PrimBackgroundGrid,
 ): string {
   if (grid === null) {
     return error === null ? "" : `no background grid: ${error}`;
   }
 
-  const said = backgroundGridSaid(grid, gridVectors, primVectors);
+  const said = backgroundGridSaid(grid, kind);
   const notes: string[] = [];
   if (asked === "axes" && grid.cell === "finest") {
     notes.push("finest: no lattice row along b1 or b2");
@@ -2324,8 +2322,8 @@ export interface PrimStructureViewProps {
   backgroundGridCell?: BackgroundGridCell;
 
   // The two vectors to draw it from when the cell is "chosen", as whole
-  // indices in the primitive lattice vectors -- which is how the readout says
-  // them, whichever lattice the grid is drawn from.
+  // indices in the lattice `backgroundGrid` names -- which is how the readout
+  // says them, and how its lines and labels are counted.
   backgroundGridChosen?: number[][];
 
   // Where the two vectors are shown, as for `latticeVectors`: as a key at the
@@ -2744,26 +2742,19 @@ export function PrimStructureView({
     [gridVectorsOf, backgroundGrid],
   );
 
-  // The chosen vectors in the grid lattice's own indices, since that is what
-  // the grid is worked out in. They are typed in the primitive lattice
-  // vectors, which for a grid of unit cells or supercells is a different set
-  // of numbers -- and not always a vector of that lattice at all, which is
-  // what null says.
+  // The two vectors typed for a chosen cell, in the indices the grid is worked
+  // out in -- which is what they are typed in: the lattice the "Lattice"
+  // setting names, the same one its lines and their labels belong to. A grid
+  // of unit cells is asked for a cell of unit cells, rather than for whichever
+  // primitive vectors happen to add up to one.
   const chosenGridVectors = useMemo(() => {
     if (backgroundGridCell !== "chosen" || !geometry) {
       return null;
     }
-    const converted = backgroundGridChosen.map((v) =>
-      inLatticeIndices(
-        geometry.lattice_vectors,
-        backgroundLatticeVectors,
-        [v[0], v[1], v[2]],
-      ),
-    );
-    return converted[0] !== null && converted[1] !== null
-      ? ([converted[0], converted[1]] as [Indices, Indices])
-      : null;
-  }, [backgroundGridCell, backgroundGridChosen, backgroundLatticeVectors, geometry]);
+    return backgroundGridChosen.map(
+      (v) => [v[0], v[1], v[2]] as Indices,
+    ) as [Indices, Indices];
+  }, [backgroundGridCell, backgroundGridChosen, geometry]);
 
   // The Cartesian box the cell lines have covered since the grid was last
   // started over, grown as the drawing moves. The block itself is a
@@ -3057,13 +3048,7 @@ export function PrimStructureView({
               shadows={background.grid.shadows}
               axis={background.axis}
               bounds={gridBounds}
-              labels={
-                backgroundGridSaid(
-                  background.grid,
-                  backgroundLatticeVectors,
-                  geometry.lattice_vectors,
-                ).vectors
-              }
+              labels={backgroundGridSaid(background.grid, backgroundGrid).vectors}
             />
           )}
 
@@ -3296,8 +3281,7 @@ export function PrimStructureView({
             background.grid,
             background.error,
             backgroundGridCell,
-            backgroundLatticeVectors,
-            geometry.lattice_vectors,
+            backgroundGrid,
           )}
         </Typography>
       )}
