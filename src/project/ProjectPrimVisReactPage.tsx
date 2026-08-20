@@ -81,6 +81,11 @@ import {
   operationPlane,
 } from "../lib/symmetryElements";
 import {ViewAxes, makeViewAxes} from "../lib/viewAxes";
+import {formatPrimViewState, parsePrimViewState} from "../lib/primViewState";
+import type {
+  PrimViewState,
+  ProjectionAxesSettings,
+} from "../lib/primViewState";
 import {BACKGROUND_GRID_CELL_LABELS} from "../lib/backgroundGrid";
 import type {BackgroundGridCell} from "../lib/backgroundGrid";
 import PrimStructureView, {
@@ -100,26 +105,21 @@ import PrimStructureView, {
   PrimColorBy,
   PrimMasterGrid,
   PrimHighlight,
+  PERIODIC_IMAGES_LABELS,
   PrimLatticeVectors,
   PrimOriginPlacement,
+  PrimPeriodicImages,
   PrimProjection,
   UNHIGHLIGHTED_SCALE_DEFAULT,
   UNHIGHLIGHTED_SCALE_MAX,
   UNHIGHLIGHTED_SCALE_MIN,
+  CameraStand,
   makeCameraOrientationLink,
+  viewAxesFromCamera,
 } from "../lib/PrimStructureView";
 
 const VIEW_CAPTION =
   "Each basis site of the prim is drawn as its first allowed occupant.";
-
-// Whether the periodic images that close the drawn cells are shown -- the
-// atoms at the far corners and faces of a cell whose near ones hold a site.
-type PrimPeriodicImages = "on" | "off";
-
-const PERIODIC_IMAGES_LABELS: Record<PrimPeriodicImages, string> = {
-  on: "On",
-  off: "Off",
-};
 
 // The "no highlight" option, which is the default.
 const NO_HIGHLIGHT = "none";
@@ -374,6 +374,24 @@ function ProjectPrimVisReactPageImpl() {
   // panel is told which axes the view is looking along now.
   const [viewAxes, setViewAxes] = useState<ViewAxes | null>(null);
   const orientationLink = useMemo(makeCameraOrientationLink, []);
+
+  // The projection axes panel keeps its own settings; these are what it last
+  // reported, for the settings text to carry, and what it is to be given back
+  // when a settings text is applied. A new object is what asks it to take
+  // them, so `axesSettingsToApply` is only ever replaced, never edited.
+  // Where the camera is to stand, when a settings text has said: a new object
+  // is what asks the view to take it, as `viewAxes` is.
+  const [viewStand, setViewStand] = useState<CameraStand | null>(null);
+
+  const [axesSettings, setAxesSettings] = useState<ProjectionAxesSettings>({});
+  const [axesSettingsToApply, setAxesSettingsToApply] =
+    useState<ProjectionAxesSettings | undefined>(undefined);
+
+  // The settings as text, in the box at the foot of the rail: what was last
+  // copied out or pasted in, what was wrong with it, and what became of it.
+  const [stateText, setStateText] = useState("");
+  const [stateProblems, setStateProblems] = useState<string[]>([]);
+  const [stateNote, setStateNote] = useState("");
   const [markerScale, setMarkerScale] = useState<number>(1.0);
   const [unhighlightedScale, setUnhighlightedScale] = useState<number>(
     UNHIGHLIGHTED_SCALE_DEFAULT,
@@ -522,12 +540,22 @@ function ProjectPrimVisReactPageImpl() {
   // are still travelling lands after the reset -- its motion ends the moment
   // the sites beneath it change -- and applies itself to the structure that has
   // just been put back.
-  const resetPosition = () => {
-    setGridReset((token) => token + 1);
+  // Let go of whatever is under way: a step in flight, a run of them on a
+  // timer, and the walk through the equivalent supercells. What both putting
+  // the structure back and pasting a state have to do first, since either one
+  // is about to say where the atoms are and a step landing afterwards would
+  // compose itself onto that.
+  const stopApplying = () => {
     pendingRef.current = null;
     applyInFlightRef.current = false;
     setApplying(false);
+    setTouring(false);
     setMotion(null);
+  };
+
+  const resetPosition = () => {
+    setGridReset((token) => token + 1);
+    stopApplying();
     forgetTranslation();
   };
 
@@ -539,6 +567,299 @@ function ProjectPrimVisReactPageImpl() {
     setTransformation(next);
     forgetTranslation();
   };
+
+  // -- The settings as text --
+  //
+  // Everything the rail is set to, and where the camera is looking, as one
+  // JSON object: enough to put the view back later, to hand to someone else,
+  // or to read. See `primViewState.ts` for what is in it and what is not.
+
+  const currentState = (): PrimViewState => ({
+    project: proj_id,
+    prim:
+      geometry === null
+        ? undefined
+        : {lattice_vectors: geometry.lattice_vectors.map((row) => [...row])},
+    highlighting: {key: highlightKey, value: highlightValue},
+    markers: {scale: markerScale, unhighlighted_scale: unhighlightedScale},
+    supercell: {
+      transformation: transformation.map((row) => [...row]),
+      mult,
+    },
+    symmetry: {
+      operation: operationIndex,
+      hold_camera: holdCamera,
+      show_element: showElement,
+    },
+    view_options: {
+      projection,
+      cell_lines: cellLines,
+      master_grid: masterGrid,
+      origin: originPlacement,
+      primitive_lattice_vectors: latticeVectors,
+      unit_cell_lattice_vectors: unitLatticeVectors,
+      periodic_images: periodicImages,
+    },
+    background_grid: {
+      lattice: backgroundGrid,
+      cell: backgroundGridCell,
+      chosen: backgroundGridChosen.map((row) => [...row]),
+      vectors: backgroundGridVectors,
+    },
+    projection_axes: axesSettings,
+    // What the operations applied so far have done, as one state: null while
+    // nothing has been applied, which is what the block being unfrozen means.
+    applied:
+      frozenBase === null
+        ? null
+        : {
+            rotation: carried.requested.rotation.map((row) => [...row]),
+            centering:
+              carried.requested.centering === null
+                ? null
+                : [...carried.requested.centering],
+            travelled: [...carried.requested.travelled],
+            site_rep:
+              carried.requested.siteRep ??
+              identitySiteRep(geometry?.sites.length ?? 0),
+            from: {
+              transformation: frozenBase.transformation_matrix_to_super.map(
+                (row) => [...row],
+              ),
+              // How its sites were placed, read off the answer itself: the
+              // per-site lattice points come back only when they were asked
+              // to be brought inside the supercell.
+              placement:
+                frozenBase.site_lattice_points === null ? "cell" : "supercell",
+            },
+          },
+    // Where the camera is *now*, which after a drag is not the axes last asked
+    // for: `viewAxes` is the request and this is the answer.
+    view: {
+      axes: viewAxesFromCamera(orientationLink.quaternion),
+      target: [
+        orientationLink.target.x,
+        orientationLink.target.y,
+        orientationLink.target.z,
+      ],
+      // Zero until the camera has been placed for the first time, which is not
+      // a height to put the view back to.
+      height:
+        orientationLink.viewHeight > 0 ? orientationLink.viewHeight : undefined,
+    },
+  });
+
+  const copyState = () => {
+    const text = formatPrimViewState(currentState());
+    setStateText(text);
+    setStateProblems([]);
+    // Written into the box either way: the clipboard needs the page to be
+    // trusted with it, and a state that can be selected by hand is still a
+    // state.
+    setStateNote("Written below.");
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => setStateNote("Copied, and written below."))
+      .catch(() =>
+        setStateNote("Written below: the browser would not copy it."),
+      );
+  };
+
+  // Put a state on, once it is known to belong to the prim now loaded. What
+  // reads it and what applies it are apart because the two can be a project
+  // change and a prim fetch away from each other; see `restoreState`.
+  const applyState = (state: PrimViewState) => {
+    if (state.highlighting?.key !== undefined) {
+      setHighlightKey(state.highlighting.key);
+    }
+    if (state.highlighting?.value !== undefined) {
+      setHighlightValue(state.highlighting.value);
+    }
+    if (state.markers?.scale !== undefined) {
+      setMarkerScale(state.markers.scale);
+    }
+    if (state.markers?.unhighlighted_scale !== undefined) {
+      setUnhighlightedScale(state.markers.unhighlighted_scale);
+    }
+    if (state.supercell?.transformation !== undefined) {
+      // Through the same door typing a matrix goes through: a different
+      // supercell is a different block, and what has been carried belongs to
+      // the one being left.
+      setTransformation(
+        state.supercell.transformation.map((row) => [...row]) as
+          TransformationMatrix,
+      );
+      forgetTranslation();
+    }
+    if (state.supercell?.mult !== undefined) {
+      setMult(state.supercell.mult);
+      forgetTranslation();
+    }
+    if (state.symmetry?.operation !== undefined) {
+      setOperationIndex(state.symmetry.operation);
+    }
+    if (state.symmetry?.hold_camera !== undefined) {
+      setHoldCamera(state.symmetry.hold_camera);
+    }
+    if (state.symmetry?.show_element !== undefined) {
+      setShowElement(state.symmetry.show_element);
+    }
+    if (state.view_options?.projection !== undefined) {
+      setProjection(state.view_options.projection);
+    }
+    if (state.view_options?.cell_lines !== undefined) {
+      setCellLines(state.view_options.cell_lines);
+    }
+    if (state.view_options?.master_grid !== undefined) {
+      setMasterGrid(state.view_options.master_grid);
+    }
+    if (state.view_options?.origin !== undefined) {
+      setOriginPlacement(state.view_options.origin);
+    }
+    if (state.view_options?.primitive_lattice_vectors !== undefined) {
+      setLatticeVectors(state.view_options.primitive_lattice_vectors);
+    }
+    if (state.view_options?.unit_cell_lattice_vectors !== undefined) {
+      setUnitLatticeVectors(state.view_options.unit_cell_lattice_vectors);
+    }
+    if (state.view_options?.periodic_images !== undefined) {
+      setPeriodicImages(state.view_options.periodic_images);
+    }
+    if (state.background_grid?.lattice !== undefined) {
+      setBackgroundGrid(state.background_grid.lattice);
+    }
+    if (state.background_grid?.cell !== undefined) {
+      setBackgroundGridCell(state.background_grid.cell);
+    }
+    if (state.background_grid?.chosen !== undefined) {
+      setBackgroundGridChosen(state.background_grid.chosen.map((row) => [...row]));
+    }
+    if (state.background_grid?.vectors !== undefined) {
+      setBackgroundGridVectors(state.background_grid.vectors);
+    }
+    if (state.projection_axes !== undefined) {
+      setAxesSettingsToApply({...state.projection_axes});
+    }
+
+    // What has been applied to the crystal, after the supercell above: both
+    // say where the atoms are, and this is the one that means it.
+    if (state.applied !== undefined) {
+      stopApplying();
+      if (state.applied === null) {
+        setGridReset((token) => token + 1);
+        forgetTranslation();
+      } else {
+        const applied = state.applied;
+        const offsets: CarriedOffsets = {
+          rotation: applied.rotation.map((row) => [...row]),
+          centering: applied.centering === null ? null : [...applied.centering],
+          travelled: [...applied.travelled],
+          siteRep: applied.site_rep,
+        };
+        // Both, because both are this: `settled` goes with the supercell on
+        // screen and `requested` with the one being fetched, and a state
+        // pasted in is what the atoms are at either way.
+        setCarried({settled: offsets, requested: offsets});
+        // The block the atoms are carried from is the server's to describe,
+        // and describing it is the same request the view makes for any other
+        // supercell.
+        fetchSupercell(
+          proj_id,
+          applied.from.transformation as TransformationMatrix,
+          applied.from.placement,
+        )
+          .then(setFrozenBase)
+          .catch((e) =>
+            setStateNote(
+              "Applied, but the block the atoms were carried from could not " +
+                `be fetched: ${e?.response?.data?.detail ?? String(e)}`,
+            ),
+          );
+      }
+    }
+
+    // Last, and new objects: the view goes where the settings say, over
+    // anything above that would have aimed it somewhere else.
+    if (state.view?.axes !== undefined) {
+      setViewAxes({...state.view.axes});
+    }
+    if (state.view?.target !== undefined || state.view?.height !== undefined) {
+      // Either alone is enough to ask with; what is not named is where the
+      // camera stands now.
+      setViewStand({
+        target: state.view.target ?? [
+          orientationLink.target.x,
+          orientationLink.target.y,
+          orientationLink.target.z,
+        ],
+        height: state.view.height ?? orientationLink.viewHeight,
+      });
+    }
+
+  };
+
+  // A state pasted from another project waits here for that project's prim to
+  // arrive. Held in a ref because nothing renders from it: it is read once, by
+  // the effect below, and it must not be applied before the fetch that starts
+  // the view over for a new prim has had its say.
+  const pendingStateRef = useRef<PrimViewState | null>(null);
+
+  const restoreState = () => {
+    const {state, problems} = parsePrimViewState(stateText);
+    setStateProblems(problems);
+    if (state === null) {
+      setStateNote("");
+      return;
+    }
+
+    // A state names the prim it was taken from, and its supercell matrix, its
+    // highlight and everything it has applied mean something else in another
+    // one. So the view goes to that project rather than putting another prim's
+    // numbers on this one.
+    if (state.project !== undefined && state.project !== proj_id) {
+      // Only where the list has arrived: not knowing the projects is not the
+      // same as knowing there is no such project.
+      const known =
+        projects.length === 0 ||
+        projects.some((project) => project.id === state.project);
+      if (!known) {
+        // The alert the problems are shown in says nothing was applied.
+        setStateProblems([
+          `project: there is no project named "${state.project}" here.`,
+        ]);
+        setStateNote("");
+        return;
+      }
+      pendingStateRef.current = state;
+      setSelectedProject(state.project);
+      navigate(`/project/${state.project}/prim/react/vis`);
+      setStateNote(`Opening ${state.project}...`);
+      return;
+    }
+
+    applyState(state);
+    setStateNote("Restored.");
+  };
+
+  useEffect(() => {
+    const pending = pendingStateRef.current;
+    if (pending === null) {
+      return;
+    }
+    if (geometry !== null && geometry.proj_id === pending.project) {
+      pendingStateRef.current = null;
+      applyState(pending);
+      setStateNote(`Restored, in ${pending.project}.`);
+    } else if (error !== "") {
+      pendingStateRef.current = null;
+      setStateProblems([
+        `project: ${pending.project} could not be opened: ${error}`,
+      ]);
+      setStateNote("");
+    }
+    // On the prim and the error alone: those are what say the project asked
+    // for has arrived, or that it never will.
+  }, [geometry, error]);
 
   // Step to another of the equivalent supercells, wrapping at either end.
   const stepEquivalent = (by: number) => {
@@ -1895,7 +2216,66 @@ function ProjectPrimVisReactPageImpl() {
           visible={axesOpen}
           link={orientationLink}
           onApply={setViewAxes}
+          settings={axesSettingsToApply}
+          onSettingsChange={setAxesSettings}
         />
+      </SettingsPanel>
+
+      {/* The whole view as text, to keep or to hand on. Last, because it is
+          about the settings rather than one of them. */}
+      <SettingsPanel title="Copy and restore state">
+        <Box sx={{display: "flex", flexDirection: "column", gap: 1}}>
+          <Box sx={{display: "flex", gap: 1}}>
+            <Button variant="contained" onClick={copyState}>
+              Copy state
+            </Button>
+            <Button variant="outlined" onClick={restoreState}>
+              Restore state
+            </Button>
+          </Box>
+
+          <TextField
+            multiline={true}
+            minRows={6}
+            maxRows={20}
+            value={stateText}
+            onChange={(event) => setStateText(event.target.value)}
+            placeholder="Paste a state here, then Restore"
+            spellCheck={false}
+            sx={{
+              // Monospace and a step down, as the readouts are: this is a
+              // block of numbers to be read, and its lines are long.
+              "& .MuiInputBase-input": {
+                fontFamily: "monospace",
+                fontSize: 11,
+                lineHeight: 1.4,
+              },
+            }}
+          />
+
+          {stateProblems.length > 0 && (
+            <Alert severity="warning" sx={{whiteSpace: "pre-line"}}>
+              {`Nothing was applied.\n${stateProblems.join("\n")}`}
+            </Alert>
+          )}
+
+          {stateNote !== "" && stateProblems.length === 0 && (
+            <Typography variant="caption" color="text.secondary">
+              {stateNote}
+            </Typography>
+          )}
+
+          <Typography variant="caption" color="text.secondary">
+            Everything in this rail, the operations applied to the crystal, and
+            where the camera is -- as JSON. Paste one back to put the view
+            where it was, or paste in only the part to change: what it does not
+            name is left alone. A state from another project opens that project
+            first, since a supercell or a highlight means something else in
+            another prim. The prim's own lattice vectors are written with it,
+            so that the numbers can be read against the lattice they are
+            indices of.
+          </Typography>
+        </Box>
       </SettingsPanel>
     </Box>
   );
@@ -1950,6 +2330,7 @@ function ProjectPrimVisReactPageImpl() {
           height={620}
           gutter={0}
           viewAxes={viewAxes}
+          viewStand={viewStand}
           orientationLink={orientationLink}
           motion={motion}
           onMotionEnd={handleMotionEnd}

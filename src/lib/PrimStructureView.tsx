@@ -58,6 +58,34 @@ import {fractionalIn} from "./drawnCells";
 import {applySiteRep, identitySiteRep} from "./siteCoordinateRep";
 import {SiteMotion, siteMotionAffine} from "./siteMotion";
 import {ViewAxes, invert, latticeMatrix} from "./viewAxes";
+// What the view can be set to, and the limits on it, apart from the drawing:
+// the settings text reads and writes these and cannot import this file.
+export {
+  MARKER_SCALE_MAX,
+  MARKER_SCALE_MIN,
+  UNHIGHLIGHTED_SCALE_DEFAULT,
+  UNHIGHLIGHTED_SCALE_MAX,
+  UNHIGHLIGHTED_SCALE_MIN,
+} from "./primViewOptions";
+import {UNHIGHLIGHTED_SCALE_DEFAULT} from "./primViewOptions";
+export type {
+  PrimBackgroundGrid,
+  PrimCellLines,
+  PrimLatticeVectors,
+  PrimMasterGrid,
+  PrimOriginPlacement,
+  PrimPeriodicImages,
+  PrimProjection,
+} from "./primViewOptions";
+import type {
+  PrimBackgroundGrid,
+  PrimCellLines,
+  PrimLatticeVectors,
+  PrimMasterGrid,
+  PrimOriginPlacement,
+  PrimPeriodicImages,
+  PrimProjection,
+} from "./primViewOptions";
 import {
   backgroundGridKey,
   backgroundGridLines,
@@ -171,23 +199,6 @@ export const CATEGORY_COLORS = [
   "#17becf",
 ];
 
-// Range offered for `markerScale`. At 1 a site is drawn at half its species'
-// nominal atomic radius, as in the Bokeh view; the low end thins out a dense
-// basis, and the high end gives touching spheres.
-export const MARKER_SCALE_MIN = 0.25;
-export const MARKER_SCALE_MAX = 3.0;
-
-// Range offered for `unhighlightedScale`, the size of a site outside the
-// highlight relative to one inside it. Capped at 1, so a highlighted site is
-// never the smaller of the two.
-//
-// The default leaves them at full size, as the Bokeh view does. It is offered
-// at all because this view has depth: shrinking the rest is what lets a
-// highlighted site be seen inside a block of several cells.
-export const UNHIGHLIGHTED_SCALE_MIN = 0.1;
-export const UNHIGHLIGHTED_SCALE_MAX = 1.0;
-export const UNHIGHLIGHTED_SCALE_DEFAULT = 1.0;
-
 // Fraction of the view the drawn cells are framed to fill.
 const FRAMING_MARGIN = 1.3;
 
@@ -279,6 +290,16 @@ interface CameraView {
   distance: number;
 }
 
+// Where the camera stands, apart from which way it faces: what a pan and a
+// zoom change. Handed in to put a view back where it was; see `viewStand`.
+export interface CameraStand {
+  // The point the camera looks at, in Cartesian coordinates.
+  target: number[];
+
+  // The world height taken in at that point, in Angstroms.
+  height: number;
+}
+
 // The view that takes in the whole block of cells, looking from `direction`.
 function fitView(
   center: [number, number, number],
@@ -322,12 +343,6 @@ function readView(camera: THREE.Camera, target: THREE.Vector3, height: number): 
   };
 }
 
-// How the scene is projected: "single-point" has one vanishing point, so a
-// cell shrinks with distance; "orthographic" has none, so parallel cell edges
-// stay parallel and equal lengths stay equal, at the cost of the depth cue
-// that perspective gives.
-export type PrimProjection = "single-point" | "orthographic";
-
 export const PROJECTION_LABELS: Record<PrimProjection, string> = {
   "single-point": "Single point",
   orthographic: "Orthographic",
@@ -352,23 +367,6 @@ export interface PrimHighlight {
   value: string;
 }
 
-// Which cell edges to draw: every unit cell, only the block of cells as a
-// whole -- the supercell the drawn cells make up -- or none of them.
-// Which cells are outlined. There are two cells to choose between and not one:
-// the prim's own, and the unit cell the transformation matrix names -- which
-// for a BCC prim and `[[0,1,1],[1,0,1],[1,1,0]]` is the conventional cubic
-// cell, holding the two primitive cells its determinant counts.
-export type PrimCellLines = "primitive" | "unit" | "supercell" | "none";
-
-// A fixed reference lattice drawn behind the structure, in the orientation the
-// cells had before anything was applied.
-//
-// The cell lines turn with the crystal, which is what keeps them around their
-// atoms; this is the frame they turned in. Drawn over the whole volume the cell
-// lines have covered since the drawing was last put back, so an operation can
-// be watched against something that stands still.
-export type PrimMasterGrid = "none" | "primitive" | "unit" | "supercell";
-
 export const MASTER_GRID_LABELS: Record<PrimMasterGrid, string> = {
   none: "None",
   primitive: "Primitive cells",
@@ -384,15 +382,6 @@ export const MASTER_GRID_COLOR = "#4fa3e3";
 // one dense enough to cost anything is one that has filled the view with lines
 // and hidden what it is a background for.
 const MASTER_GRID_LIMIT = 20000;
-
-// The same lattice drawn flat behind the structure instead of through it: the
-// pattern its lattice points make on the screen, on a plane past the far side
-// of everything drawn. See `backgroundGrid.ts` for what the pattern is and when
-// there is one.
-//
-// Which lattice, again, since it is a separate question from what the master
-// grid is drawing -- the two can be shown together, or either alone.
-export type PrimBackgroundGrid = PrimMasterGrid;
 
 export const BACKGROUND_GRID_LABELS: Record<PrimBackgroundGrid, string> =
   MASTER_GRID_LABELS;
@@ -444,17 +433,15 @@ export const CELL_LINES_LABELS: Record<PrimCellLines, string> = {
 // origin very nearly lands back on itself -- its atoms travel a short way and
 // arrive close to where other atoms already were. See `centeringCellShift` for
 // why the middle is only approximate.
-export type PrimOriginPlacement = "corner" | "center";
-
 export const ORIGIN_PLACEMENT_LABELS: Record<PrimOriginPlacement, string> = {
   corner: "At a cell corner",
   center: "At the cell center",
 };
 
-// Where a set of lattice vectors is shown: drawn to scale in the scene from
-// the origin of the first cell, not shown, or as a dial in the corner of the
-// view, beside the Cartesian axes.
-export type PrimLatticeVectors = "origin" | "none" | "cartesian";
+export const PERIODIC_IMAGES_LABELS: Record<PrimPeriodicImages, string> = {
+  on: "On",
+  off: "Off",
+};
 
 export const LATTICE_VECTORS_LABELS: Record<PrimLatticeVectors, string> = {
   origin: "At the origin",
@@ -1473,11 +1460,27 @@ export interface CameraOrientationLink {
   // The camera's orientation as of the last frame drawn.
   quaternion: THREE.Quaternion;
 
+  // Where it stands, as of the last time it moved: the point it looks at, and
+  // the world height it takes in there -- a pan and a zoom, which the
+  // orientation says nothing about. `viewHeight` is 0 until the camera has
+  // been placed for the first time.
+  //
+  // Not published to the subscribers below, which follow the orientation for a
+  // readout drawn every frame. These are read when something asks, which is
+  // when the view is being written down.
+  target: THREE.Vector3;
+  viewHeight: number;
+
   subscribers: Set<(quaternion: THREE.Quaternion) => void>;
 }
 
 export function makeCameraOrientationLink(): CameraOrientationLink {
-  return {quaternion: new THREE.Quaternion(), subscribers: new Set()};
+  return {
+    quaternion: new THREE.Quaternion(),
+    target: new THREE.Vector3(),
+    viewHeight: 0,
+    subscribers: new Set(),
+  };
 }
 
 // Follow the camera's orientation, starting from where it is now.
@@ -2085,15 +2088,17 @@ function FrameCamera({
   fitKey,
   applyToken,
   axesRef,
+  standRef,
   controlsRef,
   viewRef,
 }: {
   center: [number, number, number];
   radius: number;
   fitKey: string;
-  // Bumped to ask for axes waiting in `axesRef` to be applied.
+  // Bumped to ask for axes or a stand waiting in the refs below to be applied.
   applyToken: number;
   axesRef: React.MutableRefObject<ViewAxes | null>;
+  standRef: React.MutableRefObject<CameraStand | null>;
   controlsRef: React.MutableRefObject<any>;
   viewRef: React.MutableRefObject<CameraView | null>;
 }) {
@@ -2175,6 +2180,19 @@ function FrameCamera({
       };
     }
 
+    // Where it is to stand, when that has been asked for as well: the pan and
+    // the zoom, which putting a whole view back needs and aiming does not
+    // touch. After the axes, so that a view handed in whole arrives whole.
+    const stand = standRef.current;
+    if (stand !== null) {
+      standRef.current = null;
+      view = {
+        ...view,
+        target: new THREE.Vector3(stand.target[0], stand.target[1], stand.target[2]),
+        viewHeight: stand.height,
+      };
+    }
+
     viewRef.current = view;
 
     const perspective = camera as THREE.PerspectiveCamera;
@@ -2250,6 +2268,7 @@ function FrameCamera({
     fitKey,
     applyToken,
     axesRef,
+    standRef,
     camera,
     controlsRef,
     viewRef,
@@ -2369,6 +2388,12 @@ export interface PrimStructureViewProps {
 
   // Where the labeled unit cell lattice vectors a', b', c' are shown.
   unitLatticeVectors?: PrimLatticeVectors;
+
+  // Where the camera is to stand -- what it looks at and how much it takes in
+  // -- applied whenever this is a different object, as `viewAxes` is. Null or
+  // undefined leaves the pan and the zoom alone, which is what aiming the axes
+  // on their own does.
+  viewStand?: CameraStand | null;
 
   // Axes to aim the view along, applied whenever this is a different object:
   // pass a new one to point the view again, even at axes it has had before.
@@ -2490,6 +2515,7 @@ export function PrimStructureView({
   height = 460,
   gutter = GUTTER_DEFAULT,
   viewAxes = null,
+  viewStand = null,
   orientationLink,
   motion = null,
   onMotionEnd,
@@ -2510,6 +2536,7 @@ export function PrimStructureView({
   // Held in a ref rather than passed down, because they may arrive before the
   // camera has been placed for the first time, and then have to wait.
   const requestedAxesRef = useRef<ViewAxes | null>(null);
+  const requestedStandRef = useRef<CameraStand | null>(null);
   const [applyToken, setApplyToken] = useState(0);
   useEffect(() => {
     if (viewAxes === null) {
@@ -2518,6 +2545,13 @@ export function PrimStructureView({
     requestedAxesRef.current = viewAxes;
     setApplyToken((token) => token + 1);
   }, [viewAxes]);
+  useEffect(() => {
+    if (viewStand === null || viewStand === undefined) {
+      return;
+    }
+    requestedStandRef.current = viewStand;
+    setApplyToken((token) => token + 1);
+  }, [viewStand]);
 
   // The view, as the camera last had it.
   //
@@ -2542,6 +2576,11 @@ export function PrimStructureView({
       controls.target as THREE.Vector3,
       height,
     );
+    // Whoever is watching from outside gets it too. This runs on every change
+    // the controls report, and `FrameCamera` ends by updating them, so the
+    // link is up to date after a drag and after a placement alike.
+    link.target.copy(viewRef.current.target);
+    link.viewHeight = viewRef.current.viewHeight;
   };
 
   // Before the early return below: hooks cannot be called conditionally.
@@ -3200,6 +3239,7 @@ export function PrimStructureView({
             fitKey={`${geometry.proj_id}|${resetToken}`}
             applyToken={applyToken}
             axesRef={requestedAxesRef}
+            standRef={requestedStandRef}
             controlsRef={controlsRef}
             viewRef={viewRef}
           />

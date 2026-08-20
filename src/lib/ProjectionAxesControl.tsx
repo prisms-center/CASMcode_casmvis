@@ -35,6 +35,7 @@ import {
   viewAxesFromCamera,
 } from "./PrimStructureView";
 import {PrimGeometryData} from "./primGeometry";
+import type {ProjectionAxesSettings} from "./primViewState";
 import {
   MAX_INDEX_DEFAULT,
   MAX_INDEX_LIMIT,
@@ -231,6 +232,13 @@ export interface ProjectionAxesControlProps {
   // Hand new axes to the view. A new object each time, so that the view aims
   // again even at axes it has been given before.
   onApply: (axes: ViewAxes) => void;
+
+  // How this panel is set: reported whenever it changes, so that the settings
+  // text can carry it, and taken back whenever a *different object* arrives --
+  // the same rule `viewAxes` follows in the view. Fields it does not name are
+  // left as they are.
+  settings?: ProjectionAxesSettings;
+  onSettingsChange?: (settings: ProjectionAxesSettings) => void;
 }
 
 export function ProjectionAxesControl({
@@ -240,6 +248,8 @@ export function ProjectionAxesControl({
   visible = true,
   link,
   onApply,
+  settings,
+  onSettingsChange,
 }: ProjectionAxesControlProps) {
   const [mode, setMode] = useState<ViewAxesMode>("cart");
   const [order, setOrder] = useState<ViewAxesOrder>("b1, b2");
@@ -268,6 +278,36 @@ export function ProjectionAxesControl({
       ? ROTATION_ANGLE_DEFAULT
       : parsed;
   }, [angleText]);
+
+  // -- The panel's own settings --
+  //
+  // Reported as the applied values rather than as what is typed: `maxIndexText`
+  // passes through "" and "1" on the way to "12", and none of those is what the
+  // panel is set to.
+  useEffect(() => {
+    onSettingsChange?.({mode, order, max_index: maxIndex, angle});
+  }, [mode, order, maxIndex, angle, onSettingsChange]);
+
+  // Taken back on a *new* `settings` object, which is how a paste asks for it;
+  // rendering again with the same one changes nothing, so what is being typed
+  // here is not overwritten by the page reporting the panel back to itself.
+  useEffect(() => {
+    if (settings === undefined) {
+      return;
+    }
+    if (settings.mode !== undefined) {
+      setMode(settings.mode);
+    }
+    if (settings.order !== undefined) {
+      setOrder(settings.order);
+    }
+    if (settings.max_index !== undefined) {
+      setMaxIndexText(String(settings.max_index));
+    }
+    if (settings.angle !== undefined) {
+      setAngleText(String(settings.angle));
+    }
+  }, [settings]);
 
   // The cells a direction can be given in, each as the column vector matrix
   // and its inverse: what carries a direction between fractional or

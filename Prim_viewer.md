@@ -287,6 +287,24 @@ These are the same three cells the hover readout gives a site's coordinate in, a
 
 A direction is shown scaled to whole indices where that can be done, and the readouts beside the input give the axes the view is looking along now, in the same mode, along with the nearest direction with whole indices to each. Whole indices means whole in the cell the mode names: `Fractional (supercell)` searches over integer combinations of $\mathbf{S}$.
 
+## The view state text
+
+"Copy and restore state", at the foot of the settings rail, writes the whole view as a single JSON object, and reads one back.
+
+It carries three things:
+
+- **The settings.** The highlight, the marker sizes, $\mathbf{T}^{unit}$ and $m$, the chosen symmetry operation, the view options, the background grid, and the projection axes panel.
+
+- **What has been applied.** $\mathbf{R}^{(k)}$, $\mathbf{\tau}^{(k)}$ and $\mathbf{c}^{(k)}$, and $(\mathbf{M}^{(k)}, \sigma^{(k)}, \mathbf{t}^{(k)})$ beside them — the run of operations as the one state it composes to, rather than as the list of steps that made it. With them, $\mathbf{T}^{scel}$ of the block the atoms are carried *from*, which is frozen at $k = 1$: the state names that supercell and the view asks the server for it again, since which cells it holds is CASM's answer to give. `null` in place of all of it is $k = 0$, the structure at rest.
+
+- **Where the camera is.** The view axes $\mathbf{b}_1$, $\mathbf{b}_2$, $\mathbf{b}_3$; the point it looks at, which is what a pan moves; and the world height it takes in there, which is what a zoom changes.
+
+The state also names the project it was taken from, and $\mathbf{P}$ is written alongside it so that the indices in the text can be read against the lattice they are indices of. $\mathbf{P}$ itself is written and never read back — a prim belongs to its project — as is anything else the view does not recognize.
+
+A state from another project opens that project first, and is put on when its prim has loaded: $\mathbf{T}^{unit}$, a highlight, and everything applied mean something else in another prim, so they are not put on this one. A state naming a project the server does not have is refused, and nothing is applied.
+
+What is read back is read strictly: a value that is not one of the choices a control offers, or a matrix of the wrong shape, is reported and nothing is applied. What is *absent* is left alone, so a fragment naming one thing changes only that one. The applied operations are the one group that is taken whole or not at all: a rotation without the site coordinate rep that belongs to it would draw atoms the readout then describes wrongly.
+
 ## Where this is implemented
 
 - `composeRotations`, `accumulateTranslation` — $\mathbf{R}^{(k)}$ and $\mathbf{\tau}^{(k)}$, in `src/lib/cellTranslation.ts`.
@@ -301,5 +319,6 @@ A direction is shown scaled to whole indices where that can be done, and the rea
 - `glideArrow` — the arrow, in the same file. Its anchor $\mathbf{x}^{(k)}_{0}$ is `glideAnchor`, in `src/lib/PrimStructureView.tsx`.
 - `SymmetryPlanePatch` — the drawn face, rim and arrow, in the same file.
 - `toCartesian`, `fromCartesian`, `VIEW_AXES_MODE_CELL` — $\mathbf{d}$ and which of $\mathbf{P}$, $\mathbf{U}$, $\mathbf{S}$ a mode is read against, in `src/lib/viewAxes.ts`. `ProjectionAxesControl`, in `src/lib/ProjectionAxesControl.tsx`, is the settings themselves; `viewAxes.reference.test.ts` holds the math to the Bokeh prim view's own, `casm.project.plot._ViewControl`.
+- `formatPrimViewState`, `parsePrimViewState` — the view state text, in `src/lib/primViewState.ts`. What each setting may be set to is `src/lib/primViewOptions.ts`.
 - `make_supercell_response` — $\mathbf{l}_c$, $\mathbf{l}_{c,b}$ and $\mathbf{S}$, in `casm/vis/api/prim.py` of `CASMcode_project`.
 - `make_supercell_operation_images` — $(\mathbf{M}_k, \sigma_k, \mathbf{t}_k)$, from `Prim.integral_site_coordinate_symgroup_rep`, in `python/libcasm/configuration/_supercell_orbit.py` of `CASMcode_configuration`.
