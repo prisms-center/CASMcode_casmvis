@@ -201,6 +201,9 @@ const ENTRY_WIDTH = 72;
 // across, which is the widest thing in it.
 const RAIL_WIDTH = 372;
 
+// How far the rail scrolls past its own end. See where it is used.
+const RAIL_SCROLL_PAST = "50vh";
+
 // How tall the state text box is, in rows, and how much room is kept under it
 // for what came of the last press. Both are fixed: the settings rail changes
 // height when a panel is opened or closed and at no other time, so neither a
@@ -1574,6 +1577,12 @@ function ProjectPrimVisReactPageImpl() {
         borderLeft: 1,
         borderColor: "divider",
         paddingLeft: 2,
+        // Room to scroll past the last setting. Without it the foot of an
+        // expanded panel -- the rotate buttons of the projection axes, say --
+        // can only ever be reached at the very bottom of the screen, which is
+        // the hardest place to work in. Half the height, so anything in the
+        // rail can be brought to the middle of the screen or above it.
+        paddingBottom: RAIL_SCROLL_PAST,
       }}
     >
       {/* Titled, like the sidebar on the other side of the page, so the rail
