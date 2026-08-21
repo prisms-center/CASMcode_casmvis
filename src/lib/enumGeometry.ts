@@ -102,6 +102,12 @@ export interface ConfigurationInfo {
   // `PrimSiteInfo.occ_dof[b]`, and this picks one of them. Two sites with the
   // same value need not hold the same occupant.
   occupation: number[];
+
+  // The supercell this configuration is in, and its matrix -- present only in
+  // a flat listing, where the rows are not all of one cell. A listing asked
+  // for by supercell says both once, on the response.
+  supercell_name?: string | null;
+  transformation_matrix_to_super?: number[][] | null;
 }
 
 export interface EnumConfigurationsData {
@@ -109,10 +115,12 @@ export interface EnumConfigurationsData {
   enum_id: string;
   source: EnumSource;
 
-  supercell_name: string;
-  transformation_matrix_to_super: number[][];
+  // The supercell asked about, or null for a flat listing whose rows each
+  // name their own.
+  supercell_name: string | null;
+  transformation_matrix_to_super: number[][] | null;
 
-  // How many configurations this supercell holds, which is what `offset` and
+  // How many configurations the listing holds, which is what `offset` and
   // `limit` page through -- not the number returned.
   total: number;
   offset: number;
@@ -121,19 +129,25 @@ export interface EnumConfigurationsData {
   configurations: ConfigurationInfo[];
 }
 
-// The configurations of one supercell.
+// A window onto an enumeration's configurations.
 //
-// A whole supercell at a time is the unit the viewer asks in, because it is
-// the unit stepping happens within: with one supercell's configurations in
-// hand, moving to the next configuration costs no request at all. The largest
-// supercell of the largest enumeration this was built against is 4,200
-// configurations and about 300 KB, so the ordinary case is one request and no
-// paging; `offset` and `limit` are there for the enumeration that is not
-// ordinary, and `total` says when they are needed.
+// Naming a supercell gives that supercell's configurations, which is the unit
+// a *set* is read in because it is the unit stepping happens within: with one
+// supercell's configurations in hand, moving to the next costs no request at
+// all. The largest supercell of the largest enumeration this was built against
+// is 4,200 configurations and about 300 KB.
+//
+// Passing null asks instead for the whole collection in its own order, each
+// row naming the cell it is in. That is how a configuration *list* is read: it
+// is a sequence and not a set grouped by supercell, and the order it was
+// written in is meaningful -- the same configuration can appear in several
+// supercells, symmetrically equivalent, and only its position relates them.
+//
+// Either way `offset` and `limit` page, and `total` says when they are needed.
 export async function fetchEnumConfigurations(
   proj_id: string,
   enum_id: string,
-  supercell_name: string,
+  supercell_name: string | null,
   source: EnumSource = "set",
   offset?: number,
   limit?: number,
@@ -141,7 +155,16 @@ export async function fetchEnumConfigurations(
   const apiServerUrl: string = await getApiServerUrl();
   const response = await axios.get(
     `${apiServerUrl}/casm/project/${proj_id}/enum/${enum_id}/configurations/`,
-    {params: {supercell_name, source, offset, limit}},
+    {
+      params: {
+        // Omitted rather than sent empty: the route reads its absence as the
+        // request for a flat listing.
+        ...(supercell_name === null ? {} : {supercell_name}),
+        source,
+        offset,
+        limit,
+      },
+    },
   );
   return response.data as EnumConfigurationsData;
 }

@@ -65,11 +65,50 @@ silent.
 
 The rail holds settings — things about how the view draws. Which configuration
 is on screen is not a setting; it is what the view is *of*. It sits in a row
-under the bar, with the enumeration, the collection, the supercell and the
-configuration id, and the stepper beside them.
+under the bar: the enumeration, the collection, the supercell (for a set), the
+page, the configuration, and the stepper beside them.
 
 The same argument that put `PERSP | ORTHO` in the bar puts the stepper there:
 it is pressed repeatedly while watching the drawing.
+
+### A list is a sequence; only a set is grouped by supercell
+
+The two collections are not two views of one thing and must not be read the
+same way.
+
+A **ConfigurationSet** is unique, canonical, and naturally indexed by supercell
+— so it is read supercell by supercell, and the supercell select comes first.
+
+A **configuration list** is an ordered sequence. The same configuration can
+appear in it several times, symmetrically equivalent and in different
+supercells, and *the order it was written in is the whole of what relates
+them*. Grouping it by supercell would scatter the very rows a reader is
+comparing. So a list is asked for flat, keeps its order, and each row names the
+cell it happens to be in; there is no supercell select at all, and the cell is
+read off the configuration's name above the drawing.
+
+Reading a list as though it were a set is what the first version did, and it
+looked like nothing being wrong — the same interface, the same controls, silently
+reordered contents.
+
+### Long listings are paged, not scrolled
+
+A supercell can hold four thousand configurations and a list any number, and a
+select with four thousand entries is not a control. The Bokeh view solves this
+with a **page select** beside the **configuration select** — `Pg. 1: (0-99)`
+picks the hundred, the second picks one of them — and that is copied here, for
+both collections rather than only for the list.
+
+Two sizes, and they are independent:
+
+| | | |
+|---|---|---|
+| `PAGE_SIZE` | 100 | what a select holds; cut out of what the browser already has, so turning a page asks nothing |
+| `WINDOW_SIZE` | 5000 | what one request brings; fifty pages, which is every enumeration here in a single fetch |
+
+The position tracked is the position in the *whole* listing, not in the window —
+a position steps, and which window it falls in is a consequence. The window
+moves only when a position lands outside it, which paging within one never does.
 
 ### Configurations arrive one supercell at a time
 
@@ -90,16 +129,23 @@ enumerations people write and not a guarantee, so the route pages (`offset`,
 `limit`, and a `total` that says when paging is happening). Nothing in MgCd_o
 reaches it.
 
-### The camera re-frames on the cell, never on the configuration
+### The viewer never re-frames the camera
 
-Two configurations of one supercell are the same box with different occupants,
-and a camera that re-aimed between them would throw away the comparison being
-made — which is the entire purpose of stepping. A different supercell is a
-different box, often very different, and holding the camera puts the viewer
-inside it.
+`RESET VIEW` in the bar is the only thing that moves it, exactly as in the prim
+viewer. Not a change of configuration, not a change of supercell, not a change
+of repetition.
 
-So: re-frame when the supercell, the enumeration, the collection or the
-repetition changes. Never when only the configuration does.
+Keeping the orientation *is* the feature. A configuration list can hold the
+same configuration several times over — symmetrically equivalent, sitting in
+different supercells, in whatever order it was written — and telling those apart
+means seeing them from one direction. A camera that re-aimed itself whenever the
+cell changed would throw away precisely the context that makes the comparison
+possible, and it would do so most often exactly where the comparison is hardest.
+
+This was got wrong first: the camera re-framed on every change of cell, on the
+argument that a new box may leave the viewer inside it. That does happen, and it
+is what the one press is for. The cost of the automatic version is silent and
+constant; the cost of the manual one is a button.
 
 ### What stays on the page, and what says itself once
 

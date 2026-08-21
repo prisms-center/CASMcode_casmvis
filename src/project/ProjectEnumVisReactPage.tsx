@@ -187,6 +187,30 @@ const IDENTITY: number[][] = [
   [0, 0, 1],
 ];
 
+// How many configurations one page of the selects holds.
+//
+// A supercell can hold four thousand configurations and a list can hold any
+// number, and a select with four thousand entries is not a control. The Bokeh
+// view solves it with a page select beside the configuration select, which is
+// what this copies: `Pg. 1: (0-99)` picks the hundred, and the second select
+// picks one of them.
+const PAGE_SIZE = 100;
+
+// How many the browser holds at once.
+//
+// Independent of `PAGE_SIZE`: this is one request, and the pages are cut out
+// of it with no request at all. Fifty pages at a time, which is every
+// enumeration here in a single fetch -- the server's own default limit, and
+// its cap is four times this.
+const WINDOW_SIZE = 5000;
+
+// What a page is called, over the configurations it covers.
+function pageLabel(page: number, total: number): string {
+  const begin = page * PAGE_SIZE;
+  const end = Math.min(begin + PAGE_SIZE, total) - 1;
+  return `Pg. ${page + 1}: (${begin}-${end})`;
+}
+
 // How long to wait before asking the server about a repetition being typed.
 // Typing "12" passes through "1", and the block that names is not worth a
 // request of its own.
@@ -231,9 +255,13 @@ function ProjectEnumVisReactPageImpl() {
 
   const [configurations, setConfigurations] =
     useState<EnumConfigurationsData | null>(null);
-  // Where in the current supercell's configurations the view is, by position
-  // and not by id: stepping is what this is for, and a position steps.
+  // Where in the listing the view is, as a position in the *whole* listing and
+  // not in the window held: stepping is what this is for, a position steps,
+  // and the window it falls in is a consequence rather than a choice.
   const [configIndex, setConfigIndex] = useState<number>(0);
+
+  // Which window of the listing the browser holds.
+  const [windowOffset, setWindowOffset] = useState<number>(0);
 
   // -- The block drawn --
   //
@@ -414,11 +442,21 @@ function ProjectEnumVisReactPageImpl() {
     };
   }, [proj_id, enumId, source]);
 
-  // -- One supercell's configurations --
+  // What the listing is of: one supercell for a set, and the whole collection
+  // in its own order for a list.
   //
-  // The whole supercell at a time, occupations included, which is what makes
-  // stepping from one configuration to the next cost nothing: the request is
-  // per supercell and not per configuration. See `casm.vis.api.enum`.
+  // A configuration list is a sequence, not a set grouped by supercell. The
+  // same configuration can appear in it several times over, symmetrically
+  // equivalent, sitting in different supercells and in whatever order it was
+  // written -- so grouping it by supercell would scatter the very rows a
+  // reader is comparing. Asked for flat, it keeps its order and each row names
+  // its own cell.
+  const listingSupercell = source === "list" ? null : supercellName;
+
+  // -- The configurations of that listing --
+  //
+  // A window at a time, occupations included, which is what makes stepping
+  // from one configuration to the next cost nothing. See `casm.vis.api.enum`.
   useEffect(() => {
     // Only ever ask for a supercell the *current* listing has -- and only
     // while that listing is the current one.
@@ -439,15 +477,27 @@ function ProjectEnumVisReactPageImpl() {
       supercells.proj_id === proj_id &&
       supercells.enum_id === enumId &&
       supercells.source === source;
+    // A flat listing names no supercell, so there is nothing to vouch for --
+    // only the collection itself has to be the current one.
     const known =
       current &&
-      supercells.supercells.some((s) => s.supercell_name === supercellName);
-    if (!enumId || !supercellName || !known) {
+      (listingSupercell === null ||
+        supercells.supercells.some(
+          (sc) => sc.supercell_name === listingSupercell,
+        ));
+    if (!enumId || !known || (source !== "list" && !supercellName)) {
       setConfigurations(null);
       return;
     }
     let active = true;
-    fetchEnumConfigurations(proj_id, enumId, supercellName, source)
+    fetchEnumConfigurations(
+      proj_id,
+      enumId,
+      listingSupercell,
+      source,
+      windowOffset,
+      WINDOW_SIZE,
+    )
       .then((data) => {
         if (!active) {
           return;
@@ -458,13 +508,17 @@ function ProjectEnumVisReactPageImpl() {
           asked === null
             ? -1
             : data.configurations.findIndex((c) => c.configuration_id === asked);
-        setConfigIndex(found >= 0 ? found : 0);
+        if (found >= 0) {
+          setConfigIndex(data.offset + found);
+        }
       })
       .catch(() => {
         if (active) {
           setConfigurations(null);
           notify(
-            `Could not load the configurations of ${supercellName}.`,
+            listingSupercell === null
+              ? `Could not load the configurations of ${enumId}.`
+              : `Could not load the configurations of ${listingSupercell}.`,
             "error",
           );
         }
@@ -472,44 +526,75 @@ function ProjectEnumVisReactPageImpl() {
     return () => {
       active = false;
     };
-  }, [proj_id, enumId, supercellName, source, supercells]);
+  }, [proj_id, enumId, listingSupercell, source, supercells, windowOffset]);
 
-  // Frame the camera again when the *cell* changes, and never when only the
-  // configuration does.
+  // Nothing here reframes the camera. `RESET VIEW` in the bar is the only
+  // thing that does, as it is in the prim viewer.
   //
-  // This is the whole reason stepping is worth having: two configurations of
-  // one supercell are the same box with different occupants, and a camera that
-  // re-aimed between them would throw away the comparison being made. A
-  // different supercell is a different box -- often a very different one, since
-  // the listing runs from one cell to eight -- and leaving the camera where the
-  // last box wanted it puts the viewer inside the new one.
-  useEffect(() => {
-    setViewReset((n) => n + 1);
-  }, [supercellName, enumId, source, repeat]);
+  // Not even a change of supercell. Keeping the orientation is the point: a
+  // configuration list can hold the same configuration -- symmetrically
+  // equivalent -- in several different supercells and in any order, and
+  // telling those apart means seeing them from the same direction. A camera
+  // that re-aimed itself on every cell would throw away exactly the context
+  // that makes the comparison possible, and a viewer who wants a new framing
+  // has one press to get it.
 
-  // The configuration on screen.
+  // How many the listing holds, all told, and where the window sits in it.
+  const configTotal = configurations?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(configTotal / PAGE_SIZE));
+  const configPage = Math.floor(configIndex / PAGE_SIZE);
+
+  // The configuration on screen, found by its position in the whole listing.
   const configuration = useMemo(() => {
-    if (configurations === null || configurations.configurations.length === 0) {
+    if (configurations === null) {
       return null;
     }
-    const i = Math.min(
-      Math.max(configIndex, 0),
-      configurations.configurations.length - 1,
-    );
-    return configurations.configurations[i];
+    return configurations.configurations[configIndex - configurations.offset] ?? null;
   }, [configurations, configIndex]);
+
+  // Bring the window to wherever the position has moved to.
+  //
+  // Only ever when it has moved *out* of the window, which paging inside one
+  // never does: a window is fifty pages, so this is the rare case and every
+  // ordinary step is free.
+  useEffect(() => {
+    if (configurations === null || configTotal === 0) {
+      return;
+    }
+    const held = configurations.configurations.length;
+    if (
+      configIndex >= configurations.offset &&
+      configIndex < configurations.offset + held
+    ) {
+      return;
+    }
+    setWindowOffset(Math.floor(configIndex / WINDOW_SIZE) * WINDOW_SIZE);
+  }, [configIndex, configurations, configTotal]);
+
+  // -- The block drawn --
+
+  // `T_config`, the cell this configuration was enumerated in. It plays the
+  // part the prim viewer's typed `T` plays, and is fixed.
+  //
+  // From the configuration itself when the listing is flat, since there the
+  // rows are not all of one cell -- which is the case that makes a list worth
+  // reading in its own order.
 
   // -- The block drawn --
 
   // `T_config`, the cell the configuration was enumerated in. It plays the
   // part the prim viewer's typed `T` plays, and is fixed.
-  const configTransformation = useMemo<TransformationMatrix | null>(
-    () =>
-      configurations === null
-        ? null
-        : asTransformationMatrix(configurations.transformation_matrix_to_super),
-    [configurations],
-  );
+  const configTransformation = useMemo<TransformationMatrix | null>(() => {
+    const T =
+      configuration?.transformation_matrix_to_super ??
+      configurations?.transformation_matrix_to_super ??
+      null;
+    return T === null ? null : asTransformationMatrix(T);
+  }, [configuration, configurations]);
+
+  // The supercell the configuration on screen is in, for its name.
+  const configSupercellName =
+    configuration?.supercell_name ?? configurations?.supercell_name ?? "";
 
   // `T_config M`: the block on screen. The composition is in the order
   // `summaryChain` composes it, which is the order these matrices are held in.
@@ -824,47 +909,78 @@ function ProjectEnumVisReactPageImpl() {
 
   // -- Stepping through configurations --
 
-  const configCount = configurations?.configurations.length ?? 0;
   const supercellIndex = useMemo(
     () =>
       supercells === null
         ? -1
         : supercells.supercells.findIndex(
-            (s) => s.supercell_name === supercellName,
+            (sc) => sc.supercell_name === supercellName,
           ),
     [supercells, supercellName],
   );
 
-  // One step, rolling over into the next or previous supercell at the ends --
-  // the same walk the Bokeh view's `Iterate` buttons make, and the reason the
-  // configurations arrive a supercell at a time: within one, this costs
-  // nothing at all.
+  // One step through the listing.
+  //
+  // Within a listing it is a move of one position and costs nothing: the
+  // configurations are already here. A *set* runs out at the ends of a
+  // supercell and rolls over into the next, which is the walk the Bokeh view's
+  // `Iterate` buttons make; a *list* is the whole collection already and
+  // simply stops.
   const step = (delta: number) => {
     const next = configIndex + delta;
-    if (next >= 0 && next < configCount) {
+    if (next >= 0 && next < configTotal) {
       setConfigIndex(next);
       return;
     }
-    if (supercells === null || supercellIndex < 0) {
+    if (source === "list" || supercells === null || supercellIndex < 0) {
       return;
     }
     const nextSupercell = supercellIndex + delta;
     if (nextSupercell < 0 || nextSupercell >= supercells.supercells.length) {
       return;
     }
-    setSupercellName(supercells.supercells[nextSupercell].supercell_name);
-    // Landing at the near end of the supercell stepped into, so that stepping
-    // back returns to where it came from. The listing has not arrived yet, so
-    // a step forward lands on 0 and a step back on the last, which the effect
-    // that loads it clamps.
-    setConfigIndex(delta > 0 ? 0 : Number.MAX_SAFE_INTEGER);
+    const landing = supercells.supercells[nextSupercell];
+    setSupercellName(landing.supercell_name);
+    // At the near end of the supercell stepped into, so stepping back returns
+    // to where it came from. Its count is already known from the listing, so
+    // this needs no answer to come back first.
+    const last = Math.max(0, landing.n_configurations - 1);
+    setConfigIndex(delta > 0 ? 0 : last);
+    setWindowOffset(
+      delta > 0 ? 0 : Math.floor(last / WINDOW_SIZE) * WINDOW_SIZE,
+    );
   };
 
   const atFirst =
-    configIndex <= 0 && (supercellIndex <= 0 || supercells === null);
+    configIndex <= 0 &&
+    (source === "list" || supercellIndex <= 0 || supercells === null);
   const atLast =
-    configIndex >= configCount - 1 &&
-    (supercells === null || supercellIndex >= supercells.supercells.length - 1);
+    configIndex >= configTotal - 1 &&
+    (source === "list" ||
+      supercells === null ||
+      supercellIndex >= supercells.supercells.length - 1);
+
+  // The configurations on the page now shown, as (position, id) pairs.
+  //
+  // Cut out of the window already held, so turning a page asks nothing. A
+  // page whose configurations fall outside the window comes up empty for the
+  // moment it takes the new window to arrive, which is the only time this is
+  // not instant.
+  const pageEntries = useMemo(() => {
+    if (configurations === null) {
+      return [];
+    }
+    const begin = configPage * PAGE_SIZE;
+    const end = Math.min(begin + PAGE_SIZE, configTotal);
+    const entries: {position: number; id: string}[] = [];
+    for (let i = begin; i < end; i++) {
+      const entry = configurations.configurations[i - configurations.offset];
+      if (entry !== undefined) {
+        entries.push({position: i, id: entry.configuration_id});
+      }
+    }
+    return entries;
+  }, [configurations, configPage, configTotal]);
 
   // -- Project switching --
 
@@ -1538,7 +1654,10 @@ function ProjectEnumVisReactPageImpl() {
         >
           {configuration === null
             ? "—"
-            : configurationName(supercellName, configuration.configuration_id)}
+            : configurationName(
+                configSupercellName,
+                configuration.configuration_id,
+              )}
         </Box>
       </Box>
 
@@ -1613,43 +1732,75 @@ function ProjectEnumVisReactPageImpl() {
         </Select>
       </FormControl>
 
-      <FormControl size="small" sx={{minWidth: 260}}>
-        <InputLabel id="enum-supercell-label">Supercell</InputLabel>
+      {/* A set is read supercell by supercell, so it is chosen first. A list
+          has no such handle -- it is one sequence, and the supercell a row
+          happens to be in changes down it -- so the select is simply not
+          there. Which cell the configuration on screen is in is still said,
+          on the name above the drawing. */}
+      {source !== "list" && (
+        <FormControl size="small" sx={{minWidth: 260}}>
+          <InputLabel id="enum-supercell-label">Supercell</InputLabel>
+          <Select
+            labelId="enum-supercell-label"
+            label="Supercell"
+            value={supercellName}
+            onChange={(event: SelectChangeEvent<string>) => {
+              setSupercellName(event.target.value);
+              setConfigIndex(0);
+              setWindowOffset(0);
+            }}
+          >
+            {(supercells?.supercells ?? []).map((sc) => (
+              <MenuItem key={sc.supercell_name} value={sc.supercell_name}>
+                {supercellLabel(sc.supercell_name, sc.n_configurations)}
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+      )}
+
+      {/* The page, and then one of its hundred. A supercell can hold four
+          thousand configurations and a list any number, and a select with
+          four thousand entries is not a control -- so the pair, as the Bokeh
+          view does it. Both are cut out of the window already held, so
+          turning a page asks the server nothing. */}
+      <FormControl size="small" sx={{minWidth: 170}} disabled={configTotal === 0}>
+        <InputLabel id="enum-page-label">Page</InputLabel>
         <Select
-          labelId="enum-supercell-label"
-          label="Supercell"
-          value={supercellName}
+          labelId="enum-page-label"
+          label="Page"
+          value={configTotal === 0 ? "" : String(configPage)}
           onChange={(event: SelectChangeEvent<string>) => {
-            setSupercellName(event.target.value);
-            setConfigIndex(0);
+            // The first configuration of the page turned to, which is where a
+            // reader who turned a page expects to land.
+            setConfigIndex(Number(event.target.value) * PAGE_SIZE);
           }}
         >
-          {(supercells?.supercells ?? []).map((s) => (
-            <MenuItem key={s.supercell_name} value={s.supercell_name}>
-              {supercellLabel(s.supercell_name, s.n_configurations)}
+          {Array.from({length: pageCount}, (_unused, page) => (
+            <MenuItem key={page} value={String(page)}>
+              {pageLabel(page, configTotal)}
             </MenuItem>
           ))}
         </Select>
       </FormControl>
 
-      <FormControl size="small" sx={{minWidth: 120}}>
+      <FormControl size="small" sx={{minWidth: 130}} disabled={configTotal === 0}>
         <InputLabel id="enum-config-label">Configuration</InputLabel>
         <Select
           labelId="enum-config-label"
           label="Configuration"
-          value={configuration?.configuration_id ?? ""}
-          onChange={(event: SelectChangeEvent<string>) => {
-            const i = (configurations?.configurations ?? []).findIndex(
-              (c) => c.configuration_id === event.target.value,
-            );
-            if (i >= 0) {
-              setConfigIndex(i);
-            }
-          }}
+          value={
+            pageEntries.some((entry) => entry.position === configIndex)
+              ? String(configIndex)
+              : ""
+          }
+          onChange={(event: SelectChangeEvent<string>) =>
+            setConfigIndex(Number(event.target.value))
+          }
         >
-          {(configurations?.configurations ?? []).map((c) => (
-            <MenuItem key={c.configuration_id} value={c.configuration_id}>
-              {c.configuration_id}
+          {pageEntries.map((entry) => (
+            <MenuItem key={entry.position} value={String(entry.position)}>
+              {entry.id}
             </MenuItem>
           ))}
         </Select>
@@ -1676,12 +1827,9 @@ function ProjectEnumVisReactPageImpl() {
       </Box>
 
       <Typography variant="caption" color="text.secondary">
-        {configCount === 0
+        {configTotal === 0
           ? "no configurations"
-          : `${configIndex + 1} of ${configCount}` +
-            (configurations !== null && configurations.total > configCount
-              ? ` (of ${configurations.total}; listing paged)`
-              : "")}
+          : `${configIndex + 1} of ${configTotal}`}
       </Typography>
     </Box>
   );
