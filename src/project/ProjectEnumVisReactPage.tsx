@@ -1,0 +1,1828 @@
+// The enumerations view, drawn in the browser with react-three-fiber, at
+// /project/<proj_id>/enum/react/vis.
+//
+// The react counterpart of ProjectEnumVisPage, which embeds the Bokeh
+// configuration dashboards. It is the prim viewer with a configuration on it:
+// the rail, the Summary block, the bar above the drawing, the projection axes
+// and the view itself are the same components, and what differs is what sits
+// on the sites.
+//
+// Three things follow from that and are worth stating once here, since they
+// are why this page is as short as it is beside `ProjectPrimVisReactPage`:
+//
+//   - **The geometry is the prim routes' answer, unchanged.** A configuration
+//     names a supercell, and `/prim/supercell/?T=` says which unit cells that
+//     supercell holds, where its sites sit and which periodic images close it.
+//     The configuration adds an occupation and nothing else.
+//   - **The configuration's own cell is the unit cell of the Summary chain.**
+//     `P->U` is the matrix the configuration was enumerated in, which is fixed
+//     and not typed; `U->S` is the repetition this page adds to see more than
+//     one of it. So `primSummary` reads a configuration with no changes.
+//   - **What is drawn comes from `configurationDrawing.ts`**, as a draw table
+//     and a site expansion the view takes. Nothing about occupation reaches
+//     `PrimStructureView`.
+
+import {useEffect, useMemo, useRef, useState} from "react";
+import {useNavigate, useParams, useSearchParams} from "react-router-dom";
+
+import Alert, {AlertColor} from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import FormControl from "@mui/material/FormControl";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import IconButton from "@mui/material/IconButton";
+import InputLabel from "@mui/material/InputLabel";
+import MenuItem from "@mui/material/MenuItem";
+import NavigateBeforeIcon from "@mui/icons-material/NavigateBefore";
+import NavigateNextIcon from "@mui/icons-material/NavigateNext";
+import Select, {SelectChangeEvent} from "@mui/material/Select";
+import Slider from "@mui/material/Slider";
+import Snackbar from "@mui/material/Snackbar";
+import Switch from "@mui/material/Switch";
+import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
+import Typography from "@mui/material/Typography";
+import {useColorScheme} from "@mui/material/styles";
+
+import CenteredProjectLayout from "./CenteredProjectLayout.tsx";
+import ProjectAppBar from "./ProjectAppBar.tsx";
+import {ProjectProvider, useProject} from "./ProjectContext";
+import ProjectSidebar from "./ProjectSideBar";
+import NotFound from "../components/NotFound.tsx";
+import SelectForm from "../components/SelectForm.tsx";
+import {ProjectData} from "../lib/model.ts";
+import {
+  PrimGeometryData,
+  SupercellData,
+  TransformationMatrix,
+  fetchPrimGeometry,
+  fetchSupercell,
+  transformationDeterminant,
+} from "../lib/primGeometry";
+import {FALLBACK_COLOR, FALLBACK_RADIUS_PM} from "../lib/speciesColors";
+import {SITE_ATTRIBUTES, siteAttributeValues} from "../lib/siteAttributes";
+import type {PrimSiteAttribute} from "../lib/siteAttributes";
+import {
+  EnumSource,
+  EnumSupercellsData,
+  EnumConfigurationsData,
+  ENUM_SOURCE_LABELS,
+  ENUM_SOURCE_PHRASES,
+  asTransformationMatrix,
+  configurationName,
+  fetchEnumConfigurations,
+  fetchEnumSupercells,
+} from "../lib/enumGeometry";
+import {
+  allOccupantNames,
+  makeAtomDrawParams,
+  parsePrimOccupants,
+} from "../lib/primOccupants";
+import {
+  ConfigurationHighlight,
+  makeConfigurationDrawing,
+} from "../lib/configurationDrawing";
+import ProjectionAxesControl from "../lib/ProjectionAxesControl";
+import ProjectionAxesValue from "../lib/ProjectionAxesValue";
+import SettingsPanel from "../lib/SettingsPanel";
+import SummaryBlock from "../lib/SummaryBlock";
+import {multiply, primSummary} from "../lib/primSummary";
+import {usePrimChrome} from "../lib/primViewChrome";
+import {backgroundGridValue, markersValue, viewOptionsValue} from "../lib/sectionValues";
+import {
+  MAX_INDEX_DEFAULT,
+  VIEW_AXES_MODE_CELL,
+  ViewAxes,
+} from "../lib/viewAxes";
+import type {ProjectionAxesSettings} from "../lib/primViewState";
+import {CHIP_HOVER, primViewChips} from "../lib/primViewChips";
+import type {PrimDrawnCounts} from "../lib/primViewChips";
+import {BACKGROUND_GRID_CELL_LABELS} from "../lib/backgroundGrid";
+import type {BackgroundGridCell} from "../lib/backgroundGrid";
+import PrimStructureView, {
+  BACKGROUND_GRID_CHOSEN_DEFAULT,
+  BACKGROUND_GRID_LABELS,
+  BACKGROUND_VECTORS_LABELS,
+  CELL_LINES_LABELS,
+  LATTICE_VECTORS_LABELS,
+  MASTER_GRID_LABELS,
+  MARKER_SCALE_MAX,
+  MARKER_SCALE_MIN,
+  ORIGIN_PLACEMENT_LABELS,
+  SITE_PLACEMENT_FOR_CELL_LINES,
+  PERIODIC_IMAGES_LABELS,
+  PrimBackgroundGrid,
+  PrimCellLines,
+  PrimLatticeVectors,
+  PrimMasterGrid,
+  PrimOriginPlacement,
+  PrimPeriodicImages,
+  PrimProjection,
+  UNHIGHLIGHTED_SCALE_DEFAULT,
+  UNHIGHLIGHTED_SCALE_MAX,
+  UNHIGHLIGHTED_SCALE_MIN,
+  CameraStand,
+  makeCameraOrientationLink,
+} from "../lib/PrimStructureView";
+
+const VIEW_CAPTION =
+  "Each site is drawn as the occupant the configuration puts on it.";
+
+// The "no highlight" option, which is the default.
+const NO_HIGHLIGHT = "none";
+
+// The two highlight rules a configuration adds to the prim's site attributes.
+// They are keyed alongside the attribute keys in one select, since a reader
+// picking what to pick out does not care which of the two kinds it is.
+const HIGHLIGHT_OCCUPANT = "occupant";
+const HIGHLIGHT_CHEMICAL = "chemical";
+
+const HIGHLIGHT_LABELS: Record<string, string> = {
+  [HIGHLIGHT_OCCUPANT]: "Occupant",
+  [HIGHLIGHT_CHEMICAL]: "Occupant (chemical name)",
+};
+
+// How wide the settings rail is, and how far it scrolls past its own end.
+// Both as the prim viewer has them, so the two pages line up when one is
+// opened after the other.
+const RAIL_WIDTH = 372;
+const RAIL_SCROLL_PAST = "50vh";
+
+// How wide a setting's select is.
+const SELECT_WIDTH = 300;
+
+// How wide one entry of the repetition matrix is.
+const ENTRY_WIDTH = 72;
+
+// The shape of every press in the bar above the drawing.
+const CAP_RADIUS = 6;
+const CAP_FONT_SIZE = 11;
+const CAP_LETTER_SPACING = "0.6px";
+
+const EYEBROW_FONT_SIZE = 10;
+const EYEBROW_LETTER_SPACING = "1.8px";
+
+const TITLE_FONT_SIZE = 20;
+const TITLE_WEIGHT = 700;
+
+const PROJECTION_CAPS: {key: PrimProjection; label: string}[] = [
+  {key: "single-point", label: "PERSP"},
+  {key: "orthographic", label: "ORTHO"},
+];
+
+// How a repetition is typed. The same three modes the redesigned Supercell
+// settings are to carry, and for the same reason -- most repetitions are a
+// single number, and the ones that are not are worth nine.
+type RepeatMode = "xn" | "diag" | "full";
+
+const REPEAT_MODE_CAPS: {key: RepeatMode; label: string}[] = [
+  {key: "xn", label: "×n"},
+  {key: "diag", label: "diag"},
+  {key: "full", label: "3×3"},
+];
+
+const IDENTITY: number[][] = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+];
+
+// How long to wait before asking the server about a repetition being typed.
+// Typing "12" passes through "1", and the block that names is not worth a
+// request of its own.
+const SUPERCELL_DEBOUNCE_MS = 250;
+
+// What a supercell row in the select says: the name, and how many
+// configurations are under it. The count is what tells a supercell worth
+// opening from one holding a single configuration.
+function supercellLabel(name: string, n: number): string {
+  return `${name}  (${n})`;
+}
+
+function ProjectEnumVisReactPageImpl() {
+  const {proj_id} = useParams<{proj_id: string}>();
+  if (!proj_id) {
+    return <NotFound />;
+  }
+
+  useColorScheme();
+  const chrome = usePrimChrome();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const toolbar_height = 80;
+
+  const {fetchProjects, fetchProjectObjects} = useProject();
+
+  // -- Project --
+  const [projects, setProjects] = useState<ProjectData[]>([]);
+  const [selectedProject, setSelectedProject] = useState<string>(proj_id);
+
+  const [geometry, setGeometry] = useState<PrimGeometryData | null>(null);
+  const [error, setError] = useState<string>("");
+  const [loading, setLoading] = useState<boolean>(false);
+
+  // -- The enumeration --
+  const [enumIds, setEnumIds] = useState<string[]>([]);
+  const [enumId, setEnumId] = useState<string>("");
+  const [source, setSource] = useState<EnumSource>("set");
+
+  const [supercells, setSupercells] = useState<EnumSupercellsData | null>(null);
+  const [supercellName, setSupercellName] = useState<string>("");
+
+  const [configurations, setConfigurations] =
+    useState<EnumConfigurationsData | null>(null);
+  // Where in the current supercell's configurations the view is, by position
+  // and not by id: stepping is what this is for, and a position steps.
+  const [configIndex, setConfigIndex] = useState<number>(0);
+
+  // -- The block drawn --
+  //
+  // `repeat` multiplies the configuration's own cell. The configuration's cell
+  // is fixed by the configuration and is never edited here, which is the one
+  // structural difference from the prim viewer's Supercell section.
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>("xn");
+  const [repeat, setRepeat] = useState<number[][]>(IDENTITY);
+  const [supercell, setSupercell] = useState<SupercellData | null>(null);
+  // The configuration's *own* cell, which the occupation is indexed against.
+  // The same route and the same server-side cache as the block above; with no
+  // repetition the two matrices are equal and the second request is free.
+  const [configCell, setConfigCell] = useState<SupercellData | null>(null);
+  const [supercellError, setSupercellError] = useState<string>("");
+
+  // -- Settings --
+  const [highlightKey, setHighlightKey] = useState<string>(NO_HIGHLIGHT);
+  const [highlightValue, setHighlightValue] = useState<string>("");
+  const [showVacancies, setShowVacancies] = useState<boolean>(true);
+  const [projection, setProjection] = useState<PrimProjection>("single-point");
+  const [cellLines, setCellLines] = useState<PrimCellLines>("unit");
+  const [originPlacement, setOriginPlacement] =
+    useState<PrimOriginPlacement>("corner");
+  const [latticeVectors, setLatticeVectors] =
+    useState<PrimLatticeVectors>("origin");
+  const [unitLatticeVectors, setUnitLatticeVectors] =
+    useState<PrimLatticeVectors>("none");
+  const [masterGrid, setMasterGrid] = useState<PrimMasterGrid>("none");
+  const [backgroundGrid, setBackgroundGrid] = useState<PrimBackgroundGrid>("none");
+  const [backgroundGridCell, setBackgroundGridCell] =
+    useState<BackgroundGridCell>("axes");
+  const [backgroundGridChosen, setBackgroundGridChosen] = useState<number[][]>(
+    BACKGROUND_GRID_CHOSEN_DEFAULT,
+  );
+  const [backgroundGridVectors, setBackgroundGridVectors] =
+    useState<PrimLatticeVectors>("origin");
+  const [gridReset, setGridReset] = useState(0);
+  const [periodicImages, setPeriodicImages] =
+    useState<PrimPeriodicImages>("on");
+  const [markerScale, setMarkerScale] = useState<number>(1.0);
+  const [unhighlightedScale, setUnhighlightedScale] = useState<number>(
+    UNHIGHLIGHTED_SCALE_DEFAULT,
+  );
+  const [viewReset, setViewReset] = useState(0);
+  const [counts, setCounts] = useState<PrimDrawnCounts | null>(null);
+
+  const [axesOpen, setAxesOpen] = useState(false);
+  const [viewAxes, setViewAxes] = useState<ViewAxes | null>(null);
+  const orientationLink = useMemo(makeCameraOrientationLink, []);
+  const [viewStand] = useState<CameraStand | null>(null);
+  const [axesSettings, setAxesSettings] = useState<ProjectionAxesSettings>({});
+
+  const [snackbarOpen, setSnackbarOpen] = useState(false);
+  const [snackbarMessage, setSnackbarMessage] = useState("");
+  const [snackbarSeverity, setSnackbarSeverity] = useState<AlertColor>("success");
+
+  // Say something once, and let it go.
+  //
+  // For what a *different choice* would fix: a listing that would not load, a
+  // configuration named in a link that the enumeration does not have. A
+  // message that stays on the page after the reader has moved on is worse than
+  // no message -- it goes on describing a state the page has left, and there
+  // is nothing to press to dismiss it. What stays on the page instead is only
+  // what is still true of what is on screen: the prim failing to load, and the
+  // two "there is nothing here" notes below the bar, both of which are read
+  // off the current state and so clear themselves.
+  const notify = (message: string, severity: AlertColor) => {
+    setSnackbarMessage(message);
+    setSnackbarSeverity(severity);
+    setSnackbarOpen(true);
+  };
+
+  // -- Loading the project and its prim --
+
+  useEffect(() => {
+    let active = true;
+    fetchProjects().then((data) => {
+      if (active && data) {
+        setProjects(data.projects);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setSelectedProject(proj_id);
+  }, [proj_id]);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    fetchPrimGeometry(proj_id)
+      .then((data) => {
+        if (active) {
+          setGeometry(data);
+        }
+      })
+      .catch((e) => {
+        if (active) {
+          setGeometry(null);
+          setError(`Could not load the prim: ${e}`);
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [proj_id]);
+
+  // Which enumerations the project has. The same route the Bokeh page uses.
+  useEffect(() => {
+    let active = true;
+    // Everything below the project is the old project's until the new answers
+    // arrive. Cleared here rather than left to go stale: a project with no
+    // enumerations at all would otherwise keep showing the last one's.
+    setSupercells(null);
+    setSupercellName("");
+    setConfigurations(null);
+    setError("");
+    fetchProjectObjects(proj_id, "enum").then((data) => {
+      if (!active) {
+        return;
+      }
+      const ids = (data ?? []).map((item) => item.id);
+      setEnumIds(ids);
+      // An enumeration named in the URL, when it is one the project has --
+      // which is what makes a configuration linkable.
+      const asked = searchParams.get("enum_id");
+      const chosen = asked && ids.includes(asked) ? asked : (ids[0] ?? "");
+      setEnumId(chosen);
+      if (asked && chosen !== asked) {
+        notify(`No enumeration ${asked}; showing ${chosen || "none"}.`, "warning");
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [proj_id]);
+
+  // -- The enumeration's supercells --
+
+  useEffect(() => {
+    if (!enumId) {
+      setSupercells(null);
+      setSupercellName("");
+      return;
+    }
+    let active = true;
+    fetchEnumSupercells(proj_id, enumId, source)
+      .then((data) => {
+        if (!active) {
+          return;
+        }
+        setSupercells(data);
+        const names = data.supercells.map((s) => s.supercell_name);
+        const asked = searchParams.get("supercell_name");
+        setSupercellName(
+          asked && names.includes(asked) ? asked : (names[0] ?? ""),
+        );
+        setConfigIndex(0);
+      })
+      .catch(() => {
+        if (active) {
+          setSupercells(null);
+          setSupercellName("");
+          notify(`Could not load enumeration ${enumId}.`, "error");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [proj_id, enumId, source]);
+
+  // -- One supercell's configurations --
+  //
+  // The whole supercell at a time, occupations included, which is what makes
+  // stepping from one configuration to the next cost nothing: the request is
+  // per supercell and not per configuration. See `casm.vis.api.enum`.
+  useEffect(() => {
+    // Only ever ask for a supercell the *current* listing has -- and only
+    // while that listing is the current one.
+    //
+    // Both halves matter, and each was learned from a request that failed.
+    // `supercellName` outlives the listing it came from, so changing project
+    // or enumeration leaves the old one set until a new listing replaces it.
+    // And the listing itself outlives the selection: switching collection
+    // re-runs this effect immediately, while the supercells for the new
+    // collection are still on their way, so the old collection's listing is
+    // what is in hand and it happily vouches for a supercell the new one has
+    // never heard of. Both showed as a 422 the reader could do nothing with.
+    //
+    // The response echoes what it answers for, which is what makes this
+    // checkable rather than guessable.
+    const current =
+      supercells !== null &&
+      supercells.proj_id === proj_id &&
+      supercells.enum_id === enumId &&
+      supercells.source === source;
+    const known =
+      current &&
+      supercells.supercells.some((s) => s.supercell_name === supercellName);
+    if (!enumId || !supercellName || !known) {
+      setConfigurations(null);
+      return;
+    }
+    let active = true;
+    fetchEnumConfigurations(proj_id, enumId, supercellName, source)
+      .then((data) => {
+        if (!active) {
+          return;
+        }
+        setConfigurations(data);
+        const asked = searchParams.get("configuration_id");
+        const found =
+          asked === null
+            ? -1
+            : data.configurations.findIndex((c) => c.configuration_id === asked);
+        setConfigIndex(found >= 0 ? found : 0);
+      })
+      .catch(() => {
+        if (active) {
+          setConfigurations(null);
+          notify(
+            `Could not load the configurations of ${supercellName}.`,
+            "error",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [proj_id, enumId, supercellName, source, supercells]);
+
+  // Frame the camera again when the *cell* changes, and never when only the
+  // configuration does.
+  //
+  // This is the whole reason stepping is worth having: two configurations of
+  // one supercell are the same box with different occupants, and a camera that
+  // re-aimed between them would throw away the comparison being made. A
+  // different supercell is a different box -- often a very different one, since
+  // the listing runs from one cell to eight -- and leaving the camera where the
+  // last box wanted it puts the viewer inside the new one.
+  useEffect(() => {
+    setViewReset((n) => n + 1);
+  }, [supercellName, enumId, source, repeat]);
+
+  // The configuration on screen.
+  const configuration = useMemo(() => {
+    if (configurations === null || configurations.configurations.length === 0) {
+      return null;
+    }
+    const i = Math.min(
+      Math.max(configIndex, 0),
+      configurations.configurations.length - 1,
+    );
+    return configurations.configurations[i];
+  }, [configurations, configIndex]);
+
+  // -- The block drawn --
+
+  // `T_config`, the cell the configuration was enumerated in. It plays the
+  // part the prim viewer's typed `T` plays, and is fixed.
+  const configTransformation = useMemo<TransformationMatrix | null>(
+    () =>
+      configurations === null
+        ? null
+        : asTransformationMatrix(configurations.transformation_matrix_to_super),
+    [configurations],
+  );
+
+  // `T_config M`: the block on screen. The composition is in the order
+  // `summaryChain` composes it, which is the order these matrices are held in.
+  const drawnTransformation = useMemo<TransformationMatrix | null>(
+    () =>
+      configTransformation === null
+        ? null
+        : (multiply(configTransformation, repeat) as TransformationMatrix),
+    [configTransformation, repeat],
+  );
+
+  const placement = SITE_PLACEMENT_FOR_CELL_LINES[cellLines];
+
+  // The geometry of that block, from the prim routes -- unchanged, cached
+  // server-side by the matrix, and shared with the prim viewer.
+  const supercellDelayRef = useRef(0);
+  useEffect(() => {
+    if (drawnTransformation === null) {
+      setSupercell(null);
+      return;
+    }
+    if (transformationDeterminant(drawnTransformation) === 0) {
+      setSupercellError("A repetition with no volume names no block.");
+      return;
+    }
+    let active = true;
+    const delay = supercellDelayRef.current;
+    supercellDelayRef.current = SUPERCELL_DEBOUNCE_MS;
+    const timer = setTimeout(() => {
+      fetchSupercell(proj_id, drawnTransformation, placement)
+        .then((data) => {
+          if (active) {
+            setSupercell(data);
+            setSupercellError("");
+          }
+        })
+        .catch((e) => {
+          if (active) {
+            setSupercellError(String(e));
+          }
+        });
+    }, delay);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [proj_id, drawnTransformation, placement]);
+
+  // The configuration's own cell, for reading the occupation.
+  //
+  // Asked for separately from the block because the block can be a repetition
+  // of it, and the occupation belongs to this one. `within="cell"` always:
+  // what is wanted from it is the list of unit cells, which the placement does
+  // not change.
+  useEffect(() => {
+    if (configTransformation === null) {
+      setConfigCell(null);
+      return;
+    }
+    let active = true;
+    fetchSupercell(proj_id, configTransformation, "cell")
+      .then((data) => {
+        if (active) {
+          setConfigCell(data);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setConfigCell(null);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [proj_id, configTransformation]);
+
+  // -- What sits on the sites --
+
+  // Every occupant the prim allows, and what each is made of. Read off the
+  // prim's own JSON, which the browser already holds with the project list --
+  // see `primOccupants.ts`.
+  const occupants = useMemo(() => {
+    if (geometry === null) {
+      return {};
+    }
+    const primStr =
+      projects.find((p) => p.id === proj_id)?.prim_str ?? "";
+    return parsePrimOccupants(
+      primStr,
+      allOccupantNames(geometry.sites),
+      geometry.lattice_vectors,
+    );
+  }, [geometry, projects, proj_id]);
+
+  const atomParams = useMemo(
+    () =>
+      geometry === null
+        ? {}
+        : makeAtomDrawParams(
+            geometry.species,
+            occupants,
+            FALLBACK_COLOR,
+            FALLBACK_RADIUS_PM,
+          ),
+    [geometry, occupants],
+  );
+
+  // What the Highlighting section offers as a value, which depends on what is
+  // being highlighted by.
+  const highlightValues = useMemo(() => {
+    if (geometry === null) {
+      return [];
+    }
+    if (highlightKey === HIGHLIGHT_OCCUPANT) {
+      return allOccupantNames(geometry.sites);
+    }
+    if (highlightKey === HIGHLIGHT_CHEMICAL) {
+      const names: string[] = [];
+      for (const occupant of Object.values(occupants)) {
+        if (!names.includes(occupant.chemical_name)) {
+          names.push(occupant.chemical_name);
+        }
+      }
+      return names.sort();
+    }
+    const attribute = SITE_ATTRIBUTES.find((a) => a.key === highlightKey);
+    return attribute === undefined
+      ? []
+      : siteAttributeValues(geometry.sites, attribute);
+  }, [geometry, highlightKey, occupants]);
+
+  const highlight = useMemo<ConfigurationHighlight>(() => {
+    if (highlightKey === NO_HIGHLIGHT || highlightValue === "") {
+      return null;
+    }
+    if (highlightKey === HIGHLIGHT_OCCUPANT) {
+      return {kind: "occupant", value: highlightValue};
+    }
+    if (highlightKey === HIGHLIGHT_CHEMICAL) {
+      return {kind: "chemical", value: highlightValue};
+    }
+    const attribute: PrimSiteAttribute | undefined = SITE_ATTRIBUTES.find(
+      (a) => a.key === highlightKey,
+    );
+    return attribute === undefined
+      ? null
+      : {kind: "site", attribute, value: highlightValue};
+  }, [highlightKey, highlightValue]);
+
+  // The configuration, repeated over the block on screen.
+  //
+  // The occupation describes the configuration's own cell; the block is that
+  // cell repeated, so a site of the block takes the occupant of the cell it is
+  // an image of. `makeConfigurationDrawing` is given the block's own lattice
+  // points and matrix and does the wrapping, which is the same arithmetic a
+  // periodic image needs -- so a repetition needs no second code path.
+  const drawing = useMemo(() => {
+    if (
+      geometry === null ||
+      configuration === null ||
+      configCell === null ||
+      configTransformation === null
+    ) {
+      return null;
+    }
+    // The cell answered for must be the cell asked about.
+    //
+    // The block and the configuration's own cell are fetched by effects of
+    // their own, so between a change and its second answer they disagree --
+    // and a mismatch is not visible as an error, it is visible as sites that
+    // quietly draw nothing, because their lattice points wrap to a cell the
+    // stale answer does not have. The response echoes the matrix it answers,
+    // which is what makes that checkable.
+    const answered = configCell.transformation_matrix_to_super;
+    const matches = configTransformation.every((row, i) =>
+      row.every((x, j) => x === answered[i][j]),
+    );
+    if (!matches) {
+      return null;
+    }
+    // The occupation covers the configuration's cell. Over the block it
+    // repeats, which is exactly what wrapping a lattice point back into the
+    // configuration's own cell gives.
+    return makeConfigurationDrawing({
+      geometry,
+      occupants,
+      atomParams,
+      occupation: configuration.occupation,
+      configLatticePoints: configCell.lattice_points,
+      configTransformation,
+      showVacancies,
+      highlight,
+      fallbackColor: FALLBACK_COLOR,
+      fallbackRadius: FALLBACK_RADIUS_PM / 200.0,
+    });
+  }, [
+    geometry,
+    configuration,
+    configCell,
+    configTransformation,
+    occupants,
+    atomParams,
+    showVacancies,
+    highlight,
+  ]);
+
+  // What is actually handed to the view: the drawing when it is current, and
+  // the last current one while a new one is on its way.
+  //
+  // Without this the view falls back to drawing the prim's own default
+  // occupants for a frame or two whenever the cell changes -- an all-Mg
+  // picture of a configuration that is not all Mg, which is worse than a
+  // picture that is a moment behind.
+  const lastDrawing = useRef<ReturnType<typeof makeConfigurationDrawing> | null>(
+    null,
+  );
+  if (drawing !== null) {
+    lastDrawing.current = drawing;
+  } else if (configuration === null) {
+    // Held only across a change of cell, never across a change of *subject*.
+    // With no configuration to draw there is nothing for the last one to be a
+    // moment behind, and keeping it would leave the previous collection's
+    // atoms on screen under a note saying the current one is empty.
+    lastDrawing.current = null;
+  }
+  const shownDrawing = drawing ?? lastDrawing.current;
+
+  const ghosts = useMemo(() => {
+    if (periodicImages === "off" || supercell === null) {
+      return null;
+    }
+    const sublattices = supercell.ghost_sublattices ?? [];
+    const latticePoints = supercell.ghost_lattice_points ?? [];
+    return sublattices.length === 0 ? null : {sublattices, latticePoints};
+  }, [periodicImages, supercell]);
+
+  // U = P T_config, the configuration's own cell in Cartesian coordinates.
+  const unitCellVectors = useMemo(() => {
+    if (supercell === null) {
+      return undefined;
+    }
+    // S = U M, and the drawing was asked for as `T_config M`, so dividing the
+    // superlattice by the repetition gives the configuration's cell back --
+    // exact for the diagonal repetitions, which is what this divides.
+    const m = repeat[0][0];
+    const diagonal =
+      repeat[0][1] === 0 &&
+      repeat[0][2] === 0 &&
+      repeat[1][0] === 0 &&
+      repeat[1][2] === 0 &&
+      repeat[2][0] === 0 &&
+      repeat[2][1] === 0 &&
+      repeat[1][1] === m &&
+      repeat[2][2] === m;
+    if (!diagonal || m === 0) {
+      return undefined;
+    }
+    return supercell.superlattice_vectors.map((v) => v.map((x) => x / m));
+  }, [supercell, repeat]);
+
+  const axesMode = axesSettings.mode ?? "cart";
+  const axesLatticeVectors = useMemo(() => {
+    if (geometry === null) {
+      return null;
+    }
+    switch (VIEW_AXES_MODE_CELL[axesMode]) {
+      case "unit":
+        return unitCellVectors ?? null;
+      case "supercell":
+        return supercell?.superlattice_vectors ?? null;
+      default:
+        return geometry.lattice_vectors;
+    }
+  }, [geometry, axesMode, unitCellVectors, supercell]);
+
+  // -- The Summary block --
+  //
+  // The configuration's cell is the unit cell of the chain and the repetition
+  // is what takes it to the supercell, so `primSummary` reads this page with
+  // no changes: `P->U` is the matrix the configuration was enumerated in and
+  // `U->S` is the repetition. With no repetition the chain collapses and the
+  // block reads `PRIM`, `SUPER` and `P->S`, which is right -- the block on
+  // screen *is* the configuration's cell.
+  const summary = useMemo(
+    () =>
+      primSummary({
+        latticeVectors: geometry?.lattice_vectors ?? null,
+        primToUnit: configTransformation ?? IDENTITY,
+        unitToSuper: repeat,
+        // Naming the groups is the symmetry routes' answer and is not asked
+        // for here yet; the block falls back to saying nothing, which is what
+        // it does before those routes answer on the prim page too.
+        symmetry: null,
+      }),
+    [geometry, configTransformation, repeat],
+  );
+
+  // Whether the collection now chosen is simply not there.
+  //
+  // An enumeration is written with a `ConfigurationSet`, a list, or both, so a
+  // collection with nothing in it is an ordinary state and not a fault -- and
+  // the useful thing to say is *which* one is missing, because that sends the
+  // reader to the other option. Read off the listing rather than remembered,
+  // so choosing the collection that does exist clears it with no one having to
+  // dismiss anything.
+  const emptyCollection =
+    supercells !== null &&
+    supercells.proj_id === proj_id &&
+    supercells.enum_id === enumId &&
+    supercells.source === source &&
+    supercells.n_configurations === 0;
+
+  // -- Stepping through configurations --
+
+  const configCount = configurations?.configurations.length ?? 0;
+  const supercellIndex = useMemo(
+    () =>
+      supercells === null
+        ? -1
+        : supercells.supercells.findIndex(
+            (s) => s.supercell_name === supercellName,
+          ),
+    [supercells, supercellName],
+  );
+
+  // One step, rolling over into the next or previous supercell at the ends --
+  // the same walk the Bokeh view's `Iterate` buttons make, and the reason the
+  // configurations arrive a supercell at a time: within one, this costs
+  // nothing at all.
+  const step = (delta: number) => {
+    const next = configIndex + delta;
+    if (next >= 0 && next < configCount) {
+      setConfigIndex(next);
+      return;
+    }
+    if (supercells === null || supercellIndex < 0) {
+      return;
+    }
+    const nextSupercell = supercellIndex + delta;
+    if (nextSupercell < 0 || nextSupercell >= supercells.supercells.length) {
+      return;
+    }
+    setSupercellName(supercells.supercells[nextSupercell].supercell_name);
+    // Landing at the near end of the supercell stepped into, so that stepping
+    // back returns to where it came from. The listing has not arrived yet, so
+    // a step forward lands on 0 and a step back on the last, which the effect
+    // that loads it clamps.
+    setConfigIndex(delta > 0 ? 0 : Number.MAX_SAFE_INTEGER);
+  };
+
+  const atFirst =
+    configIndex <= 0 && (supercellIndex <= 0 || supercells === null);
+  const atLast =
+    configIndex >= configCount - 1 &&
+    (supercells === null || supercellIndex >= supercells.supercells.length - 1);
+
+  // -- Project switching --
+
+  const handleProjectChange = (event: SelectChangeEvent<string>) => {
+    const next = event.target.value;
+    setSelectedProject(next);
+    navigate(`/project/${next}/enum/react/vis`);
+  };
+
+  const projectSelectForm = useMemo(
+    () => (
+      <SelectForm
+        id={"projects"}
+        labelID={"projects-label"}
+        label={"Projects"}
+        value={selectedProject}
+        setValue={setSelectedProject}
+        items={projects.map((item: ProjectData) => ({value: item.id}))}
+        handleChange={handleProjectChange}
+      />
+    ),
+    [projects, selectedProject],
+  );
+
+  // -- Typing a repetition --
+
+  const setRepeatEntry = (row: number, column: number, value: number) => {
+    setRepeat((current) =>
+      current.map((r, i) =>
+        r.map((x, j) => (i === row && j === column ? value : x)),
+      ),
+    );
+  };
+
+  const setRepeatScalar = (n: number) => {
+    setRepeat([
+      [n, 0, 0],
+      [0, n, 0],
+      [0, 0, n],
+    ]);
+  };
+
+  // -- The rail --
+
+  const rail = (
+    <Box
+      sx={{
+        width: RAIL_WIDTH,
+        flexShrink: 0,
+        height: "100%",
+        overflowY: "auto",
+        backgroundColor: chrome.rail,
+        borderLeft: `1px solid ${chrome.railBorder}`,
+        paddingBottom: RAIL_SCROLL_PAST,
+      }}
+    >
+      <SummaryBlock summary={summary} />
+
+      <Box
+        component="span"
+        sx={{
+          display: "block",
+          fontSize: EYEBROW_FONT_SIZE,
+          letterSpacing: EYEBROW_LETTER_SPACING,
+          color: chrome.value,
+          padding: "16px 16px 10px",
+        }}
+      >
+        SETTINGS
+      </Box>
+      <Box sx={{borderTop: `1px solid ${chrome.railBorder}`}} />
+
+      <SettingsPanel
+        title="Highlighting"
+        value={
+          highlightKey === NO_HIGHLIGHT || highlightValue === ""
+            ? null
+            : `${HIGHLIGHT_LABELS[highlightKey] ?? highlightKey} ${highlightValue}`
+        }
+      >
+        <Box sx={{display: "flex", gap: 2, flexDirection: "column"}}>
+          <FormControl sx={{width: SELECT_WIDTH}} size="small" disabled={!geometry}>
+            <InputLabel id="enum-highlight-label">Highlight</InputLabel>
+            <Select
+              labelId="enum-highlight-label"
+              label="Highlight"
+              value={highlightKey}
+              onChange={(event: SelectChangeEvent<string>) => {
+                setHighlightKey(event.target.value);
+                setHighlightValue("");
+              }}
+            >
+              <MenuItem value={NO_HIGHLIGHT}>(None)</MenuItem>
+              {/* What a configuration adds, first: which occupant is on a
+                  site is the question this view is opened to ask. */}
+              <MenuItem value={HIGHLIGHT_OCCUPANT}>
+                {HIGHLIGHT_LABELS[HIGHLIGHT_OCCUPANT]}
+              </MenuItem>
+              <MenuItem value={HIGHLIGHT_CHEMICAL}>
+                {HIGHLIGHT_LABELS[HIGHLIGHT_CHEMICAL]}
+              </MenuItem>
+              {SITE_ATTRIBUTES.map((attribute) => (
+                <MenuItem key={attribute.key} value={attribute.key}>
+                  {attribute.label}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <FormControl
+            sx={{width: SELECT_WIDTH}}
+            size="small"
+            disabled={highlightKey === NO_HIGHLIGHT}
+          >
+            <InputLabel id="enum-highlight-value-label">Value</InputLabel>
+            <Select
+              labelId="enum-highlight-value-label"
+              label="Value"
+              value={highlightValues.includes(highlightValue) ? highlightValue : ""}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setHighlightValue(event.target.value)
+              }
+            >
+              {highlightValues.map((value) => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </Box>
+      </SettingsPanel>
+
+      <SettingsPanel title="Markers" value={markersValue(markerScale)}>
+        <Box sx={{display: "flex", gap: 4, flexWrap: "wrap"}}>
+          <Box sx={{width: 220}}>
+            <Typography variant="caption" color="text.secondary">
+              Site size
+            </Typography>
+            <Slider
+              size="small"
+              value={markerScale}
+              min={MARKER_SCALE_MIN}
+              max={MARKER_SCALE_MAX}
+              step={0.05}
+              marks={[{value: 1.0, label: "1x"}]}
+              valueLabelDisplay="auto"
+              onChange={(_e, value) => setMarkerScale(value as number)}
+            />
+          </Box>
+          <Box sx={{width: 220}}>
+            <Typography variant="caption" color="text.secondary">
+              Unhighlighted size
+            </Typography>
+            <Slider
+              size="small"
+              value={unhighlightedScale}
+              min={UNHIGHLIGHTED_SCALE_MIN}
+              max={UNHIGHLIGHTED_SCALE_MAX}
+              step={0.05}
+              marks={[{value: UNHIGHLIGHTED_SCALE_MAX, label: "same"}]}
+              valueLabelDisplay="auto"
+              disabled={highlight === null}
+              onChange={(_e, value) => setUnhighlightedScale(value as number)}
+            />
+          </Box>
+        </Box>
+      </SettingsPanel>
+
+      {/* Occupants, which the prim viewer has no section for: it draws every
+          site as its first allowed occupant, and nothing about that is a
+          choice. A configuration puts real occupants on the sites, and one of
+          them is worth deciding about -- a vacancy is a site with nothing on
+          it, and drawing a sphere for nothing hides the ordering that is being
+          looked at. */}
+      <SettingsPanel
+        title="Occupants"
+        value={showVacancies ? null : "vacancies hidden"}
+      >
+        <FormControlLabel
+          control={
+            <Switch
+              size="small"
+              checked={showVacancies}
+              onChange={(event) => setShowVacancies(event.target.checked)}
+            />
+          }
+          label={
+            <Typography variant="body2">
+              Draw vacancies
+            </Typography>
+          }
+        />
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{display: "block", marginTop: 1}}
+        >
+          A vacancy is drawn as a marker of its own, as the Bokeh view draws
+          it. Hidden, its site is left empty and the count above the drawing
+          falls by as many.
+        </Typography>
+      </SettingsPanel>
+
+      {/* The Supercell section of the prim viewer sets the cell. Here the cell
+          is the configuration's own and is not a setting at all: what this
+          sets is how many of it to draw. The matrix it multiplies is shown
+          above, held, so the two can be read against each other -- and the
+          product of them is what the Summary block's `P->S` carries. */}
+      <SettingsPanel
+        title="Repetition"
+        value={
+          repeat[0][0] === 1 &&
+          repeat[1][1] === 1 &&
+          repeat[2][2] === 1 &&
+          repeatMode === "xn"
+            ? null
+            : `${Math.abs(Math.round(determinantOf(repeat)))} cells`
+        }
+      >
+        <Box sx={{display: "flex", flexDirection: "column", gap: 2}}>
+          <Typography variant="caption" color="text.secondary">
+            The configuration is enumerated in the cell above; this repeats it.
+          </Typography>
+
+          <Box sx={{display: "flex", gap: 0.5}}>
+            {REPEAT_MODE_CAPS.map((cap, index) => (
+              <Box
+                key={cap.key}
+                component="button"
+                type="button"
+                aria-pressed={repeatMode === cap.key}
+                onClick={() => {
+                  setRepeatMode(cap.key);
+                  if (cap.key === "xn") {
+                    setRepeatScalar(repeat[0][0]);
+                  }
+                }}
+                sx={{
+                  fontFamily: "inherit",
+                  fontSize: CAP_FONT_SIZE,
+                  letterSpacing: CAP_LETTER_SPACING,
+                  padding: "6px 10px",
+                  cursor: "pointer",
+                  border: `1px solid ${chrome.capBorder}`,
+                  borderRadius: `${CAP_RADIUS}px`,
+                  marginLeft: index === 0 ? 0 : "-1px",
+                  backgroundColor:
+                    repeatMode === cap.key ? chrome.segmentOn : "transparent",
+                  color: repeatMode === cap.key ? "primary.main" : chrome.capInk,
+                  fontWeight: repeatMode === cap.key ? TITLE_WEIGHT : 400,
+                }}
+              >
+                {cap.label}
+              </Box>
+            ))}
+          </Box>
+
+          {repeatMode === "xn" ? (
+            <TextField
+              size="small"
+              type="number"
+              label="Repeat"
+              sx={{width: ENTRY_WIDTH + 60}}
+              value={repeat[0][0]}
+              onChange={(event) => {
+                const n = Number(event.target.value);
+                if (Number.isFinite(n)) {
+                  setRepeatScalar(Math.max(1, Math.round(n)));
+                }
+              }}
+            />
+          ) : (
+            <Box sx={{display: "flex", flexDirection: "column", gap: 1}}>
+              {[0, 1, 2].map((row) => (
+                <Box key={row} sx={{display: "flex", gap: 1}}>
+                  {[0, 1, 2].map((column) => (
+                    <TextField
+                      key={column}
+                      size="small"
+                      type="number"
+                      sx={{width: ENTRY_WIDTH}}
+                      disabled={repeatMode === "diag" && row !== column}
+                      value={repeat[row][column]}
+                      onChange={(event) => {
+                        const n = Number(event.target.value);
+                        if (Number.isFinite(n)) {
+                          setRepeatEntry(row, column, Math.round(n));
+                        }
+                      }}
+                    />
+                  ))}
+                </Box>
+              ))}
+            </Box>
+          )}
+
+          {supercellError && (
+            <Alert severity="warning" sx={{marginTop: 1}}>
+              {supercellError}
+            </Alert>
+          )}
+        </Box>
+      </SettingsPanel>
+
+      <SettingsPanel title="View options" value={viewOptionsValue(cellLines)}>
+        <Box sx={{display: "flex", flexDirection: "column", gap: 2}}>
+          <FormControl size="small" fullWidth={true}>
+            <InputLabel id="enum-cell-lines-label">Cells outlined</InputLabel>
+            <Select
+              labelId="enum-cell-lines-label"
+              label="Cells outlined"
+              value={cellLines}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setCellLines(event.target.value as PrimCellLines)
+              }
+            >
+              {(Object.keys(CELL_LINES_LABELS) as PrimCellLines[]).map((key) => (
+                <MenuItem key={key} value={key}>
+                  {CELL_LINES_LABELS[key]}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" fullWidth={true}>
+            <InputLabel id="enum-origin-label">Origin</InputLabel>
+            <Select
+              labelId="enum-origin-label"
+              label="Origin"
+              value={originPlacement}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setOriginPlacement(event.target.value as PrimOriginPlacement)
+              }
+            >
+              {(
+                Object.keys(ORIGIN_PLACEMENT_LABELS) as PrimOriginPlacement[]
+              ).map((key) => (
+                <MenuItem key={key} value={key}>
+                  {ORIGIN_PLACEMENT_LABELS[key]}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" fullWidth={true}>
+            <InputLabel id="enum-images-label">Periodic images</InputLabel>
+            <Select
+              labelId="enum-images-label"
+              label="Periodic images"
+              value={periodicImages}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setPeriodicImages(event.target.value as PrimPeriodicImages)
+              }
+            >
+              {(Object.keys(PERIODIC_IMAGES_LABELS) as PrimPeriodicImages[]).map(
+                (key) => (
+                  <MenuItem key={key} value={key}>
+                    {PERIODIC_IMAGES_LABELS[key]}
+                  </MenuItem>
+                ),
+              )}
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" fullWidth={true}>
+            <InputLabel id="enum-lattice-vectors-label">
+              Primitive lattice vectors
+            </InputLabel>
+            <Select
+              labelId="enum-lattice-vectors-label"
+              label="Primitive lattice vectors"
+              value={latticeVectors}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setLatticeVectors(event.target.value as PrimLatticeVectors)
+              }
+            >
+              {(Object.keys(LATTICE_VECTORS_LABELS) as PrimLatticeVectors[]).map(
+                (key) => (
+                  <MenuItem key={key} value={key}>
+                    {LATTICE_VECTORS_LABELS[key]}
+                  </MenuItem>
+                ),
+              )}
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" fullWidth={true}>
+            <InputLabel id="enum-unit-vectors-label">
+              Configuration cell vectors
+            </InputLabel>
+            <Select
+              labelId="enum-unit-vectors-label"
+              label="Configuration cell vectors"
+              value={unitLatticeVectors}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setUnitLatticeVectors(event.target.value as PrimLatticeVectors)
+              }
+            >
+              {(Object.keys(LATTICE_VECTORS_LABELS) as PrimLatticeVectors[]).map(
+                (key) => (
+                  <MenuItem key={key} value={key}>
+                    {LATTICE_VECTORS_LABELS[key]}
+                  </MenuItem>
+                ),
+              )}
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" fullWidth={true}>
+            <InputLabel id="enum-master-grid-label">Reference lattice</InputLabel>
+            <Select
+              labelId="enum-master-grid-label"
+              label="Reference lattice"
+              value={masterGrid}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setMasterGrid(event.target.value as PrimMasterGrid)
+              }
+            >
+              {(Object.keys(MASTER_GRID_LABELS) as PrimMasterGrid[]).map((key) => (
+                <MenuItem key={key} value={key}>
+                  {MASTER_GRID_LABELS[key]}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </Box>
+      </SettingsPanel>
+
+      <SettingsPanel
+        title="Background grid"
+        value={backgroundGridValue(backgroundGrid)}
+      >
+        <Box sx={{display: "flex", flexDirection: "column", gap: 2}}>
+          <FormControl size="small" fullWidth={true}>
+            <InputLabel id="enum-background-grid-label">Lattice</InputLabel>
+            <Select
+              labelId="enum-background-grid-label"
+              label="Lattice"
+              value={backgroundGrid}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setBackgroundGrid(event.target.value as PrimBackgroundGrid)
+              }
+            >
+              {(Object.keys(BACKGROUND_GRID_LABELS) as PrimBackgroundGrid[]).map(
+                (key) => (
+                  <MenuItem key={key} value={key}>
+                    {BACKGROUND_GRID_LABELS[key]}
+                  </MenuItem>
+                ),
+              )}
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" fullWidth={true}>
+            <InputLabel id="enum-background-cell-label">Grid cell</InputLabel>
+            <Select
+              labelId="enum-background-cell-label"
+              label="Grid cell"
+              value={backgroundGridCell}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setBackgroundGridCell(event.target.value as BackgroundGridCell)
+              }
+            >
+              {(
+                Object.keys(BACKGROUND_GRID_CELL_LABELS) as BackgroundGridCell[]
+              ).map((key) => (
+                <MenuItem key={key} value={key}>
+                  {BACKGROUND_GRID_CELL_LABELS[key]}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" fullWidth={true}>
+            <InputLabel id="enum-background-vectors-label">
+              Grid vectors
+            </InputLabel>
+            <Select
+              labelId="enum-background-vectors-label"
+              label="Grid vectors"
+              value={backgroundGridVectors}
+              onChange={(event: SelectChangeEvent<string>) =>
+                setBackgroundGridVectors(event.target.value as PrimLatticeVectors)
+              }
+            >
+              {(
+                Object.keys(BACKGROUND_VECTORS_LABELS) as PrimLatticeVectors[]
+              ).map((key) => (
+                <MenuItem key={key} value={key}>
+                  {BACKGROUND_VECTORS_LABELS[key]}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          {backgroundGridCell === "chosen" && (
+            <Box sx={{display: "flex", flexDirection: "column", gap: 1}}>
+              {[0, 1].map((row) => (
+                <Box key={row} sx={{display: "flex", gap: 1}}>
+                  {[0, 1, 2].map((column) => (
+                    <TextField
+                      key={column}
+                      size="small"
+                      type="number"
+                      sx={{width: 72}}
+                      value={backgroundGridChosen[row][column]}
+                      onChange={(event) => {
+                        const n = Number(event.target.value);
+                        if (!Number.isFinite(n)) {
+                          return;
+                        }
+                        setBackgroundGridChosen((current) =>
+                          current.map((r, i) =>
+                            r.map((x, j) =>
+                              i === row && j === column ? Math.round(n) : x,
+                            ),
+                          ),
+                        );
+                      }}
+                    />
+                  ))}
+                </Box>
+              ))}
+            </Box>
+          )}
+
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() => setGridReset((n) => n + 1)}
+          >
+            Reset grid
+          </Button>
+        </Box>
+      </SettingsPanel>
+
+      <SettingsPanel
+        title="Projection axes"
+        value={
+          <ProjectionAxesValue
+            link={orientationLink}
+            mode={axesMode}
+            maxIndex={axesSettings.max_index ?? MAX_INDEX_DEFAULT}
+            latticeVectors={axesLatticeVectors}
+          />
+        }
+        onExpandedChange={setAxesOpen}
+      >
+        <ProjectionAxesControl
+          geometry={geometry}
+          unitCellVectors={unitCellVectors}
+          superlatticeVectors={supercell?.superlattice_vectors}
+          visible={axesOpen}
+          link={orientationLink}
+          onApply={setViewAxes}
+          onSettingsChange={setAxesSettings}
+        />
+      </SettingsPanel>
+    </Box>
+  );
+
+  // -- The bar above the drawing --
+
+  const capSx = {
+    fontFamily: "inherit",
+    fontSize: CAP_FONT_SIZE,
+    letterSpacing: CAP_LETTER_SPACING,
+    lineHeight: 1,
+    padding: "8px 11px",
+    color: chrome.capInk,
+    backgroundColor: "transparent",
+    border: `1px solid ${chrome.capBorder}`,
+    borderRadius: `${CAP_RADIUS}px`,
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+    "&:hover": {backgroundColor: chrome.capHover},
+  };
+
+  const chipSx = {
+    display: "inline-block",
+    fontSize: CAP_FONT_SIZE,
+    lineHeight: 1,
+    padding: "7px 9px",
+    color: chrome.capInk,
+    border: `1px solid ${chrome.capBorder}`,
+    borderRadius: `${CAP_RADIUS}px`,
+    whiteSpace: "nowrap",
+  };
+
+  const highlightChipSx = {
+    ...chipSx,
+    color: chrome.highlightChipInk,
+    backgroundColor: chrome.highlightChipGround,
+    border: `1px solid ${chrome.highlightChipBorder}`,
+  };
+
+  const projectionToggle = (
+    <Box
+      sx={{
+        display: "flex",
+        border: `1px solid ${chrome.capBorder}`,
+        borderRadius: `${CAP_RADIUS}px`,
+        overflow: "hidden",
+      }}
+    >
+      {PROJECTION_CAPS.map((cap, index) => (
+        <Box
+          key={cap.key}
+          component="button"
+          type="button"
+          aria-pressed={projection === cap.key}
+          onClick={() => setProjection(cap.key)}
+          sx={{
+            ...capSx,
+            border: "none",
+            borderRadius: 0,
+            borderLeft: index === 0 ? "none" : `1px solid ${chrome.capBorder}`,
+            backgroundColor:
+              projection === cap.key ? chrome.segmentOn : "transparent",
+            color: projection === cap.key ? "primary.main" : chrome.capInk,
+            fontWeight: projection === cap.key ? TITLE_WEIGHT : 400,
+            "&:hover": {
+              backgroundColor:
+                projection === cap.key ? chrome.segmentOn : chrome.capHover,
+            },
+          }}
+        >
+          {cap.label}
+        </Box>
+      ))}
+    </Box>
+  );
+
+  const chips = counts === null ? [] : primViewChips(counts);
+
+  const header = (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "flex-end",
+        flexWrap: "wrap",
+        gap: 1.25,
+        marginBottom: 1.25,
+      }}
+    >
+      <Box sx={{minWidth: 0, marginRight: 0.5}}>
+        <Box
+          component="span"
+          sx={{
+            display: "block",
+            fontSize: EYEBROW_FONT_SIZE,
+            letterSpacing: EYEBROW_LETTER_SPACING,
+            color: chrome.value,
+            marginBottom: "3px",
+          }}
+        >
+          CONFIGURATION
+        </Box>
+        {/* The configuration's full name, which is the supercell and the id
+            joined -- the name it has in the enumeration, in a file, and in a
+            query, so it is the one thing on the bar worth copying. */}
+        <Box
+          component="span"
+          sx={{
+            display: "block",
+            fontSize: TITLE_FONT_SIZE,
+            fontWeight: TITLE_WEIGHT,
+            lineHeight: 1.1,
+          }}
+        >
+          {configuration === null
+            ? "—"
+            : configurationName(supercellName, configuration.configuration_id)}
+        </Box>
+      </Box>
+
+      <Box sx={{flex: 1}} />
+
+      {chips.map((chip, index) => (
+        <Tooltip key={chip} title={CHIP_HOVER}>
+          <Box sx={index === 1 ? highlightChipSx : chipSx}>{chip}</Box>
+        </Tooltip>
+      ))}
+
+      <Box
+        component="button"
+        type="button"
+        sx={capSx}
+        onClick={() => setViewReset((n) => n + 1)}
+      >
+        RESET VIEW
+      </Box>
+
+      {projectionToggle}
+    </Box>
+  );
+
+  // What is being looked at, and the walk through it. Above the drawing rather
+  // than in the rail: choosing a configuration is not a setting of the view,
+  // it is what the view is *of* -- and stepping is done while watching the
+  // drawing, which is the same argument that put `PERSP | ORTHO` in the bar.
+  const navigation = (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 1.5,
+        flexWrap: "wrap",
+        marginBottom: 1.25,
+      }}
+    >
+      <FormControl size="small" sx={{minWidth: 150}}>
+        <InputLabel id="enum-id-label">Enumeration</InputLabel>
+        <Select
+          labelId="enum-id-label"
+          label="Enumeration"
+          value={enumIds.includes(enumId) ? enumId : ""}
+          onChange={(event: SelectChangeEvent<string>) =>
+            setEnumId(event.target.value)
+          }
+        >
+          {enumIds.map((id) => (
+            <MenuItem key={id} value={id}>
+              {id}
+            </MenuItem>
+          ))}
+        </Select>
+      </FormControl>
+
+      <FormControl size="small" sx={{minWidth: 170}}>
+        <InputLabel id="enum-source-label">Collection</InputLabel>
+        <Select
+          labelId="enum-source-label"
+          label="Collection"
+          value={source}
+          onChange={(event: SelectChangeEvent<string>) =>
+            setSource(event.target.value as EnumSource)
+          }
+        >
+          {(Object.keys(ENUM_SOURCE_LABELS) as EnumSource[]).map((key) => (
+            <MenuItem key={key} value={key}>
+              {ENUM_SOURCE_LABELS[key]}
+            </MenuItem>
+          ))}
+        </Select>
+      </FormControl>
+
+      <FormControl size="small" sx={{minWidth: 260}}>
+        <InputLabel id="enum-supercell-label">Supercell</InputLabel>
+        <Select
+          labelId="enum-supercell-label"
+          label="Supercell"
+          value={supercellName}
+          onChange={(event: SelectChangeEvent<string>) => {
+            setSupercellName(event.target.value);
+            setConfigIndex(0);
+          }}
+        >
+          {(supercells?.supercells ?? []).map((s) => (
+            <MenuItem key={s.supercell_name} value={s.supercell_name}>
+              {supercellLabel(s.supercell_name, s.n_configurations)}
+            </MenuItem>
+          ))}
+        </Select>
+      </FormControl>
+
+      <FormControl size="small" sx={{minWidth: 120}}>
+        <InputLabel id="enum-config-label">Configuration</InputLabel>
+        <Select
+          labelId="enum-config-label"
+          label="Configuration"
+          value={configuration?.configuration_id ?? ""}
+          onChange={(event: SelectChangeEvent<string>) => {
+            const i = (configurations?.configurations ?? []).findIndex(
+              (c) => c.configuration_id === event.target.value,
+            );
+            if (i >= 0) {
+              setConfigIndex(i);
+            }
+          }}
+        >
+          {(configurations?.configurations ?? []).map((c) => (
+            <MenuItem key={c.configuration_id} value={c.configuration_id}>
+              {c.configuration_id}
+            </MenuItem>
+          ))}
+        </Select>
+      </FormControl>
+
+      {/* The walk. Within a supercell it costs no request at all -- the
+          occupations are already here -- and at the ends it rolls over into
+          the next supercell, which costs one. */}
+      <Box sx={{display: "flex", alignItems: "center"}}>
+        <Tooltip title="Previous configuration">
+          <span>
+            <IconButton size="small" onClick={() => step(-1)} disabled={atFirst}>
+              <NavigateBeforeIcon fontSize="small" />
+            </IconButton>
+          </span>
+        </Tooltip>
+        <Tooltip title="Next configuration">
+          <span>
+            <IconButton size="small" onClick={() => step(1)} disabled={atLast}>
+              <NavigateNextIcon fontSize="small" />
+            </IconButton>
+          </span>
+        </Tooltip>
+      </Box>
+
+      <Typography variant="caption" color="text.secondary">
+        {configCount === 0
+          ? "no configurations"
+          : `${configIndex + 1} of ${configCount}` +
+            (configurations !== null && configurations.total > configCount
+              ? ` (of ${configurations.total}; listing paged)`
+              : "")}
+      </Typography>
+    </Box>
+  );
+
+  const main = (
+    <Box sx={{display: "flex", height: "100vh", overflow: "hidden"}}>
+      <Box sx={{flex: 1, minWidth: 0, overflowY: "auto", padding: 2}}>
+        {error && (
+          <Alert severity="error" sx={{marginBottom: 2}}>
+            {error}
+          </Alert>
+        )}
+        {loading && (
+          <Typography variant="body2" sx={{marginBottom: 1}}>
+            Loading…
+          </Typography>
+        )}
+
+        {header}
+        {navigation}
+
+        {/* A project with no enumerations is an ordinary state and not a
+            fault: most of the projects registered here have none. Said
+            plainly, once the listing has actually answered -- `enumIds` is
+            empty before it does, and a message that flashed on every load
+            would be worse than none. */}
+        {enumIds.length === 0 && !loading && geometry !== null && (
+          <Alert severity="info" sx={{marginBottom: 2}}>
+            {`Project ${proj_id} has no enumerations. Enumerate configurations
+              with casm.project to see them here.`}
+          </Alert>
+        )}
+
+        {/* The chosen collection is empty. Names the collection and the
+            enumeration, since between them they are the choice to change. */}
+        {enumIds.length > 0 && emptyCollection && (
+          <Alert severity="info" sx={{marginBottom: 2}}>
+            {`No ${ENUM_SOURCE_PHRASES[source]} exists for ${enumId}.`}
+          </Alert>
+        )}
+
+        <PrimStructureView
+          geometry={geometry}
+          // Nothing at all when there is no configuration: the fallback of a
+          // single cell would draw the prim's own default occupants, which is
+          // a picture of something the page is not showing.
+          latticePoints={
+            configuration === null ? [] : (supercell?.lattice_points ?? [[0, 0, 0]])
+          }
+          siteLatticePoints={supercell?.site_lattice_points ?? null}
+          ghosts={ghosts}
+          superlatticeVectors={supercell?.superlattice_vectors}
+          unitCellVectors={unitCellVectors}
+          unitCellRepeats={repeat[0][0]}
+          unitLatticeVectors={unitLatticeVectors}
+          cellLines={cellLines}
+          masterGrid={masterGrid}
+          backgroundGrid={backgroundGrid}
+          backgroundGridCell={backgroundGridCell}
+          backgroundGridChosen={backgroundGridChosen}
+          backgroundGridVectors={backgroundGridVectors}
+          gridReset={gridReset}
+          viewReset={viewReset}
+          onCounts={setCounts}
+          latticeVectors={latticeVectors}
+          siteExpansion={shownDrawing?.expansion ?? null}
+          drawTable={shownDrawing?.table ?? null}
+          highlighting={highlight !== null}
+          projection={projection}
+          markerScale={markerScale}
+          unhighlightedScale={unhighlightedScale}
+          height={620}
+          gutter={0}
+          viewAxes={viewAxes}
+          viewStand={viewStand}
+          orientationLink={orientationLink}
+        />
+
+        <Typography
+          variant="body2"
+          sx={{marginTop: 2, fontStyle: "italic", color: "text.secondary"}}
+        >
+          {VIEW_CAPTION}
+        </Typography>
+      </Box>
+
+      {rail}
+    </Box>
+  );
+
+  return (
+    <div id={"project-enum-vis-react-page"}>
+      <CenteredProjectLayout
+        appbar={
+          <ProjectAppBar
+            toolbar_height={toolbar_height}
+            selectFormOne={projectSelectForm}
+          />
+        }
+        sidebar={
+          <ProjectSidebar
+            toolbarHeight={toolbar_height}
+            current_page={"Enumerations (react)"}
+            project_id={proj_id}
+          />
+        }
+        toolbar_height={toolbar_height}
+      >
+        {main}
+      </CenteredProjectLayout>
+      <Snackbar
+        open={snackbarOpen}
+        autoHideDuration={6000}
+        onClose={() => setSnackbarOpen(false)}
+      >
+        <Alert
+          onClose={() => setSnackbarOpen(false)}
+          severity={snackbarSeverity}
+          sx={{width: "100%"}}
+        >
+          {snackbarMessage}
+        </Alert>
+      </Snackbar>
+    </div>
+  );
+}
+
+// The determinant of the repetition, which is how many configuration cells the
+// block holds.
+function determinantOf(m: number[][]): number {
+  return (
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+    m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+    m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+  );
+}
+
+export default function ProjectEnumVisReactPage() {
+  return (
+    <ProjectProvider>
+      <ProjectEnumVisReactPageImpl />
+    </ProjectProvider>
+  );
+}
