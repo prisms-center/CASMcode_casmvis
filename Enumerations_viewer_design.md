@@ -65,12 +65,30 @@ silent.
 
 The rail holds settings — things about how the view draws. Which configuration
 is on screen is not a setting; it is what the view is *of*. It sits in a row
-under the bar: the enumeration, the source, the supercell (for a set), the
-page, the configuration, and the stepper beside them.
+under the bar: the supercell (for a set), the page, the configuration, and the
+stepper beside them.
 
-The control choosing between the two collections is labelled **Source** — it
-picks which of the enumeration's collections the view reads, and the collections
-name themselves in its options.
+**The enumeration and the source are not among them.** They answer a different
+question — *what* is being looked at, rather than *which one of it* — and they
+are chosen once and then left alone, where the controls beside the drawing are
+worked constantly. So they sit in the app bar with the project select, which is
+the same kind of thing, and which is where this app's own Bokeh enumerations
+page already puts them.
+
+The alternatives were a second row of controls, which costs the view height
+permanently and splits Supercell/Page/Configuration apart; smaller type, which
+shrinks the most-used controls to make room for the least; and a rail section,
+which the rail's own rule forbids — the rail holds settings, and which
+enumeration is on screen is no more a setting than which configuration is.
+
+The cost is real and worth stating: the app bar is edge-revealed chrome, so
+those two are tucked away until the pointer is brought to the top of the window.
+That is the right trade for a control set once a session, and the wrong one for
+a control pressed every few seconds — which is exactly the line the split
+follows.
+
+The select is labelled **Source**: it picks which of the enumeration's
+collections the view reads, and the collections name themselves in its options.
 
 The same argument that put `PERSP | ORTHO` in the bar puts the stepper there:
 it is pressed repeatedly while watching the drawing.

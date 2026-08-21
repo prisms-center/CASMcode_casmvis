@@ -1044,6 +1044,58 @@ function ProjectEnumVisReactPageImpl() {
     [projects, selectedProject],
   );
 
+  // The enumeration and the source sit in the app bar, beside the project.
+  //
+  // All three answer the same question -- *what* is being looked at -- and all
+  // three are chosen once and then left alone. Which configuration is on
+  // screen is the same kind of question but not the same kind of answer: it is
+  // changed constantly, while watching the drawing, so it stays in the row
+  // under the bar with the stepper.
+  //
+  // This is also where the Bokeh enumerations page puts them, and it costs the
+  // view no height, which a second row of controls would.
+  const enumSelectForm = useMemo(
+    () => (
+      <SelectForm
+        id={"enumerations"}
+        labelID={"enumerations-label"}
+        label={"Enumeration"}
+        value={enumIds.includes(enumId) ? enumId : ""}
+        setValue={setEnumId}
+        items={enumIds.map((id) => ({value: id}))}
+        handleChange={() => {}}
+      />
+    ),
+    [enumIds, enumId],
+  );
+
+  // Not a `SelectForm`: that shows an option's value as its own label, and
+  // these two are "set" and "list" underneath. Given the same shape by hand so
+  // the three read as one row.
+  const sourceSelectForm = useMemo(
+    () => (
+      <FormControl sx={{m: 1, minWidth: 120, maxWidth: 300}}>
+        <InputLabel id="enum-source-label">Source</InputLabel>
+        <Select
+          labelId="enum-source-label"
+          id="enum-source"
+          label="Source"
+          value={source}
+          onChange={(event: SelectChangeEvent<string>) =>
+            setSource(event.target.value as EnumSource)
+          }
+        >
+          {(Object.keys(ENUM_SOURCE_LABELS) as EnumSource[]).map((key) => (
+            <MenuItem key={key} value={key}>
+              {ENUM_SOURCE_LABELS[key]}
+            </MenuItem>
+          ))}
+        </Select>
+      </FormControl>
+    ),
+    [source],
+  );
+
   // -- Typing a repetition --
 
   const setRepeatEntry = (row: number, column: number, value: number) => {
@@ -1663,7 +1715,11 @@ function ProjectEnumVisReactPageImpl() {
         alignItems: "flex-end",
         flexWrap: "wrap",
         gap: 1.25,
-        marginBottom: 1.25,
+        // Enough to read as a rule between two different things: above it the
+        // configuration's name and what acts on the whole view, below it the
+        // controls that choose which configuration. At 10px they read as one
+        // crowded block.
+        marginBottom: 2.5,
       }}
     >
       <Box sx={{minWidth: 0, marginRight: 0.5}}>
@@ -1735,42 +1791,6 @@ function ProjectEnumVisReactPageImpl() {
         marginBottom: 1.25,
       }}
     >
-      <FormControl size="small" sx={{minWidth: 150}}>
-        <InputLabel id="enum-id-label">Enumeration</InputLabel>
-        <Select
-          labelId="enum-id-label"
-          label="Enumeration"
-          value={enumIds.includes(enumId) ? enumId : ""}
-          onChange={(event: SelectChangeEvent<string>) =>
-            setEnumId(event.target.value)
-          }
-        >
-          {enumIds.map((id) => (
-            <MenuItem key={id} value={id}>
-              {id}
-            </MenuItem>
-          ))}
-        </Select>
-      </FormControl>
-
-      <FormControl size="small" sx={{minWidth: 170}}>
-        <InputLabel id="enum-source-label">Source</InputLabel>
-        <Select
-          labelId="enum-source-label"
-          label="Source"
-          value={source}
-          onChange={(event: SelectChangeEvent<string>) =>
-            setSource(event.target.value as EnumSource)
-          }
-        >
-          {(Object.keys(ENUM_SOURCE_LABELS) as EnumSource[]).map((key) => (
-            <MenuItem key={key} value={key}>
-              {ENUM_SOURCE_LABELS[key]}
-            </MenuItem>
-          ))}
-        </Select>
-      </FormControl>
-
       {/* A set is read supercell by supercell, so it is chosen first. A list
           has no such handle -- it is one sequence, and the supercell a row
           happens to be in changes down it -- so the select is simply not
@@ -1823,7 +1843,7 @@ function ProjectEnumVisReactPageImpl() {
         </Select>
       </FormControl>
 
-      <FormControl size="small" sx={{minWidth: 130}} disabled={configTotal === 0}>
+      <FormControl size="small" sx={{minWidth: 152}} disabled={configTotal === 0}>
         <InputLabel id="enum-config-label">Configuration</InputLabel>
         <Select
           labelId="enum-config-label"
@@ -1964,6 +1984,8 @@ function ProjectEnumVisReactPageImpl() {
           <ProjectAppBar
             toolbar_height={toolbar_height}
             selectFormOne={projectSelectForm}
+            selectFormTwo={enumSelectForm}
+            selectFormThree={sourceSelectForm}
           />
         }
         sidebar={
