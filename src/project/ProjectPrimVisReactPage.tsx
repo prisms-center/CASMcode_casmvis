@@ -14,7 +14,6 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import IconButton from "@mui/material/IconButton";
-import Divider from "@mui/material/Divider";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
@@ -27,6 +26,7 @@ import Select, {SelectChangeEvent} from "@mui/material/Select";
 import Slider from "@mui/material/Slider";
 import Snackbar from "@mui/material/Snackbar";
 import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import {useColorScheme} from "@mui/material/styles";
 
@@ -74,14 +74,31 @@ import {
 } from "../lib/siteCoordinateRep";
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
 import SettingsPanel from "../lib/SettingsPanel";
+import {usePrimChrome} from "../lib/primViewChrome";
+import {
+  backgroundGridValue,
+  highlightingValue,
+  markersValue,
+  supercellValue,
+  symmetryValue,
+  viewOptionsValue,
+} from "../lib/sectionValues";
 import {SiteMotion, makeSiteMotion} from "../lib/siteMotion";
 import {
   inversionPoint,
   operationAxis,
   operationPlane,
 } from "../lib/symmetryElements";
-import {ViewAxes, makeViewAxes} from "../lib/viewAxes";
+import {
+  MAX_INDEX_DEFAULT,
+  VIEW_AXES_MODE_CELL,
+  ViewAxes,
+  makeViewAxes,
+} from "../lib/viewAxes";
+import ProjectionAxesValue from "../lib/ProjectionAxesValue";
 import {formatPrimViewState, parsePrimViewState} from "../lib/primViewState";
+import {CHIP_HOVER, primViewChips} from "../lib/primViewChips";
+import type {PrimDrawnCounts} from "../lib/primViewChips";
 import type {
   PrimViewState,
   ProjectionAxesSettings,
@@ -98,7 +115,6 @@ import PrimStructureView, {
   MARKER_SCALE_MAX,
   MARKER_SCALE_MIN,
   ORIGIN_PLACEMENT_LABELS,
-  PROJECTION_LABELS,
   SITE_PLACEMENT_FOR_CELL_LINES,
   PrimBackgroundGrid,
   PrimCellLines,
@@ -113,6 +129,7 @@ import PrimStructureView, {
   UNHIGHLIGHTED_SCALE_DEFAULT,
   UNHIGHLIGHTED_SCALE_MAX,
   UNHIGHLIGHTED_SCALE_MIN,
+  VIEW_RADIUS,
   CameraStand,
   makeCameraOrientationLink,
   viewAxesFromCamera,
@@ -205,13 +222,49 @@ const RAIL_WIDTH = 372;
 const RAIL_SCROLL_PAST = "50vh";
 
 // How tall the state text box is, in rows, and how much room is kept under it
-// for what came of the last press. Both are fixed: the settings rail changes
-// height when a panel is opened or closed and at no other time, so neither a
-// long state pasted into the box nor a fault reported under it may push what
-// is below it around. Three lines of caption is room for a fault or two, and
-// more than that scrolls.
-const STATE_BOX_ROWS = 10;
-const STATE_MESSAGE_HEIGHT = 56;
+// for what came of the last press.
+//
+// Both are fixed, and the box is fewer rows than it was in the rail: it now
+// spans the width of the drawing rather than a 372px column, so a line of the
+// state wraps far less and six rows show as much as ten did. Fixed because
+// what is below the strip is the drawing itself -- a box that grew with what
+// was pasted into it, or a fault that appeared under one, would push the view
+// down the page while it was being read. A long state scrolls inside the box
+// and a long fault scrolls under it.
+const STATE_BOX_ROWS = 6;
+const STATE_MESSAGE_HEIGHT = 40;
+
+// The bar above the drawing.
+//
+// `CAP_*` is the shape every press in it takes: flat, outlined, and small
+// capitals, so that five of them in a row over the drawing read as a set of
+// controls rather than as the loudest thing on the page.
+const CAP_RADIUS = 6;
+const CAP_FONT_SIZE = 11;
+const CAP_LETTER_SPACING = "0.6px";
+
+// The eyebrow over the prim's name, at the same size and tracking as the
+// rail's own `SETTINGS`: both name what is under them once and are not meant
+// to be read again.
+const EYEBROW_FONT_SIZE = 10;
+const EYEBROW_LETTER_SPACING = "1.8px";
+
+// The prim's name. Bold, not the 500 the drawings carry: the face is
+// monospaced and so has no narrow letters to darken a word, and at 500 the
+// name is barely a step off the eyebrow above it. The same reason the rail's
+// section titles ship at 700 -- see the design notes.
+const TITLE_FONT_SIZE = 20;
+const TITLE_WEIGHT = 700;
+
+// What the two projections are called on the toggle in the bar.
+//
+// Not `PROJECTION_LABELS`, which names a choice in a list ("Single point"): a
+// cap has room for one word, and the pair is read as one control rather than
+// as two entries of a menu.
+const PROJECTION_CAPS: {key: PrimProjection; label: string}[] = [
+  {key: "single-point", label: "PERSP"},
+  {key: "orthographic", label: "ORTHO"},
+];
 
 // How wide a setting's select is. Only one fits across the rail, so they share
 // a width and read as a column rather than as a ragged stack. What decides the
@@ -222,6 +275,7 @@ const SELECT_WIDTH = 300;
 
 function ProjectPrimVisReactPageImpl() {
   useColorScheme();
+  const chrome = usePrimChrome();
   const navigate = useNavigate();
   const {proj_id} = useParams<{ proj_id: string }>();
   const toolbar_height = 80;
@@ -399,11 +453,26 @@ function ProjectPrimVisReactPageImpl() {
   const [axesSettingsToApply, setAxesSettingsToApply] =
     useState<ProjectionAxesSettings | undefined>(undefined);
 
-  // The settings as text, in the box at the foot of the rail: what was last
-  // copied out or pasted in, what was wrong with it, and what became of it.
+  // The settings as text, in the strip under the bar above the view: what was
+  // last copied out or pasted in, what was wrong with it, and what became of
+  // it. `stateOpen` is whether the strip is drawn at all -- see it for why it
+  // is not always.
   const [stateText, setStateText] = useState("");
   const [stateProblems, setStateProblems] = useState<string[]>([]);
   const [stateNote, setStateNote] = useState("");
+  const [stateOpen, setStateOpen] = useState(false);
+
+  // How much of the prim is on screen, as the view counts it: what the chips
+  // in the bar carry. Null until the view has drawn anything.
+  //
+  // `setCounts` is what is handed to the view, and nothing else: it is stable
+  // across renders, and the view reports only when the counts change, so this
+  // costs one render per change to the drawing and none at all to the camera.
+  const [counts, setCounts] = useState<PrimDrawnCounts | null>(null);
+
+  // Bumped by RESET VIEW, which the view watches as `viewReset`: a press is
+  // not a state to hold, so what is passed is a number that has gone up.
+  const [viewReset, setViewReset] = useState(0);
   const [markerScale, setMarkerScale] = useState<number>(1.0);
   const [unhighlightedScale, setUnhighlightedScale] = useState<number>(
     UNHIGHLIGHTED_SCALE_DEFAULT,
@@ -665,13 +734,17 @@ function ProjectPrimVisReactPageImpl() {
     const text = formatPrimViewState(currentState());
     setStateText(text);
     setStateProblems([]);
+    // Shown, not just written: the clipboard may refuse, and a press whose
+    // whole result is hidden behind a closed strip is a press that did
+    // nothing as far as the page shows.
+    setStateOpen(true);
     // Written into the box either way: the clipboard needs the page to be
     // trusted with it, and a state that can be selected by hand is still a
     // state.
     setStateNote("Written below.");
     navigator.clipboard
       ?.writeText(text)
-      .then(() => setStateNote("Copied, and written below."))
+      .then(() => setStateNote("Copied to clipboard, and written above."))
       .catch(() =>
         setStateNote("Written below: the browser would not copy it."),
       );
@@ -817,6 +890,18 @@ function ProjectPrimVisReactPageImpl() {
   const pendingStateRef = useRef<PrimViewState | null>(null);
 
   const restoreState = () => {
+    // Whatever comes of this is written into the strip, so the strip opens
+    // first. An empty box is the ordinary first press -- there has to be
+    // somewhere to paste a state before there is a state to restore -- and it
+    // is answered by the box appearing with its own placeholder rather than
+    // by a fault.
+    setStateOpen(true);
+    if (stateText.trim() === "") {
+      setStateProblems([]);
+      setStateNote("Paste a state above, then Restore.");
+      return;
+    }
+
     const {state, problems} = parsePrimViewState(stateText);
     setStateProblems(problems);
     if (state === null) {
@@ -1567,6 +1652,25 @@ function ProjectPrimVisReactPageImpl() {
   // width, which it has to spare, rather than height, which is what a tall
   // block of cells wants. Scrolls on its own, so a long rail never pushes the
   // view off the page.
+  // Which lattice the Projection axes header reads its indices against. The
+  // section says which coordinates it is working in; this is the cell those
+  // are fractions of. Cartesian names the prim, whose lattice the arithmetic
+  // ignores -- see `VIEW_AXES_MODE_CELL`.
+  const axesMode = axesSettings.mode ?? "cart";
+  const axesLatticeVectors = useMemo(() => {
+    if (geometry === null) {
+      return null;
+    }
+    switch (VIEW_AXES_MODE_CELL[axesMode]) {
+      case "unit":
+        return unitCellVectors ?? null;
+      case "supercell":
+        return supercell?.superlattice_vectors ?? null;
+      default:
+        return geometry.lattice_vectors;
+    }
+  }, [geometry, axesMode, unitCellVectors, supercell]);
+
   const rail = (
     <Box
       sx={{
@@ -1574,9 +1678,8 @@ function ProjectPrimVisReactPageImpl() {
         flexShrink: 0,
         height: "100%",
         overflowY: "auto",
-        borderLeft: 1,
-        borderColor: "divider",
-        paddingLeft: 2,
+        backgroundColor: chrome.rail,
+        borderLeft: `1px solid ${chrome.railBorder}`,
         // Room to scroll past the last setting. Without it the foot of an
         // expanded panel -- the rotate buttons of the projection axes, say --
         // can only ever be reached at the very bottom of the screen, which is
@@ -1586,13 +1689,32 @@ function ProjectPrimVisReactPageImpl() {
       }}
     >
       {/* Titled, like the sidebar on the other side of the page, so the rail
-          reads as a panel rather than a stack of loose sections. */}
-      <Typography variant="subtitle2" sx={{paddingY: 1}}>
-        Settings
-      </Typography>
-      <Divider sx={{marginBottom: 1}}/>
+          reads as a panel rather than a stack of loose sections. Small
+          capitals rather than a heading: it names the rail once and is not
+          meant to be read again, and at the weight of a heading it would
+          compete with the eight section titles under it. */}
+      <Box
+        component="span"
+        sx={{
+          display: "block",
+          fontSize: 10,
+          letterSpacing: "1.8px",
+          color: chrome.value,
+          padding: "16px 16px 10px",
+        }}
+      >
+        SETTINGS
+      </Box>
+      <Box sx={{borderTop: `1px solid ${chrome.railBorder}`}}/>
 
-      <SettingsPanel title="Highlighting">
+      <SettingsPanel
+        title="Highlighting"
+        value={
+          highlightKey === NO_HIGHLIGHT
+            ? null
+            : highlightingValue(highlightKey, highlightValue)
+        }
+      >
         <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
           <FormControl sx={{width: SELECT_WIDTH}} size="small" disabled={!geometry}>
             <InputLabel id="prim-highlight-label">Highlight</InputLabel>
@@ -1635,7 +1757,7 @@ function ProjectPrimVisReactPageImpl() {
         </Box>
       </SettingsPanel>
 
-      <SettingsPanel title="Markers">
+      <SettingsPanel title="Markers" value={markersValue(markerScale)}>
         <Box sx={{display: "flex", gap: 4, flexWrap: "wrap"}}>
           <Box sx={{width: 220}}>
             <Typography variant="caption" color="text.secondary">
@@ -1673,7 +1795,10 @@ function ProjectPrimVisReactPageImpl() {
       </SettingsPanel>
 
       {/* The supercell drawn: the transformation matrix `T`, multiplied. */}
-      <SettingsPanel title="Supercell">
+      <SettingsPanel
+        title="Supercell"
+        value={supercellValue(transformation, mult)}
+      >
         <Box sx={{display: "flex", flexDirection: "column", gap: 1}}>
           <Box sx={{display: "flex", justifyContent: "space-between"}}>
             <Typography variant="caption" color="text.secondary">
@@ -1804,7 +1929,7 @@ function ProjectPrimVisReactPageImpl() {
           apply, and the element it turns the crystal about. How far the applied
           operations have carried the atoms is reported under the view, beside
           the button that undoes it. */}
-      <SettingsPanel title="Symmetry">
+      <SettingsPanel title="Symmetry" value={symmetryValue(operation?.description)}>
         <Box sx={{display: "flex", flexDirection: "column", gap: 1}}>
           {/* Any operation of the prim factor group, to apply by hand rather
               than only the ones the ordering of the equivalents is built from.
@@ -1925,26 +2050,15 @@ function ProjectPrimVisReactPageImpl() {
       </SettingsPanel>
 
       {/* How the prim is drawn, rather than what is picked out in it. */}
-      <SettingsPanel title="View options">
+      <SettingsPanel
+        title="View options"
+        value={viewOptionsValue(cellLines)}
+      >
         <Box sx={{display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
-          <FormControl sx={{width: SELECT_WIDTH}} size="small">
-            <InputLabel id="prim-projection-label">Projection</InputLabel>
-            <Select
-              labelId="prim-projection-label"
-              label="Projection"
-              value={projection}
-              onChange={(event: SelectChangeEvent<string>) =>
-                setProjection(event.target.value as PrimProjection)
-              }
-            >
-              {(Object.keys(PROJECTION_LABELS) as PrimProjection[]).map((key) => (
-                <MenuItem key={key} value={key}>
-                  {PROJECTION_LABELS[key]}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-
+          {/* Projection is not here. It is one press in the bar above the
+              drawing -- `PERSP | ORTHO` -- which is where a choice worth
+              making while watching the view belongs, and a setting offered in
+              two places is two places to look when it is not what you expect. */}
           <FormControl sx={{width: SELECT_WIDTH}} size="small">
             <InputLabel id="prim-cell-lines-label">Cell lines</InputLabel>
             <Select
@@ -2101,7 +2215,10 @@ function ProjectPrimVisReactPageImpl() {
           lattice's points, which is what the projection axes are for: it is
           worked out when they are set, and comes down again when the view is
           orbited away. */}
-      <SettingsPanel title="Background grid">
+      <SettingsPanel
+        title="Background grid"
+        value={backgroundGridValue(backgroundGrid)}
+      >
         <Box sx={{display: "flex", flexDirection: "column", gap: 2}}>
           <FormControl size="small" fullWidth={true}>
             <InputLabel id="prim-background-grid-label">Lattice</InputLabel>
@@ -2226,7 +2343,18 @@ function ProjectPrimVisReactPageImpl() {
         </Box>
       </SettingsPanel>
 
-      <SettingsPanel title="Projection axes" onExpandedChange={setAxesOpen}>
+      <SettingsPanel
+        title="Projection axes"
+        value={
+          <ProjectionAxesValue
+            link={orientationLink}
+            mode={axesMode}
+            maxIndex={axesSettings.max_index ?? MAX_INDEX_DEFAULT}
+            latticeVectors={axesLatticeVectors}
+          />
+        }
+        onExpandedChange={setAxesOpen}
+      >
         <ProjectionAxesControl
           geometry={geometry}
           unitCellVectors={unitCellVectors}
@@ -2239,69 +2367,297 @@ function ProjectPrimVisReactPageImpl() {
         />
       </SettingsPanel>
 
-      {/* The whole view as text, to keep or to hand on. Last, because it is
-          about the settings rather than one of them. */}
-      <SettingsPanel title="Copy and restore state">
-        <Box sx={{display: "flex", flexDirection: "column", gap: 1}}>
-          <Box sx={{display: "flex", gap: 1}}>
-            <Button variant="contained" onClick={copyState}>
-              Copy state
-            </Button>
-            <Button variant="outlined" onClick={restoreState}>
-              Restore state
-            </Button>
-          </Box>
+      {/* Copy and restore was the eighth section here. It is gone: its two
+          buttons act on the whole view rather than on any one setting, so a
+          section of the rail was never where they belonged, and they are caps
+          in the bar above the drawing now. The box they act on went with
+          them -- see `stateStrip`. */}
+    </Box>
+  );
 
-          <TextField
-            multiline={true}
-            // Fixed, not grown to fit: the rail's height is not to change
-            // except when a panel is opened or closed, and a box that grew
-            // with what was pasted into it would move everything under it.
-            // A longer state scrolls inside the box.
-            rows={STATE_BOX_ROWS}
-            value={stateText}
-            onChange={(event) => setStateText(event.target.value)}
-            placeholder="Paste a state here, then Restore"
-            spellCheck={false}
-            sx={{
-              // Monospace and a step down, as the readouts are: this is a
-              // block of numbers to be read, and its lines are long.
-              "& .MuiInputBase-input": {
-                fontFamily: "monospace",
-                fontSize: 11,
-                lineHeight: 1.4,
-              },
-            }}
-          />
+  // -- The bar above the drawing --
 
-          {/* Room for what came of the last press, kept whether or not there
-              is anything to say, and scrolled rather than grown when there is
-              a lot: a message that appeared and disappeared would move the
-              rail under it. */}
-          <Box sx={{height: STATE_MESSAGE_HEIGHT, overflowY: "auto"}}>
-            <Typography
-              variant="caption"
-              color={stateProblems.length > 0 ? "warning.main" : "text.secondary"}
-              sx={{display: "block", whiteSpace: "pre-line"}}
-            >
-              {stateProblems.length > 0
-                ? `Nothing was applied.\n${stateProblems.join("\n")}`
-                : stateNote}
-            </Typography>
-          </Box>
+  // A flat outlined cap: the shape every press in the bar takes.
+  //
+  // A plain `<button>` rather than MUI's `Button`, which arrives with a fill,
+  // a ripple, a text transform and a minimum width, each of which would have
+  // to be undone here. What a bare button does need is `fontFamily: inherit`:
+  // the user agent puts a font of its own on one and does not inherit the
+  // page's, which is how the rail's own section titles came to be drawn in
+  // Arial once -- see `SettingsPanel`.
+  const capSx = {
+    fontFamily: "inherit",
+    fontSize: CAP_FONT_SIZE,
+    letterSpacing: CAP_LETTER_SPACING,
+    lineHeight: 1,
+    padding: "8px 11px",
+    color: chrome.capInk,
+    backgroundColor: "transparent",
+    border: `1px solid ${chrome.capBorder}`,
+    borderRadius: `${CAP_RADIUS}px`,
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+    "&:hover": {backgroundColor: chrome.capHover},
+  };
 
-          <Typography variant="caption" color="text.secondary">
-            Everything in this rail, the operations applied to the crystal, and
-            where the camera is -- as JSON. Paste one back to put the view
-            where it was, or paste in only the part to change: what it does not
-            name is left alone. A state from another project opens that project
-            first, since a supercell or a highlight means something else in
-            another prim. The prim's own lattice vectors are written with it,
-            so that the numbers can be read against the lattice they are
-            indices of.
-          </Typography>
+  // A chip: one count, boxed, so a number that changes as the drawing does is
+  // found without reading the bar. Untracked, unlike the caps around it: what
+  // it carries is lower-case words and not small capitals.
+  const chipSx = {
+    display: "inline-block",
+    fontSize: CAP_FONT_SIZE,
+    lineHeight: 1,
+    padding: "7px 9px",
+    color: chrome.capInk,
+    border: `1px solid ${chrome.capBorder}`,
+    borderRadius: `${CAP_RADIUS}px`,
+    whiteSpace: "nowrap",
+  };
+
+  // The tally of what is highlighted, in the colour the highlight is drawn in,
+  // so that the chip and the rings it counts read as one subject.
+  const highlightChipSx = {
+    ...chipSx,
+    color: chrome.highlightChipInk,
+    backgroundColor: chrome.highlightChipGround,
+    border: `1px solid ${chrome.highlightChipBorder}`,
+  };
+
+  // `PERSP | ORTHO`: one outline around both halves, divided by a hairline,
+  // with the half in force washed with the accent.
+  //
+  // A pair of caps and not a select, and the only place projection is set.
+  // There are only two choices, and the one not in force is worth reaching in
+  // a single press while watching the drawing -- which is why it is here and
+  // no longer in View options.
+  const projectionToggle = (
+    <Box
+      sx={{
+        display: "flex",
+        border: `1px solid ${chrome.capBorder}`,
+        borderRadius: `${CAP_RADIUS}px`,
+        // The halves are square-cornered and this is what rounds the pair.
+        overflow: "hidden",
+      }}
+    >
+      {PROJECTION_CAPS.map((cap, index) => (
+        <Box
+          key={cap.key}
+          component="button"
+          type="button"
+          aria-pressed={projection === cap.key}
+          onClick={() => setProjection(cap.key)}
+          sx={{
+            ...capSx,
+            border: "none",
+            borderRadius: 0,
+            borderLeft:
+              index === 0 ? "none" : `1px solid ${chrome.capBorder}`,
+            backgroundColor:
+              projection === cap.key ? chrome.segmentOn : "transparent",
+            color: projection === cap.key ? "primary.main" : chrome.capInk,
+            fontWeight: projection === cap.key ? TITLE_WEIGHT : 400,
+            "&:hover": {
+              backgroundColor:
+                projection === cap.key ? chrome.segmentOn : chrome.capHover,
+            },
+          }}
+        >
+          {cap.label}
         </Box>
-      </SettingsPanel>
+      ))}
+    </Box>
+  );
+
+  // The bar itself.
+  //
+  // What it holds is what is about the view as a whole rather than about any
+  // one setting: which prim is on screen, how much of it is drawn, and the
+  // presses that act on all of it. It is the full width of the view's own
+  // ground below it, so the two line up at both edges and read as one column.
+  //
+  // The chips carry only what the Summary block will not -- the counts, which
+  // change as the drawing does. See `primViewChips.ts`.
+  const header = (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "flex-end",
+        flexWrap: "wrap",
+        gap: 1.25,
+        marginBottom: 1.25,
+      }}
+    >
+      <Box sx={{minWidth: 0, marginRight: 0.5}}>
+        <Box
+          component="span"
+          sx={{
+            display: "block",
+            fontSize: EYEBROW_FONT_SIZE,
+            letterSpacing: EYEBROW_LETTER_SPACING,
+            color: chrome.value,
+            marginBottom: "3px",
+          }}
+        >
+          PRIM
+        </Box>
+        {/* The prim is the project's, and the project's name is the only name
+            it has. Taken from the geometry once it has arrived, and from the
+            route until then, so the bar names what is being loaded rather
+            than going blank while it loads. */}
+        <Box
+          component="span"
+          sx={{
+            display: "block",
+            fontSize: TITLE_FONT_SIZE,
+            fontWeight: TITLE_WEIGHT,
+            lineHeight: 1.1,
+            color: "text.primary",
+          }}
+        >
+          {geometry?.proj_id ?? proj_id}
+        </Box>
+      </Box>
+
+      {/* Only once there is a prim. The view counts what it is drawing
+          whether or not it has anything, and `0 sites` while a prim is on its
+          way -- or after one has failed to arrive -- is a count of a drawing
+          that was never asked for. */}
+      {geometry !== null &&
+        counts !== null &&
+        primViewChips(counts).map((chip, index) => (
+          // Both chips count sites and neither counts images, which is the one
+          // thing a bare number here cannot say for itself.
+          <Tooltip key={chip} title={CHIP_HOVER} placement="bottom">
+            <Box
+              component="span"
+              sx={{
+                ...(index === 0 ? chipSx : highlightChipSx),
+                marginBottom: "2px",
+              }}
+            >
+              {chip}
+            </Box>
+          </Tooltip>
+        ))}
+
+      {/* Everything after this is right-aligned. */}
+      <Box sx={{flexGrow: 1}}/>
+
+      <Box sx={{display: "flex", alignItems: "flex-end", gap: 1}}>
+        {projectionToggle}
+        {/* Bumping the token changes the view's fit key, which is what starts
+            the camera over rather than restoring it. */}
+        <Box
+          component="button"
+          type="button"
+          sx={capSx}
+          onClick={() => setViewReset((token) => token + 1)}
+        >
+          RESET VIEW
+        </Box>
+        <Box component="button" type="button" sx={capSx} onClick={copyState}>
+          COPY STATE
+        </Box>
+        <Box component="button" type="button" sx={capSx} onClick={restoreState}>
+          RESTORE
+        </Box>
+      </Box>
+    </Box>
+  );
+
+  // The whole view as text: what COPY STATE writes and what RESTORE reads.
+  //
+  // Not a rail section any more, and not the clipboard either. Restoring needs
+  // somewhere a state can be *pasted*, and reading the clipboard back is a
+  // permission the page is often not granted -- a RESTORE that could not read
+  // it would be a button that silently did nothing. So the box follows its two
+  // buttons and opens directly under them: it costs the view no height until
+  // one of them is pressed, and while it is open it is the width of the
+  // drawing rather than the width of the rail, which is what a line of JSON
+  // wants.
+  //
+  // It takes the view's own ground, edge and corner, so that what opens
+  // between the bar and the drawing reads as part of the same column.
+  const stateStrip = stateOpen && (
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 1,
+        marginBottom: 1.25,
+        padding: 1.5,
+        backgroundColor: chrome.viewGround,
+        border: `1px solid ${chrome.viewBorder}`,
+        borderRadius: `${VIEW_RADIUS}px`,
+      }}
+    >
+      <Box sx={{display: "flex", alignItems: "center", gap: 1}}>
+        <Box
+          component="span"
+          sx={{
+            fontSize: EYEBROW_FONT_SIZE,
+            letterSpacing: EYEBROW_LETTER_SPACING,
+            color: chrome.value,
+          }}
+        >
+          VIEW STATE
+        </Box>
+        <Box sx={{flexGrow: 1}}/>
+        <Box
+          component="button"
+          type="button"
+          sx={capSx}
+          onClick={() => setStateOpen(false)}
+        >
+          CLOSE
+        </Box>
+      </Box>
+
+      <TextField
+        multiline={true}
+        // Fixed, not grown to fit: what is under this strip is the drawing,
+        // and a box that grew with what was pasted into it would push the
+        // view down the page while it was being read. A longer state scrolls
+        // inside the box.
+        rows={STATE_BOX_ROWS}
+        value={stateText}
+        onChange={(event) => setStateText(event.target.value)}
+        placeholder="Paste a state here, then Restore"
+        spellCheck={false}
+        sx={{
+          // Monospace and a step down, as the readouts are: this is a block
+          // of numbers to be read, and its lines are long.
+          "& .MuiInputBase-input": {
+            fontFamily: "monospace",
+            fontSize: 11,
+            lineHeight: 1.4,
+          },
+        }}
+      />
+
+      {/* Room for what came of the last press, kept whether or not there is
+          anything to say, and scrolled rather than grown when there is a lot:
+          a message that appeared and disappeared would move the drawing. */}
+      <Box sx={{height: STATE_MESSAGE_HEIGHT, overflowY: "auto"}}>
+        <Typography
+          variant="caption"
+          color={stateProblems.length > 0 ? "warning.main" : "text.secondary"}
+          sx={{display: "block", whiteSpace: "pre-line"}}
+        >
+          {stateProblems.length > 0
+            ? `Nothing was applied.\n${stateProblems.join("\n")}`
+            : stateNote}
+        </Typography>
+      </Box>
+
+      <Typography variant="caption" color="text.secondary">
+        The copied state can be used to restore the complete state of the
+        viewer at a later time. Paste the entire state back in to put the view
+        where it was, or paste in only the part to change: settings not
+        included will not be changed. Using the state from a different project
+        will cause the viewer to change projects and then restore the state.
+      </Typography>
     </Box>
   );
 
@@ -2326,6 +2682,9 @@ function ProjectPrimVisReactPageImpl() {
           </Typography>
         )}
 
+        {header}
+        {stateStrip}
+
         <PrimStructureView
           geometry={geometry}
           latticePoints={supercell?.lattice_points ?? [[0, 0, 0]]}
@@ -2343,6 +2702,8 @@ function ProjectPrimVisReactPageImpl() {
           backgroundGridChosen={backgroundGridChosen}
           backgroundGridVectors={backgroundGridVectors}
           gridReset={gridReset}
+          viewReset={viewReset}
+          onCounts={setCounts}
           cellShift={cellShift}
           siteTransform={siteTransform}
           siteRep={siteRep}

@@ -23,7 +23,6 @@ import {
 } from "react";
 
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 
 import {Canvas, ThreeEvent, useFrame, useThree} from "@react-three/fiber";
@@ -53,6 +52,7 @@ import {
   siteSpeciesColor,
 } from "./primGeometry";
 import {NO_CELL_SHIFT} from "./cellTranslation";
+import type {PrimDrawnCounts} from "./primViewChips";
 import {DrawnSite, GhostSites, makeDrawnSites} from "./drawnSites";
 import {fractionalIn} from "./drawnCells";
 import {applySiteRep, identitySiteRep} from "./siteCoordinateRep";
@@ -68,6 +68,7 @@ export {
   UNHIGHLIGHTED_SCALE_MIN,
 } from "./primViewOptions";
 import {UNHIGHLIGHTED_SCALE_DEFAULT} from "./primViewOptions";
+import {usePrimChrome} from "./primViewChrome";
 export type {
   PrimBackgroundGrid,
   PrimCellLines,
@@ -214,6 +215,12 @@ const GIZMO_RADIUS = 60;
 const DIAL_SIZE = 78;
 const DIAL_GAP = 12;
 
+// How far the corners of the view are rounded. Exported because what is drawn
+// against the view's edges -- the bar above it, and anything that opens
+// between the two -- has to take the same corner, or the column reads as a
+// stack of unrelated boxes.
+export const VIEW_RADIUS = 8;
+
 // Length of the longest lattice vector in the dial, and how far past the tip
 // of a spoke its label sits.
 const DIAL_RADIUS = 25;
@@ -253,6 +260,59 @@ function sphereArgs(count: number): [number, number, number] {
 // while the worth of hovering does not -- one site among a hundred thousand is
 // not what is being read anyway.
 export const HOVER_LIMIT = 20000;
+
+// The card that reads out the hovered site: how far it stands off the atom,
+// and how close it may come to the edge of the drawing.
+const HOVER_CARD_GAP = 8;
+const HOVER_CARD_MARGIN = 6;
+
+// Where that card is put, in pixels within the canvas, given the point the
+// atom projected to and how large the card turned out to be.
+//
+// It is kept inside the drawing rather than allowed out of it. The card is
+// appended into react-three-fiber's own wrapper around the canvas, which is
+// `overflow: hidden`, and that wrapper sits inside the rounded frame below,
+// which is `overflow: hidden` for the sake of the radius: a card that hangs
+// off the drawing is cut off either way, and drei's `portal` prop would only
+// move which of the two does the cutting. Escaping both means portalling to
+// something outside the frame, where the card would then be drawn over the
+// page beside the view -- and a readout of an atom that is not over the atom's
+// own drawing is worse than one that is nudged a few pixels. Bounding it here
+// also assumes nothing about what drei appends to, which is a detail of a
+// library this file does not own.
+//
+// Beside the atom and level with it by preference, as it has always been.
+// Right is flipped to left when the card would run off that edge, since there
+// is a whole card's width to be had by changing sides; top and bottom are slid
+// rather than flipped, because level with the atom is already the middle of
+// the two and there is no other side to go to.
+function hoverCardOffset(
+  anchor: [number, number],
+  card: [number, number],
+  view: [number, number],
+): [number, number] {
+  const [x, y] = anchor;
+  const [cardWidth, cardHeight] = card;
+  const [viewWidth, viewHeight] = view;
+
+  let left = x + HOVER_CARD_GAP;
+  if (left + cardWidth > viewWidth - HOVER_CARD_MARGIN) {
+    left = x - HOVER_CARD_GAP - cardWidth;
+  }
+  let top = y - cardHeight / 2;
+
+  // The near edge is clamped last, so that a card larger than the view starts
+  // at the margin and runs off the far edge rather than the other way about:
+  // what it says is read from its top left corner.
+  left = Math.max(HOVER_CARD_MARGIN, Math.min(left, viewWidth - HOVER_CARD_MARGIN - cardWidth));
+  top = Math.max(HOVER_CARD_MARGIN, Math.min(top, viewHeight - HOVER_CARD_MARGIN - cardHeight));
+
+  return [left - x, top - y];
+}
+
+// Scratch for the projection below, so that following the pointer around the
+// drawing allocates nothing per frame.
+const HOVER_CARD_PROJECTED = new THREE.Vector3();
 
 // Where the camera starts: on the -x_2 side looking along +x_2, with +x_3 up,
 // so +x_1 runs to the right.
@@ -2350,9 +2410,27 @@ export interface PrimStructureViewProps {
   backgroundGridVectors?: PrimLatticeVectors;
 
   // Changing this starts the grid over, so that it covers only where the
-  // drawing has been since. The view's own "Reset view" does the same; this is
-  // for the caller's "Reset position", which the view knows nothing about.
+  // drawing has been since. "Reset view" does the same; this is for the
+  // caller's "Reset position", which the view knows nothing about.
   gridReset?: number;
+
+  // Changing this puts the camera back where it was framed: "Reset view".
+  //
+  // A token and not a call, for the same reason `gridReset` is one -- a press
+  // is not a state to hold, and a number that has gone up is the only thing a
+  // pure render can be told a press by. The button itself is in the bar above
+  // the drawing, which the view does not draw: it acts on the whole view
+  // rather than on anything inside it.
+  viewReset?: number;
+
+  // Told how much is drawn, whenever that changes: the counts the chips above
+  // the view carry.
+  //
+  // Reported outward rather than worked out again by the caller. What is
+  // drawn is this file's own expansion of the basis over the drawn cells with
+  // the periodic images appended, so a page that counted them itself would be
+  // repeating `makeDrawnSites` to arrive at the same three numbers.
+  onCounts?: (counts: PrimDrawnCounts) => void;
 
   // How many prim cells to move the whole drawn block by -- sites, cell edges
   // and lattice vectors alike. Whole cells, so every site stays a site of the
@@ -2499,6 +2577,8 @@ export function PrimStructureView({
   backgroundGridChosen = BACKGROUND_GRID_CHOSEN_DEFAULT,
   backgroundGridVectors = "origin",
   gridReset = 0,
+  viewReset = 0,
+  onCounts,
   cellShift = NO_CELL_SHIFT,
   siteTransform,
   siteRep,
@@ -2523,9 +2603,56 @@ export function PrimStructureView({
   symmetryPlane = null,
   inversionPoint = null,
 }: PrimStructureViewProps) {
+  const chrome = usePrimChrome();
   const controlsRef = useRef<any>(null);
-  const [resetToken, setResetToken] = useState(0);
   const [hovered, setHovered] = useState<number | null>(null);
+
+  // The hover card, and where the atom it belongs to last projected to. Refs
+  // and not state: the card is placed by writing one transform onto a div, and
+  // a re-render of the whole view for every pixel the pointer travels is not
+  // worth a tooltip.
+  const hoverCardRef = useRef<HTMLDivElement | null>(null);
+  const hoverAnchorRef = useRef<[number, number, number, number]>([0, 0, 0, 0]);
+
+  // Placed from two directions, because neither alone covers the first frame
+  // the card is drawn on: `hoverCardPosition` runs every frame but cannot know
+  // the size of a card that React has not committed yet, and the ref callback
+  // knows the size but only fires when the card mounts or its content changes.
+  // Whichever runs second is the one that gets it right, and both are cheap.
+  const placeHoverCard = useCallback(() => {
+    const card = hoverCardRef.current;
+    if (card === null) {
+      return;
+    }
+    const [x, y, viewWidth, viewHeight] = hoverAnchorRef.current;
+    const [dx, dy] = hoverCardOffset(
+      [x, y],
+      [card.offsetWidth, card.offsetHeight],
+      [viewWidth, viewHeight],
+    );
+    card.style.transform = `translate(${dx}px, ${dy}px)`;
+  }, []);
+
+  // What drei's `Html` asks each frame for the point to hang the card from.
+  // The answer is its own default -- the object's world position projected
+  // through the camera into canvas pixels -- and the placement rides along on
+  // it, since this is the one call that is handed the size of the canvas the
+  // card has to stay inside of.
+  const hoverCardPosition = useCallback(
+    (
+      el: THREE.Object3D,
+      camera: THREE.Camera,
+      size: {width: number; height: number},
+    ): [number, number] => {
+      const point = HOVER_CARD_PROJECTED.setFromMatrixPosition(el.matrixWorld).project(camera);
+      const x = (point.x * 0.5 + 0.5) * size.width;
+      const y = (-point.y * 0.5 + 0.5) * size.height;
+      hoverAnchorRef.current = [x, y, size.width, size.height];
+      placeHoverCard();
+      return [x, y];
+    },
+    [placeHoverCard],
+  );
 
   // How the a, b, c dial, and anything watching from outside, is told which
   // way the camera is facing.
@@ -2609,6 +2736,51 @@ export function PrimStructureView({
   // The images are drawn after the sites, so the sites are everything before
   // them.
   const n_ghosts = ghosts?.sublattices.length ?? 0;
+  const n_sites = drawn.length - n_ghosts;
+
+  // How many of the drawn sites the highlight picks out.
+  //
+  // Over the sites alone, and not over the images beyond them: an image is the
+  // same cell's atom seen again at a far face, so counting one would report
+  // more highlighted things than there are sites to highlight. Null when
+  // nothing is highlighted at all -- not the whole basis, which is the honest
+  // answer to a question nobody asked -- and that is what leaves the chip off.
+  //
+  // Keyed on the attribute and the value rather than on `highlight` itself,
+  // since the caller builds that object afresh on every render of its own and
+  // this walks every atom on screen.
+  const n_highlighted = useMemo(() => {
+    if (highlight === null) {
+      return null;
+    }
+    let count = 0;
+    for (let i = 0; i < n_sites; i++) {
+      if (
+        siteAttributeMatches(drawn[i].site, highlight.attribute, highlight.value)
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [drawn, n_sites, highlight?.attribute, highlight?.value]);
+
+  // Reported outward, for the chips in the bar above the drawing.
+  //
+  // Through a ref and keyed on the three numbers alone, so that nothing else
+  // can set it off: a caller passing a fresh arrow on every render would
+  // otherwise report on every render, and the counts would then be state the
+  // camera moved. `drawn` changes only when the block, the placement, or the
+  // carried operation does, so this fires when what is on screen actually
+  // changes and at no other time.
+  const reportCounts = useRef(onCounts);
+  reportCounts.current = onCounts;
+  useEffect(() => {
+    reportCounts.current?.({
+      sites: n_sites,
+      images: n_ghosts,
+      highlighted: n_highlighted,
+    });
+  }, [n_sites, n_ghosts, n_highlighted]);
 
   // Where the block has been moved to, in Cartesian coordinates: the shift is
   // in prim cells, and everything that is not a site is placed in Angstroms.
@@ -2799,7 +2971,7 @@ export function PrimStructureView({
   // started over, grown as the drawing moves. The block itself is a
   // parallelepiped and the grid is a lattice, so what passes between them is
   // the box around the block's eight corners.
-  const gridKey = `${resetToken}:${gridReset}`;
+  const gridKey = `${viewReset}:${gridReset}`;
   const [gridBounds, setGridBounds] = useState<{
     key: string;
     min: number[];
@@ -3022,36 +3194,26 @@ export function PrimStructureView({
     );
     return {site: geometry.sites[sublattice], cell};
   })();
-  const n_highlighted =
-    highlight === null
-      ? drawn.length
-      : drawn.filter((item) =>
-          siteAttributeMatches(item.site, highlight.attribute, highlight.value),
-        ).length;
 
   return (
     <div style={{marginLeft: gutter, marginRight: gutter}}>
-      <Typography
-        variant="body2"
-        color="text.secondary"
-        sx={{marginBottom: 0.5}}
-      >
-        {`${geometry.sites.length} basis site(s) in `}
-        {`${siteCells.length} primitive cell(s) `}
-        {/* The images are counted apart from the sites: they are the same
-            cell's atoms seen again at its far faces, not more of the block. */}
-        {`(${drawn.length - n_ghosts} site(s) drawn`}
-        {n_ghosts === 0 ? "" : `, ${n_ghosts} image(s)`}
-        {highlight === null ? "" : `, ${n_highlighted} highlighted`}
-        {`)`}
-      </Typography>
-      {/* Positioned, so the a, b, c dial can be laid over the canvas. */}
+      {/* What is drawn used to be counted here, in a line of prose above the
+          canvas. It is now `onCounts`, and the chips in the bar above the view
+          carry it -- see the decision of 2026-08-21 in the design notes. */}
+      {/* Positioned, so the a, b, c dial can be laid over the canvas.
+          Rounded and given a ground of its own, so the drawing sits on
+          something with an edge rather than in the middle of the page.
+          `overflow: hidden` is what makes the radius count: the canvas is a
+          square element and would otherwise paint over the corners. */}
       <div
         style={{
           position: "relative",
           height,
           width: "100%",
-          border: "1px solid #dddddd",
+          background: chrome.viewGround,
+          border: `1px solid ${chrome.viewBorder}`,
+          borderRadius: VIEW_RADIUS,
+          overflow: "hidden",
         }}
       >
         {/* Drawn only when something changes: a prim sits still most of the
@@ -3175,12 +3337,20 @@ export function PrimStructureView({
                 hoveredSite.coordinate_cart[2],
               ]}
               style={{pointerEvents: "none"}}
+              calculatePosition={hoverCardPosition}
             >
               <div
+                ref={(node) => {
+                  hoverCardRef.current = node;
+                  placeHoverCard();
+                }}
                 style={{
-                  transform: "translate(8px, -50%)",
-                  background: "rgba(255,255,255,0.92)",
-                  border: "1px solid #cccccc",
+                  // Beside the atom until `placeHoverCard` has measured it,
+                  // which is the same place it lands whenever there is room.
+                  transform: `translate(${HOVER_CARD_GAP}px, -50%)`,
+                  background: chrome.tipGround,
+                  border: `1px solid ${chrome.tipBorder}`,
+                  color: chrome.tipText,
                   borderRadius: 3,
                   padding: "2px 6px",
                   fontSize: 12,
@@ -3236,7 +3406,7 @@ export function PrimStructureView({
             // What the view is started over for: a different prim, or the
             // Reset view button. Not the number of cells, and not the
             // projection.
-            fitKey={`${geometry.proj_id}|${resetToken}`}
+            fitKey={`${geometry.proj_id}|${viewReset}`}
             applyToken={applyToken}
             axesRef={requestedAxesRef}
             standRef={requestedStandRef}
@@ -3290,18 +3460,13 @@ export function PrimStructureView({
             />
           ))}
       </div>
+      {/* How the view is worked, and nothing else: "Reset view" used to stand
+          here and is now a cap in the bar above the drawing, where it sits
+          with the other presses that act on the whole view. What reaches it
+          from there is `viewReset`. */}
       <Box
         sx={{display: "flex", alignItems: "center", gap: 1.5, marginTop: 1}}
       >
-        {/* Bumping the token changes the fit key, which is what starts the
-            view over rather than restoring it. */}
-        <Button
-          variant="outlined"
-          size="small"
-          onClick={() => setResetToken((v) => v + 1)}
-        >
-          Reset view
-        </Button>
         <Typography variant="caption" color="text.secondary">
           {hoverEnabled
             ? "drag to rotate, scroll to zoom, hover a site for its data"
