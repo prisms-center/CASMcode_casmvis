@@ -1,0 +1,258 @@
+# The Enumerations viewer — design notes
+
+A working document for the react Enumerations viewer
+(`/project/:proj_id/enum/react/vis`), the second viewer built on the parts the
+prim viewer established.
+
+It is a companion to `Prim_viewer_design.md`, not a replacement: everything that
+document settles — the two-pane layout, the settings rail, the Summary block,
+the wording of a closed section, the chips and the bar above the drawing, the
+face and the ground the view sits on — holds here unchanged and is not restated.
+**Where this document is silent, the prim viewer's decision applies.** What
+follows is only what a *configuration* raises that a prim does not.
+
+
+## The shape of it
+
+A configuration is a prim with occupants on the sites. That sentence is the
+whole architecture, and three things follow from it:
+
+| | Where it comes from |
+|---|---|
+| the lattice and basis | `/prim/` — the same call the prim viewer makes |
+| which cells are drawn, where their sites sit, which images close them | `/prim/supercell/?T=` — unchanged, and cached server-side by `T`, so the two viewers share both the code and the cache |
+| which occupant is on each site | `/enum/{id}/configurations/?supercell_name=` — new, and the only new thing |
+
+So the enumerations page is short: it fetches an occupation, turns it into a
+draw table and a site expansion (`configurationDrawing.ts`), and hands those to
+the same `PrimStructureView` the prim viewer uses. Nothing about occupation
+reaches the view, and nothing about drawing reaches the enumeration routes.
+
+
+## Decisions
+
+### The configuration's cell is the unit cell of the Summary chain
+
+The prim viewer's Summary block reads a chain `PRIM → UNIT → SUPER`, with `P→U`
+the matrix typed into the Supercell section and `U→S` the multiplier.
+
+A configuration slots into that chain with nothing changed: **`P→U` is the cell
+the configuration was enumerated in**, and **`U→S` is the repetition this page
+adds**. `primSummary` is reused as it stands, including its rule that a cell
+equal to the one before it is not written twice — so with no repetition the
+block reads `PRIM`, `SUPER` and `P→S`, which is right, because the block on
+screen *is* the configuration's cell.
+
+That reuse is the strongest evidence the two viewers are the same viewer. It was
+not designed for this; it fell out.
+
+### The Supercell section becomes Repetition
+
+The prim viewer's Supercell section *sets* the cell. Here the cell is the
+configuration's own and is not a setting at all — a configuration exists in one
+supercell and choosing a different one means choosing a different configuration.
+
+What is left worth setting is how many copies to draw, so the section is titled
+**Repetition** and carries only that. It keeps the three modes the redesigned
+Supercell settings are to have (`×n`, `diag`, `3×3`) and for the same reason:
+most repetitions are one number, and the ones that are not are worth nine.
+
+Its closed header reads the number of cells (`8 cells`) and says nothing at
+`×1`, following the rule that a section whose default is *nothing chosen* stays
+silent.
+
+### Choosing a configuration lives above the drawing, not in the rail
+
+The rail holds settings — things about how the view draws. Which configuration
+is on screen is not a setting; it is what the view is *of*. It sits in a row
+under the bar, with the enumeration, the collection, the supercell and the
+configuration id, and the stepper beside them.
+
+The same argument that put `PERSP | ORTHO` in the bar puts the stepper there:
+it is pressed repeatedly while watching the drawing.
+
+### Configurations arrive one supercell at a time
+
+Measured against MgCd_o, whose largest enumeration holds 98,415 configurations
+in 91 supercells:
+
+| | supercell listing | worst single supercell, occupations included | flat index of everything |
+|---|---|---|---|
+| size | 10 KB | 473 KB (4,200 configurations) | 2.5 MB names / 10.9 MB with occupations |
+
+So the split is by supercell. The consequence that matters is not the size but
+what it buys: **with one supercell's configurations in hand, stepping to the
+next costs no request at all.** The Bokeh view does a websocket round trip per
+press; this does none. Crossing a supercell boundary costs one.
+
+That an enumeration's largest supercell is small is a fact about the
+enumerations people write and not a guarantee, so the route pages (`offset`,
+`limit`, and a `total` that says when paging is happening). Nothing in MgCd_o
+reaches it.
+
+### The camera re-frames on the cell, never on the configuration
+
+Two configurations of one supercell are the same box with different occupants,
+and a camera that re-aimed between them would throw away the comparison being
+made — which is the entire purpose of stepping. A different supercell is a
+different box, often very different, and holding the camera puts the viewer
+inside it.
+
+So: re-frame when the supercell, the enumeration, the collection or the
+repetition changes. Never when only the configuration does.
+
+### What stays on the page, and what says itself once
+
+Three navigation controls stacked in front of one drawing means a reader can
+ask for something that is not there, and the viewer has to say so without
+getting in the way afterwards. The rule that settles which form a message takes
+is **whether it is still true of what is on screen**:
+
+| | Form | Why |
+|---|---|---|
+| the prim will not load | inline `error` Alert | nothing can be drawn; it is true until it is fixed |
+| the project has no enumerations | inline `info` Alert | still true, and read off `enumIds` rather than remembered |
+| the chosen collection is empty | inline `info` Alert | still true, and read off the listing |
+| a listing would not load | **snackbar**, auto-hiding | a different choice fixes it, and by then the message is describing a state the page has left |
+| a link named something that does not exist | **snackbar**, auto-hiding | already recovered from by the time it is read |
+
+Both inline notes are *derived*, not stored: choosing the collection that does
+exist clears the note with nobody having to dismiss anything. That is the whole
+point of the split — a stored error string outlives the condition it describes,
+which is exactly what an `AxiosError: Request failed with status code 422`
+pinned to the top of the page was doing.
+
+**A message never carries the transport's own words.** "Could not load the
+configurations of SCEL3_1_1_3_0_0_0." says what failed and what it was about; a
+status code says neither, and no reader can act on one.
+
+**An empty collection names which one is missing.** `No configuration list
+exists for enum-1.` — an enumeration is written with a `ConfigurationSet`, a
+list, or both, so naming the missing one sends the reader to the other option,
+where "no configurations" would send them looking for a fault.
+
+Two guards keep that message honest, and each came from a request that failed:
+a supercell may only be asked for while the listing that vouches for it is the
+listing for the project, enumeration **and collection** now in force, and with
+no configuration to draw the view is given no cells at all rather than falling
+back to one, which would draw the prim's own default occupants under a note
+saying the collection is empty.
+
+### Highlighting gains two rules
+
+The prim highlights by site attribute. A configuration can be asked two
+questions a prim cannot, and they go at the top of the same select because a
+reader choosing what to pick out does not care which kind it is:
+
+| Rule | Picks out |
+|---|---|
+| `Occupant` | the sites holding one occupant — `Mg`, `CO.x` |
+| `Occupant (chemical name)` | the sites holding one species, over the occupants that share it |
+| *(the prim's site attributes)* | unchanged |
+
+Stepping with a highlight on is the view's best trick: the rings follow the
+occupation and the tinted chip counts them, while nothing else moves.
+
+### Vacancies are drawn, and can be hidden
+
+A vacancy is an occupant like any other and is drawn as one, which is what the
+Bokeh view does (`excluded_species=[]`). But a vacancy is also a site with
+nothing on it, and a lattice full of drawn vacancies hides the ordering being
+looked at — so the **Occupants** section carries a switch. Hidden, the site
+draws no marker at all and the count above the drawing falls by as many.
+
+This is the one rail section the prim viewer has no counterpart for. It exists
+because the prim draws every site as its first allowed occupant, and nothing
+about that is a choice.
+
+### A molecular occupant is drawn as its atoms
+
+One marker per site draws an atomic occupant correctly and a molecular one
+wrongly: a CO on a site is two atoms half an Ångström either side of it, not one
+sphere at it. So a site draws one marker per atom of whatever occupies it, and
+an atomic occupant is the case of one atom at no offset — the expansion is the
+identity for every prim with no molecules in it and needs no special case
+anywhere.
+
+The atom offsets come from the **prim's own JSON**, which the browser already
+holds as `ProjectData.prim_str`; no route serves them and none needs to. An
+occupant absent from the prim's `species` block is one atom of its own name.
+
+A marker is no longer a site, which has two consequences worth stating:
+
+- **A site is counted once however many markers it drew.** One CO is one site.
+  `countDrawnSites` counts markers with `atomIndex === 0`.
+- The atom offset is applied **before** any symmetry operation, so a molecule
+  turns with the crystal — and the drawing then agrees with the occupant the
+  operation lands on, a `CO.x` carried by a 4-fold being drawn exactly where
+  `CO.y` sits.
+
+**Open — atom colours.** `PrimResponse.species` is keyed by the *occupants'*
+chemical names, so a prim whose only occupant is `CO` has draw parameters for
+`CO` and none for `C` or `O`. An atom with no entry of its own is drawn as a
+shade of the occupant it belongs to, which is the convention `makeOccupantColors`
+already uses for occupants sharing a species. It keeps a molecular prim legible;
+it does not make C grey and O red. Serving per-atom draw parameters would, and
+is a field on an existing route rather than a new one.
+
+**Untested against real data.** No enumeration exists in any registered project
+for a prim with vacancies or with molecular occupants — only MgCd_o and
+SiGe_occ have enumerations, and both are simple binaries. Both paths are covered
+by fixed cases in `configurationDrawing.test.ts` and neither has been seen on
+screen.
+
+
+## What was got wrong, and what it looked like
+
+Kept because both mistakes were invisible as errors and visible only as a
+drawing that was quietly wrong — which is the kind this viewer is most exposed
+to, and the reason `configurationDrawing.ts` is a module that can be tested
+without three.js.
+
+**The superlattice vectors are the columns of `T`, not its rows.** The payload
+writes the matrix out row by row, and `S = P T` with `P` the prim lattice
+*column* vector matrix, so a lattice point is `u = T n` and carrying it back
+inside the cell is `u - T floor(T^-1 u)`. Using the rows agrees for every
+diagonal matrix — a 2×1×1 and a 2×2×2 both come out right — and fails only on a
+sheared cell. What it looked like: MgCd_o's `SCEL4_1_2_2_0_0_0` drew six sites
+of its eight, the two whose per-site lattice points fall outside the cell simply
+not appearing, and one of the two Cd atoms in the drawing was missing. The chip
+read `6 sites` and nothing said why.
+
+**A repetition is not indexed by the block.** The occupation belongs to the
+configuration's cell; the block is that cell repeated. Reading the occupation by
+the site's position in the *block* runs off the end of it as soon as the
+repetition is more than one, and every site past the first copy draws nothing.
+What it looked like: the atoms filled one corner of an outline eight times their
+size. Both a repeat and a periodic image are the same question — a lattice point
+outside the configuration's cell that has to be carried back into it — and
+answering it that way covers both with one piece of arithmetic.
+
+
+## Still to do
+
+- **Symmetry operations.** The prim viewer's Symmetry section has no counterpart
+  here yet, and it is the largest remaining gap. It should be richer for a
+  configuration than for a prim: an operation permutes the occupation as well as
+  moving the atoms, so the subgroup leaving the *configuration* invariant is its
+  own factor group — and that is computable in the browser from the `site_rep`
+  matrices `/prim/supercell/equivalents/` already returns, with no new route.
+  Whether the operation lands on a configuration that is *in* the enumeration is
+  worth saying too.
+- **The Summary block's symmetry rows are silent.** `/prim/symmetry/` and
+  `/prim/supercell/symmetry/` are not called here yet, so the block falls back
+  to saying nothing, which is what it does on the prim page before those routes
+  answer. Wiring them up is the same code.
+- **Copy and restore.** The prim viewer's view state, and its `COPY STATE` /
+  `RESTORE` caps, have no counterpart yet. A configuration's state has one more
+  thing in it — which configuration — and `configurationName` is the form it
+  should take.
+- **Deep links apply on load only.** `?enum_id=`, `?supercell_name=` and
+  `?configuration_id=` work on a fresh mount and are not watched afterwards, so
+  editing them in the address bar of a page already showing this route does
+  nothing. Nothing writes them back either, so the address bar does not follow
+  the selection and a configuration on screen cannot be copied out of it.
+- **The legend.** `drawnOccupants` is computed and not yet drawn. The prim
+  viewer's rule — list the occupants that actually appear, not the ones the prim
+  allows — is what it should follow, and a configuration is where that rule
+  finally earns its keep.
