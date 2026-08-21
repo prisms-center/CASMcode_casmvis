@@ -75,7 +75,7 @@ import {
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
 import SettingsPanel from "../lib/SettingsPanel";
 import SummaryBlock from "../lib/SummaryBlock";
-import {primSummary} from "../lib/primSummary";
+import {countedSymmetry, primSummary} from "../lib/primSummary";
 import {usePrimChrome} from "../lib/primViewChrome";
 import {
   backgroundGridValue,
@@ -1696,32 +1696,56 @@ function ProjectPrimVisReactPageImpl() {
     }
   }, [geometry, axesMode, unitCellVectors, supercell]);
 
-  // What the Summary block at the head of the rail reads.
-  //
   // `Mult.` is a scalar today, so unit -> super is a multiple of the identity.
-  // The block takes it as a matrix all the same: the redesigned Supercell
-  // settings are to set a full one, and the block's own rule -- a cell equal
-  // to the one before it is not written twice -- is about what the matrix is
-  // and not about how it was typed.
+  // The Summary block takes it as a matrix all the same: the redesigned
+  // Supercell settings are to set a full one, and the block's own rule -- a
+  // cell equal to the one before it is not written twice -- is about what the
+  // matrix is and not about how it was typed.
+  const unitToSuper = useMemo(
+    () => [
+      [mult, 0, 0],
+      [0, mult, 0],
+      [0, 0, mult],
+    ],
+    [mult],
+  );
+
+  // How many operations each cell's factor group has, counted here rather than
+  // asked for.
   //
-  // Nothing of the symmetry is passed yet. Naming a group is spglib's answer
-  // to give and there is no route that asks it without building a `Supercell`,
-  // which is the cost these pages are written to avoid; until there is, the
-  // rows carry the lattices, the matrices and the volumes, which are
-  // arithmetic the browser can do.
+  // The equivalents response carries every operation of the prim factor group
+  // with its integer matrix in the prim's own fractional coordinates, and
+  // which of them a cell keeps is a test on that matrix and the cell's
+  // transformation -- so all three counts follow the matrix as it is typed,
+  // with no request behind them. Naming those groups is spglib's answer to
+  // give and needs a route that does not exist yet; until it does, a count is
+  // what the rows say.
+  //
+  // The operations do not depend on the supercell the response was asked
+  // about, only on the prim, so a response still in flight for a newer matrix
+  // is no reason to wait.
+  const symmetry = useMemo(
+    () =>
+      equivalents === null
+        ? null
+        : countedSymmetry(
+            equivalents.operations.map((operation) => operation.site_rep.matrix_frac),
+            transformation,
+            unitToSuper,
+          ),
+    [equivalents, transformation, unitToSuper],
+  );
+
+  // What the Summary block at the head of the rail reads.
   const summary = useMemo(
     () =>
       primSummary({
         latticeVectors: geometry?.lattice_vectors ?? null,
         primToUnit: transformation,
-        unitToSuper: [
-          [mult, 0, 0],
-          [0, mult, 0],
-          [0, 0, mult],
-        ],
-        symmetry: null,
+        unitToSuper,
+        symmetry,
       }),
-    [geometry, transformation, mult],
+    [geometry, transformation, unitToSuper, symmetry],
   );
 
   const rail = (

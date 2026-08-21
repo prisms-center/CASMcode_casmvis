@@ -322,6 +322,73 @@ export function primSummary(input: PrimSummaryInput): PrimSummary {
   return {cells: rows, transforms, ops: opsValue(symmetry)};
 }
 
+// --- What the browser can count for itself ---
+//
+// Naming a group needs spglib, but *counting* one does not: a cell's factor
+// group is the operations of the prim factor group that leave that cell's
+// lattice invariant, which is a test on the transformation matrix alone. It
+// costs one 3x3 product per operation and no request, so the counts follow the
+// matrix as it is typed while any named symbol is still on its way.
+
+// Whether one operation leaves a lattice invariant.
+//
+// The test is `R L = L M` for integer `M`. Written in the prim's own
+// fractional coordinates -- where the operation is the integer matrix
+// `M_R = P^-1 R P` that its site rep carries -- the superlattice `S = P T` is
+// left invariant exactly when `T^-1 M_R T` is integral, and `M` is then that
+// matrix. It is done in integers throughout: `adj(T) M_R T` is exact, and
+// dividing by the determinant is a test of divisibility rather than a
+// division, so no tolerance enters and no lattice is called invariant because
+// a rounding went the helpful way.
+export function leavesLatticeInvariant(matrixFrac: Matrix3, T: Matrix3): boolean {
+  const det = determinant(T);
+  if (det === 0) {
+    return false;
+  }
+  const product = multiply(multiply(adjugate(T), matrixFrac), T);
+  return product.every((row) => row.every((entry) => entry % det === 0));
+}
+
+// How many of a group's operations leave a lattice invariant.
+export function countOpsLeavingLattice(
+  matricesFrac: Matrix3[],
+  T: Matrix3,
+): number {
+  return matricesFrac.filter((matrix) => leavesLatticeInvariant(matrix, T))
+    .length;
+}
+
+// The symmetry of the three cells as far as counting can take it.
+//
+// `matricesFrac` is every operation of the prim factor group, in the prim's
+// fractional coordinates -- `site_rep.matrix_frac` of the equivalents
+// response, which is asked for whatever the supercell is and does not depend
+// on it. Every one of them leaves the prim's own lattice invariant, that being
+// what makes it a factor group operation, so the prim's count is simply how
+// many there are.
+export function countedSymmetry(
+  matricesFrac: Matrix3[],
+  primToUnit: Matrix3,
+  unitToSuper: Matrix3,
+): PrimSymmetry {
+  const counted = (ops: number): CellSymmetry => ({
+    spaceGroup: null,
+    spaceGroupNumber: null,
+    pointGroup: null,
+    ops,
+  });
+
+  return {
+    latticePointGroup: null,
+    system: null,
+    prim: counted(matricesFrac.length),
+    unit: counted(countOpsLeavingLattice(matricesFrac, primToUnit)),
+    super: counted(
+      countOpsLeavingLattice(matricesFrac, multiply(primToUnit, unitToSuper)),
+    ),
+  };
+}
+
 // --- Arithmetic ---
 
 function norm(v: number[]): number {
@@ -354,6 +421,21 @@ export function determinant(m: Matrix3): number {
 // determinant is the handedness of the cell, which is not a count of anything.
 function volume(m: Matrix3): number {
   return Math.abs(determinant(m));
+}
+
+// The adjugate: the transpose of the matrix of cofactors, which is the inverse
+// times the determinant and so is integral wherever the matrix is.
+function adjugate(m: Matrix3): Matrix3 {
+  return [0, 1, 2].map((i) =>
+    [0, 1, 2].map((j) => {
+      const rows = [0, 1, 2].filter((r) => r !== j);
+      const columns = [0, 1, 2].filter((c) => c !== i);
+      const minor =
+        m[rows[0]][columns[0]] * m[rows[1]][columns[1]] -
+        m[rows[0]][columns[1]] * m[rows[1]][columns[0]];
+      return (i + j) % 2 === 0 ? minor : -minor;
+    }),
+  );
 }
 
 export function isIdentity(m: Matrix3): boolean {

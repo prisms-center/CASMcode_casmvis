@@ -14,6 +14,8 @@ import assert from "node:assert/strict";
 
 import {
   cellSymmetryReadings,
+  countOpsLeavingLattice,
+  countedSymmetry,
   latticeParameters,
   latticeValue,
   primSummary,
@@ -241,5 +243,141 @@ describe("the lattice row", () => {
 
   it("says nothing before the prim has arrived", () => {
     assert.equal(latticeValue(null, "cubic"), "");
+  });
+});
+
+// The point group of a simple cubic lattice, in that lattice's own fractional
+// coordinates: every signed permutation of the three axes, which is what
+// `site_rep.matrix_frac` carries for a prim on such a lattice. Written out
+// rather than quoted from a payload so that the test says where the 48 come
+// from.
+function cubicOperations(): number[][][] {
+  const permutations = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+  ];
+  const operations: number[][][] = [];
+  for (const permutation of permutations) {
+    for (let signs = 0; signs < 8; signs++) {
+      operations.push(
+        [0, 1, 2].map((i) =>
+          [0, 1, 2].map((j) =>
+            j === permutation[i] ? ((signs >> i) & 1 ? -1 : 1) : 0,
+          ),
+        ),
+      );
+    }
+  }
+  return operations;
+}
+
+describe("counting the operations a cell keeps", () => {
+  const operations = cubicOperations();
+
+  it("keeps every operation of the lattice itself", () => {
+    assert.equal(operations.length, 48);
+    assert.equal(countOpsLeavingLattice(operations, IDENTITY), 48);
+  });
+
+  it("keeps them all for a cell that is the lattice scaled", () => {
+    // A cubic block of a cubic lattice is cubic: `n I` is the worst case for
+    // building a supercell and the easiest for this test.
+    assert.equal(countOpsLeavingLattice(operations, times(2)), 48);
+  });
+
+  it("keeps the tetragonal sixteen when one axis is doubled", () => {
+    assert.equal(
+      countOpsLeavingLattice(operations, [
+        [2, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+      ]),
+      16,
+    );
+    assert.equal(
+      countOpsLeavingLattice(operations, [
+        [2, 0, 0],
+        [0, 2, 0],
+        [0, 0, 1],
+      ]),
+      16,
+    );
+  });
+
+  it("counts a cell that is not diagonal by the same test", () => {
+    // The body-centred tetragonal cell a rotation of 45 degrees about z
+    // gives: a diagonal would say nothing about it, and the test never asks
+    // for one.
+    assert.equal(
+      countOpsLeavingLattice(operations, [
+        [1, 1, 0],
+        [-1, 1, 0],
+        [0, 0, 1],
+      ]),
+      16,
+    );
+  });
+
+  it("keeps only the orthorhombic eight when all three axes differ", () => {
+    assert.equal(
+      countOpsLeavingLattice(operations, [
+        [3, 0, 0],
+        [0, 2, 0],
+        [0, 0, 1],
+      ]),
+      8,
+    );
+  });
+
+  it("counts nothing for a matrix that is no supercell at all", () => {
+    assert.equal(
+      countOpsLeavingLattice(operations, [
+        [1, 0, 0],
+        [1, 0, 0],
+        [0, 0, 1],
+      ]),
+      0,
+    );
+  });
+});
+
+describe("what the counts alone say", () => {
+  const operations = cubicOperations();
+
+  it("counts each cell in the chain, and names none of them", () => {
+    const symmetry = countedSymmetry(
+      operations,
+      [
+        [2, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+      ],
+      times(2),
+    );
+    assert.equal(symmetry.prim?.ops, 48);
+    assert.equal(symmetry.unit?.ops, 16);
+    // The supercell is `diag(4, 2, 2)`, tetragonal along the same axis.
+    assert.equal(symmetry.super?.ops, 16);
+    assert.equal(symmetry.prim?.spaceGroup, null);
+    assert.equal(symmetry.latticePointGroup, null);
+  });
+
+  it("reads onto the rows as counts until something names them", () => {
+    const summary = primSummary({
+      latticeVectors: FCC_VECTORS,
+      primToUnit: IDENTITY,
+      unitToSuper: times(2),
+      symmetry: countedSymmetry(operations, IDENTITY, times(2)),
+    });
+    assert.deepEqual(summary.cells, [
+      {level: "PRIM LATTICE", value: latticeValue(latticeParameters(FCC_VECTORS), null), aside: ""},
+      {level: "PRIM", value: "48 ops", aside: ""},
+      {level: "SUPER", value: "48 ops", aside: ""},
+    ]);
+    assert.equal(summary.ops, "48 in the supercell factor group");
   });
 });
