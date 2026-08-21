@@ -15,6 +15,8 @@
 // say, and which of them there are, is `primSummary.ts`; where they sit is
 // here.
 
+import {Fragment} from "react";
+
 import Box from "@mui/material/Box";
 
 import {usePrimChrome} from "./primViewChrome";
@@ -48,6 +50,30 @@ const MATRIX_LINE_HEIGHT = "15px";
 // which is what a conventional cell of a centred lattice doubled along one
 // vector already asks for.
 const ENTRY_WIDTH = 26;
+
+// A row's value, wrapped between its readings and never inside one.
+//
+// The lattice rows are the only values long enough to wrap -- a triclinic cell
+// has six readings -- and a break inside one of them puts `γ =` at the end of
+// a line and `120.00°` at the start of the next, which reads as two things
+// rather than one. The readings are what a comma separates, which is the same
+// rule the rail's own headers follow.
+function Readings({text}: {text: string}) {
+  const readings = text.split(", ");
+  return (
+    <>
+      {readings.map((reading, index) => (
+        <Fragment key={reading}>
+          {index > 0 && " "}
+          <Box component="span" sx={{whiteSpace: "nowrap"}}>
+            {reading}
+            {index < readings.length - 1 && ","}
+          </Box>
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 export interface SummaryBlockProps {
   summary: PrimSummary;
@@ -115,7 +141,7 @@ export function SummaryBlock({summary}: SummaryBlockProps) {
               component="span"
               sx={{flexGrow: 1, minWidth: 0, fontSize: VALUE_FONT_SIZE}}
             >
-              {row.value}
+              <Readings text={row.value}/>
             </Box>
             <Box
               component="span"
