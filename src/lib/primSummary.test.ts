@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 
 import {
   cellSymmetryReadings,
+  formatEntry,
   countOpsLeavingLattice,
   countedSymmetry,
   latticeParameters,
@@ -33,6 +34,15 @@ const CONVENTIONAL = [
   [-1, 1, 1],
   [1, -1, 1],
   [1, 1, -1],
+];
+
+// The prim cell read against the conventional one: `U->S` when the supercell
+// drawn is the prim's own cell and the unit cell holds four of it. Every entry
+// is a half, and the volume is a quarter.
+const PRIM_OF_CONVENTIONAL = [
+  [0.0, 0.5, 0.5],
+  [0.5, 0.0, 0.5],
+  [0.5, 0.5, 0.0],
 ];
 
 const times = (n: number) => [
@@ -109,6 +119,15 @@ describe("the chain of cells", () => {
     ]);
   });
 
+  it("writes a supercell smaller than the cell it is read in as a fraction", () => {
+    // The prim cell drawn against a conventional cell that holds four of it:
+    // a quarter of a unit cell, and rounding it would say the supercell holds
+    // a number of cells it does not.
+    const {transforms} = rows(CONVENTIONAL, PRIM_OF_CONVENTIONAL);
+    assert.equal(transforms[1].ratio, "1/4 unit / super");
+    assert.equal(transforms[2].ratio, "1 prim / super");
+  });
+
   it("counts a left-handed cell by its size, not its sign", () => {
     const T = [
       [-1, 0, 0],
@@ -116,6 +135,24 @@ describe("the chain of cells", () => {
       [0, 0, 2],
     ];
     assert.equal(summaryTransforms(T, IDENTITY)[2].ratio, "2 prim / super");
+  });
+});
+
+describe("a number in a reading", () => {
+  it("writes a whole number plainly", () => {
+    assert.equal(formatEntry(2), "2");
+    assert.equal(formatEntry(-1), "-1");
+    assert.equal(formatEntry(0), "0");
+  });
+
+  it("writes a fraction as one", () => {
+    assert.equal(formatEntry(0.5), "1/2");
+    assert.equal(formatEntry(-0.75), "-3/4");
+    assert.equal(formatEntry(1 / 3), "1/3");
+  });
+
+  it("falls back to a decimal for no simple fraction at all", () => {
+    assert.equal(formatEntry(Math.PI), "3.142");
   });
 });
 

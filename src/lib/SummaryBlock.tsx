@@ -32,6 +32,7 @@ import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 
 import {usePrimChrome} from "./primViewChrome";
+import {formatEntry} from "./primSummary";
 import type {PrimSummary} from "./primSummary";
 
 // How wide the column of row names is. Fixed, as the rail's own title column
@@ -233,7 +234,9 @@ export function SummaryBlock({summary}: SummaryBlockProps) {
                 }}
               >
                 {transform.matrix.map((row, i) =>
-                  row.map((entry, j) => <span key={`${i}${j}`}>{entry}</span>),
+                  row.map((entry, j) => (
+                    <span key={`${i}${j}`}>{formatEntry(entry)}</span>
+                  )),
                 )}
               </Box>
               <Box

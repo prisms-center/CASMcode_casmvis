@@ -266,9 +266,53 @@ export function opsValue(symmetry: PrimSymmetry | null): string | null {
 }
 
 // `N x / y` -- "N x per y" -- which names both cells and reads the same on a
-// row, on a closed section, and in a chip.
+// row, on a closed section, in a chip, and beside a matrix in the settings.
+//
+// The count is written by the rule below, so a supercell that is half a unit
+// cell says `1/2 unit / super`. Two slashes in one reading is not ideal and is
+// still the honest one: the first is the ratio's own word and the second is
+// "per", and rounding the count to `0` or `1` would say the supercell holds a
+// number of cells it does not.
 export function volumeRatio(n: number, of: string, per: string): string {
-  return `${n} ${of} / ${per}`;
+  return `${formatEntry(n)} ${of} / ${per}`;
+}
+
+// How wide a denominator a fraction is written over. Beyond this the number is
+// written as a decimal instead: the fractions that arise are `k / det(P->U)`,
+// and a unit cell of more than sixty-four prim cells is not one anybody is
+// reading a supercell against.
+const LARGEST_DENOMINATOR = 64;
+
+// How near a whole number counts as being one. See `unitToSuperOf` in
+// `supercellMatrices`: the rational entries this has to tell apart are
+// `k / det(P->U)`, and a determinant is a handful of cells.
+const WHOLE_ENTRY = 1e-9;
+
+// A number as a matrix entry or a count of cells is written.
+//
+// A whole number is written plainly; anything else is written as the fraction
+// it is -- `1/2`, `-3/4`. The reader's question about a held `U->S` is how many
+// unit cells the supercell is, and `0.5` answers it in a unit the question was
+// not asked in. A decimal is the last resort, for a number that is no simple
+// fraction at all.
+//
+// Here rather than with the matrices themselves because it is a matter of
+// wording, which is what this file holds -- and because `volumeRatio` above
+// needs it, while `supercellMatrices` already reads its arithmetic from here.
+export function formatEntry(x: number): string {
+  if (!Number.isFinite(x)) {
+    return "—";
+  }
+  if (Math.abs(x - Math.round(x)) < WHOLE_ENTRY) {
+    return `${Math.round(x)}`;
+  }
+  for (let d = 2; d <= LARGEST_DENOMINATOR; d++) {
+    const n = x * d;
+    if (Math.abs(n - Math.round(n)) < 1e-6) {
+      return `${Math.round(n)}/${d}`;
+    }
+  }
+  return x.toFixed(3);
 }
 
 // The three transformations, in the order they are drawn.
@@ -448,8 +492,17 @@ export function determinant(m: Matrix3): number {
 
 // How many cells of the smaller one the larger holds. The sign of the
 // determinant is the handedness of the cell, which is not a count of anything.
+//
+// Rounded when it is a whole number to within nothing: `U->S` can be a matrix
+// of exact fractions, and the determinant of one is a whole number reached
+// through three divisions -- "8.000000000000002" cells is a count nobody wants
+// to read. A volume that is genuinely fractional is left as it is, since a
+// supercell smaller than the cell it is read in is exactly what that says.
+const WHOLE = 1e-9;
+
 function volume(m: Matrix3): number {
-  return Math.abs(determinant(m));
+  const size = Math.abs(determinant(m));
+  return Math.abs(size - Math.round(size)) < WHOLE ? Math.round(size) : size;
 }
 
 // The adjugate: the transpose of the matrix of cofactors, which is the inverse

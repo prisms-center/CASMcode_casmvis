@@ -77,7 +77,7 @@ and never has to name a shape at all.*
 
 The exact matrix is never more than one click away, since opening the section shows it, and the drawing shows it too. What the closed header is for is the size of what is on screen, and the number of primitive cells is that size whether or not the matrix is diagonal.
 
-The same rule applies to `T_scel` once `Mult.` can be a diagonal or a full matrix: the header reads the product, not the two factors.
+The same rule applies to `prim → super`, which is now a matrix of its own and no longer a cell multiplied by a number: were the header ever to speak again, it would read the product and not the two factors.
 
 
 ## Decisions
@@ -433,20 +433,18 @@ Still open:
 
 ### The Supercell settings
 
-**Unit cell type** — a select: `Primitive`, `Conventional`, `General`. This replaces resetting the matrix by hand: primitive is the identity, and general is the user's own matrix.
+**Built.** The scalar `Mult.` is gone and the section sets two integer matrices, `prim → unit` and one of the two supercell transformations. The third follows from them, and the arithmetic between the three is in `supercellMatrices.ts`.
 
-> **The conventional cell is now served.** `/prim/symmetry/` carries it for a
+**Unit cell type** — a select: `Primitive`, `Conventional`, `General`. This replaces resetting the matrix by hand: primitive is the identity, and general is the user's own matrix. `Conventional` is disabled for a prim whose lattice is not centred, where the conventional cell is the prim cell and the choice would do nothing.
+
+> **The conventional cell is served.** `/prim/symmetry/` carries it for a
 > centred lattice, as the integer matrix `T` with `C = P T` and as lattice
 > vectors in the prim's own orientation, and it is lattice-only as required —
-> spglib's dataset for the prim lattice alone, which builds no `Supercell`. The
-> Summary block already reads it. What is left for this select is to set the
-> matrix from it, and to disable the option for a prim whose lattice is not
-> centred, where the conventional cell is the prim cell and the choice would do
-> nothing.
+> spglib's dataset for the prim lattice alone, which builds no `Supercell`.
 
-**Prim → unit** is drawn under it. It is editable only for `General`, and only then does it carry a `MAKE CANONICAL` of its own. For `Primitive` it is not drawn at all; for `Conventional` it is drawn but held.
+**Prim → unit** is drawn under it. It is editable only for `General`, and only then does it carry an `ENTRIES` toggle and a `MAKE CANONICAL` of its own. For `Primitive` it is not drawn at all; for `Conventional` it is drawn but held. A unit cell is a supercell of the prim like any other, so it is typed under the same control and the same constraints the supercell is, and there are two `ENTRIES` toggles in the section — each directly over the matrix it governs, and neither reaching the other.
 
-**Both supercell transformations are always drawn.** A `SET` toggle chooses which one is being edited — `unit → super` or `prim → super`; the other greys and reads as a result that follows. Beside it, a mode toggle in the shape of `PERSP | ORTHO`:
+**Both supercell transformations are always drawn.** A `SET` toggle chooses which one is being edited — `unit → super` or `prim → super`; the other reads as a result that follows. Beside it, a mode toggle in the shape of `PERSP | ORTHO`:
 
 | Mode | What is editable |
 |------|------------------|
@@ -454,11 +452,72 @@ Still open:
 | `diag` | the diagonal; the off-diagonals are held at zero |
 | `3×3` | every entry |
 
-The block is held at the height of the tallest mode, so switching never moves what is under it.
+Choosing a narrower mode narrows the matrix on the press rather than waiting to be typed into: a zero on screen that the drawing is not using is the settings saying something untrue. Widening changes nothing.
 
-**`MAKE CANONICAL`** acts on `prim → super`, because that is the matrix CASM defines a canonical form for. It canonicalises `prim → super` and then rewrites `unit → super` so the pair still agrees with `prim → unit`.
+**The labels are read, not just found.** `PRIM → UNIT`, `SET`, `ENTRIES` and the Copy beside each label are one step up in size and one step darker than the rail's own `SETTINGS` eyebrow: that eyebrow names the rail once and is not meant to be read again, while these name which of three matrices is under the pointer and are read every time one is typed. A rule divides the two halves of the section — the cell the drawing is read in, above; the supercell drawn in it, below — because a section this tall wants somewhere for the eye to stop more than it wants two more headings, and both halves already name themselves.
 
-**Copy** sits beside every 3×3 label and returns the matrix as JSON in CASM's row order — `[[-2, 1, 1], [2, -1, 1], [2, 1, -1]]` — ready to paste into a CASM input file.
+**An entry is either typed into or read, never both.** What is read — the matrix the toggle is not on, the entries a mode does not offer, every entry of a cell the page decided — is drawn as the Summary block draws one, plain and quiet, and not as a greyed-out box: a box says something could be typed there. That is also what lets a matrix of fractions be shown at all. The whole block is nine entries tall whichever mode is in force, so switching never moves what is under it.
+
+**`MAKE CANONICAL`** acts on `prim → super`, because that is the matrix CASM defines a canonical form for, and the answer lands in whichever box is being set — so `unit → super` is rewritten and the pair still agrees with `prim → unit`. **`MAKE RIGHT-HANDED`** acts on the same cell, and does it by negating whichever matrix is being typed: `P→S` is `P→U` times `U→S`, so negating either factor negates the product.
+
+**Copy** sits beside every 3×3 label and returns the matrix as JSON in CASM's row order — `[[-2, 1, 1], [2, -1, 1], [2, 1, -1]]` — ready to paste into a CASM input file. That example is the worked one: the conventional cell of an FCC prim, doubled along its first vector.
+
+**What each matrix comes to is written beside its label** — `4 prim / unit` — in the same words the Summary block uses on the rows these fields set. The two do say it twice, and deliberately: the block is a reading of the whole drawing, and this is the answer to the entry just typed, at the place it was typed, where a reader watching the volume change should not have to look up the rail for it.
+
+A count that is not whole is written as a fraction, in the settings and on the block alike: a supercell smaller than the cell it is read in says `1/4 unit / super`. Two slashes in one reading is not ideal and is still the honest one — the first is the ratio's own word and the second is "per" — while rounding the count would say the supercell holds a number of cells it does not.
+
+### What the two matrices decide
+
+> **Decided — the equivalents and the applied operations are the supercell's.**
+> Both were asked about `prim → unit`, which was right while `unit → super` was
+> a scalar: the orbits of `T` and of `T m` correspond, so touring one toured
+> the other. They part company the moment `unit → super` can be sheared, and
+> the tour would then walk the orientations of a cell nobody is looking at —
+> one of them, for a primitive unit cell. Both now ask about `prim → super`.
+
+An applied operation turns **both** matrices and leaves `unit → super` alone. The operation turns the crystal and the cells the drawing is read in go with it — `U' = R U` is what keeps the unit cell outline around the atoms it held, and `S' = R S` is the image supercell the answer already names — while how many unit cells the supercell is does not move at all, since `S' = R U M = U' M`. So the settings under the toggle keep their shape through a step, and the unit cell type still reads true: the image of a primitive cell is a primitive cell, written in turned coordinates.
+
+Stepping to an equivalent is the other way round: it is a different supercell of the same crystal, nothing has been carried anywhere, and the unit cell stays where it is.
+
+> **Decided — `unit → super` may read as a fraction.**
+> It is `prim → unit` inverted against `prim → super`, and a supercell typed
+> straight into `prim → super` need be no whole number of the unit cells it is
+> being read in. Half a cell along one vector is a true reading of what was
+> typed, and it is written as a fraction — `1/2`, `-3/4` — rather than rounded
+> into a lie or refused as it was typed. Everything the drawing is made from
+> stays exact: `prim → super` is what the server is asked about, and it is
+> either typed itself or a product of two integer matrices.
+>
+> Only `prim → super` can hold such a supercell, so a supercell the page was
+> *handed* — a step to an equivalent, a canonical form — moves the toggle there
+> rather than rounding itself into a cell nobody asked for.
+
+> **Decided — a fractional `unit → super` takes the unit cell outline away.**
+> `Cell lines` offers `Unit cells` only while the supercell is a whole number
+> of them, and a view already set that way is moved to `Supercell only` when
+> the matrix stops being one. Half a cell along a vector is not a cell the
+> drawing is made of, and an outline of them would be a grid laid over the
+> atoms rather than the cells they fill. The choice comes back, undisabled, the
+> moment the matrix does. Nothing is forgotten in the move: both settings ask
+> the server to bring the sites inside the supercell, so it is the same
+> question and the same atoms, and a state pasted with operations applied keeps
+> them.
+
+> **Decided — the unit cells outlined are the ones the atoms are in.**
+> `box(n)` cannot describe them once `unit → super` is a full matrix, and the
+> obvious replacement — the cells whose own corner falls inside the supercell —
+> is `det(U→S)` of them and the right volume, but it is not the region the
+> atoms fill unless `U→S` is diagonal: a sheared supercell is a slanted
+> parallelepiped, and the cells of a lattice never tile one. The atoms settle
+> it, through the `cellsHolding` that `drawnCells.ts` was written for and that
+> the primitive-cell outline already argues for: every atom is in the cell it
+> is inside of, so no atom is outside the cells drawn and no cell is drawn
+> empty, and for a repeat count it gives back exactly the block it replaces.
+> The periodic images are left out of the question — an image sits at the far
+> face of a cell it does not belong to, and counting one would draw a shell of
+> empty cells around the block.
+
+**The state text carries the two matrices and nothing about how they were typed.** `supercell` is `prim_to_unit` and `prim_to_super`; `unit → super` follows from them, and which box the `SET` toggle was on, how much of it the mode offered, and which kind of unit cell was chosen are all worked out afresh when a state is put on — as they are when the page opens. A mode read back from text could contradict the matrix under it, and this cannot. A state written before `unit → super` was a matrix carries `transformation` and a scalar `mult`; both are still read, and they name the same two cells.
 
 ## Notation
 

@@ -21,12 +21,16 @@ const STATE: PrimViewState = {
   highlighting: {key: "asymmetric_unit", value: "s1"},
   markers: {scale: 0.75, unhighlighted_scale: 0.4},
   supercell: {
-    transformation: [
+    prim_to_unit: [
       [1, 1, 0],
       [0, 1, 0],
       [0, 0, 1],
     ],
-    mult: 2,
+    prim_to_super: [
+      [2, 2, 0],
+      [0, 2, 0],
+      [0, 0, 2],
+    ],
   },
   symmetry: {operation: 13, hold_camera: true, show_element: false},
   view_options: {
@@ -130,16 +134,32 @@ describe("the settings text", () => {
 
   it("refuses a matrix that is not three rows of three whole numbers", () => {
     for (const bad of [
-      '{"supercell": {"transformation": [[1, 0, 0], [0, 1, 0]]}}',
-      '{"supercell": {"transformation": [[1, 0], [0, 1], [0, 0]]}}',
-      '{"supercell": {"transformation": [[1.5, 0, 0], [0, 1, 0], [0, 0, 1]]}}',
-      '{"supercell": {"transformation": "diag(2)"}}',
+      '{"supercell": {"prim_to_unit": [[1, 0, 0], [0, 1, 0]]}}',
+      '{"supercell": {"prim_to_unit": [[1, 0], [0, 1], [0, 0]]}}',
+      '{"supercell": {"prim_to_unit": [[1.5, 0, 0], [0, 1, 0], [0, 0, 1]]}}',
+      '{"supercell": {"prim_to_unit": "diag(2)"}}',
     ]) {
       const {state, problems} = parsePrimViewState(bad);
       assert.equal(state, null, bad);
       assert.ok(problems.length > 0, bad);
-      assert.match(problems[0], /supercell\.transformation/, bad);
+      assert.match(problems[0], /supercell\.prim_to_unit/, bad);
     }
+  });
+
+  it("still reads the unit cell and the multiplier a state used to carry", () => {
+    const {state, problems} = parsePrimViewState(
+      '{"supercell": {"transformation": [[1, 1, 0], [0, 1, 0], [0, 0, 1]],' +
+        ' "mult": 2}}',
+    );
+    assert.deepEqual(problems, []);
+    assert.deepEqual(state?.supercell, {
+      transformation: [
+        [1, 1, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+      ],
+      mult: 2,
+    });
   });
 
   it("takes two rows for the chosen grid cell, and only two", () => {
