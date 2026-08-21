@@ -181,20 +181,27 @@ reading it could carry — the shape of the cell, the volume, the matrix itself 
 and a reading written twice on one column is one to reconcile rather than to
 take in. It is the one section that always has a value and says none of it.
 
-**A change of project starts over what belongs to the crystal, and keeps what
-belongs to the view.** The rule a state pasted from another project already
-followed — `T_unit`, a highlight and everything applied mean something else in
-another prim — is the same rule the project selector needs, and it was not
-being applied there: the supercell matrix carried across, so opening another
-prim drew a `2×1×1` of it that nobody had asked for. Going now are the
-supercell matrix and its multiplier, the operation chosen, and everything
-applied; the operation especially, since it is an *index* into a factor group
-and number seven of one prim is not number seven of the next. Staying are the
-marker sizes, which cells are outlined, the projection, and where the camera
-stands, none of which are about the crystal. The settings are dropped before
-the new prim is asked for, with the previous prim's answers, since a matrix
-left standing would be sent as a request for a supercell of the prim that has
-just gone.
+**Opening another prim leaves the page as a reload of it would.** That is the
+whole of the rule for changing project, and it is the second one written: the
+first sorted the settings into those that belong to the crystal and those that
+belong to the view, kept the second sort, and was wrong in the way such lists
+are always wrong — it was already out of date when it was written, and a
+setting added later would not have been in it. This one needs no list. The page
+is keyed by the project, so react drops it and builds it again, and every
+setting, every answer from the server and every open section are at their
+defaults because they have never been anything else.
+
+What it costs is the sections a reader had open and the fold on the Summary
+block: those go too, since a reload closes them. What it settles, besides the
+supercell matrix that was carrying across, is the older crash this document
+already records — the previous prim's answers being read against the next
+prim's basis. There is no longer a moment at which the two exist together.
+
+**One thing crosses, because it was asked for.** A state pasted from another
+project sends the view to that project and is restored there; it is handed over
+outside the page, with the text that was pasted, and the box opens on the other
+side with the text back in it and what came of it written underneath. A reader
+who pressed RESTORE is owed an answer, and the page they pressed it on is gone.
 
 **A cell is named the same everywhere.** `prim`, `unit`, `super` — the legend's
 short forms — on the Projection axes header as well. Cartesian is `cart`, and

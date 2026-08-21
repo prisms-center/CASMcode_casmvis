@@ -309,27 +309,28 @@ function asCellSymmetry(
       };
 }
 
-function ProjectPrimVisReactPageImpl() {
+// A state pasted from another project, waiting for that project's page.
+//
+// Module scope, and not a ref, because the page it is waiting for is not this
+// page: a state naming another prim sends the view to that project, and a
+// change of project builds the page again from nothing -- which is the whole
+// of the rule and is what the `key` at the foot of this file does. This is the
+// one thing that crosses that boundary, and it crosses because the reader
+// asked for it: they pressed RESTORE on a state naming another prim, and the
+// answer to that press cannot die with the page it was pressed on.
+//
+// The text is carried with it so the box on the other side can be filled with
+// what was pasted: an answer has to be readable beside what caused it.
+//
+// Read once and cleared, so a change of project that nobody asked a question
+// with -- or a reload -- starts with nothing pending.
+let pendingRestore: {state: PrimViewState; text: string} | null = null;
+
+function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
   useColorScheme();
   const chrome = usePrimChrome();
   const navigate = useNavigate();
-  const {proj_id} = useParams<{ proj_id: string }>();
   const toolbar_height = 80;
-
-  // KNOWN HAZARD: this returns before the thirty-odd hooks below it, which
-  // breaks the rule that every render calls the same hooks in the same order.
-  // It does not fire today -- the only route that renders this page is
-  // `/project/:proj_id/prim/react/vis`, which cannot match without a
-  // `proj_id` -- but a render where it did would be followed by one where it
-  // did not, and react would throw on the count. That throw now reaches the
-  // error boundary rather than blanking the page, which is the same failure a
-  // change of project used to cause; see the commit that added it.
-  //
-  // The fix is to lift the guard into the wrapper below, where it can decide
-  // between `NotFound` and the implementation before either mounts.
-  if (!proj_id) {
-    return <NotFound/>;
-  }
 
   // -- Context from ProjectProvider --
   const {fetchProjects} = useProject();
@@ -559,63 +560,21 @@ function ProjectPrimVisReactPageImpl() {
     fetchData();
   }, []);
 
-  // Follow the route: the page component is reused when only `proj_id`
-  // changes, so the select would otherwise keep showing the project it was
-  // first mounted with.
-  useEffect(() => {
-    setSelectedProject(proj_id);
-  }, [proj_id]);
-
-  // Fetch the prim geometry
+  // Fetch the prim geometry.
+  //
+  // Nothing is dropped first, and nothing needs to be: this page belongs to
+  // one project for as long as it is mounted -- see the `key` on it at the
+  // foot of this file -- so there is no previous prim's answers to clear, and
+  // no moment at which they could be read against this prim's basis.
   useEffect(() => {
     let isActive = true;
     const run = async () => {
       setLoading(true);
       setError("");
-      // Drop everything the *previous* prim's answers built, before the new
-      // prim's arrives rather than after. These are all described against a
-      // basis: the supercell's site translations are cell-major and
-      // basis-minor, and its images name a sublattice each. Left standing,
-      // they are read against whichever basis is in `geometry` at the time --
-      // and a prim with fewer sites than the last one has no sublattice for
-      // an image of it to be of, which is a crash and not a wrong picture.
-      //
-      // Cleared here and not in the success branch so that the pair is never
-      // mismatched in either order, whichever response arrives first.
-      setSupercell(null);
-      setEquivalents(null);
-      setFrozenBase(null);
-      setPrimSymmetry(null);
-      setNamedCells(null);
-
-      // And start over the settings that mean something else in another prim,
-      // which is the rule a state pasted from another project already follows:
-      // the supercell matrix and its multiplier, the operation chosen, and
-      // everything applied. `2x1x1` of one crystal is not `2x1x1` of the next,
-      // and an operation is an *index* into a factor group -- number seven of
-      // one prim is not number seven of another, and would be applied as
-      // whatever the new prim's seventh happens to be.
-      //
-      // What is kept is what is about the view rather than about the crystal:
-      // the marker sizes, which cells are outlined, the projection, where the
-      // camera stands. Those mean the same thing whatever is drawn.
-      //
-      // Before the fetch rather than after it, with the answers above: a
-      // matrix left standing is a request for a supercell of the previous
-      // prim, and it would be sent the moment `proj_id` changed.
-      setTransformation(IDENTITY_TRANSFORMATION);
-      setMult(1);
-      setOperationIndex(null);
-      resetPosition();
-
       try {
         const data = await fetchPrimGeometry(proj_id);
         if (isActive) {
           setGeometry(data);
-          // The attribute values change with the prim, so start over rather
-          // than keeping a value the new prim may not have.
-          setHighlightKey(NO_HIGHLIGHT);
-          setHighlightValue("");
         }
       } catch (e: any) {
         if (isActive) {
@@ -974,12 +933,6 @@ function ProjectPrimVisReactPageImpl() {
 
   };
 
-  // A state pasted from another project waits here for that project's prim to
-  // arrive. Held in a ref because nothing renders from it: it is read once, by
-  // the effect below, and it must not be applied before the fetch that starts
-  // the view over for a new prim has had its say.
-  const pendingStateRef = useRef<PrimViewState | null>(null);
-
   const restoreState = () => {
     // Whatever comes of this is written into the strip, so the strip opens
     // first. An empty box is the ordinary first press -- there has to be
@@ -1018,7 +971,7 @@ function ProjectPrimVisReactPageImpl() {
         setStateNote("");
         return;
       }
-      pendingStateRef.current = state;
+      pendingRestore = {state, text: stateText};
       setSelectedProject(state.project);
       navigate(`/project/${state.project}/prim/react/vis`);
       setStateNote(`Opening ${state.project}...`);
@@ -1029,19 +982,28 @@ function ProjectPrimVisReactPageImpl() {
     setStateNote("Restored.");
   };
 
+  // The other half of a restore that changed project. This page is a fresh
+  // one, so it opens the strip and fills it in as well as applying the state:
+  // what was pressed happened on the page before this, and nothing of it would
+  // otherwise be on screen to answer.
   useEffect(() => {
-    const pending = pendingStateRef.current;
+    const pending = pendingRestore;
     if (pending === null) {
       return;
     }
-    if (geometry !== null && geometry.proj_id === pending.project) {
-      pendingStateRef.current = null;
-      applyState(pending);
-      setStateNote(`Restored, in ${pending.project}.`);
+    if (geometry !== null && geometry.proj_id === pending.state.project) {
+      pendingRestore = null;
+      applyState(pending.state);
+      setStateOpen(true);
+      setStateText(pending.text);
+      setStateProblems([]);
+      setStateNote(`Restored, in ${pending.state.project}.`);
     } else if (error !== "") {
-      pendingStateRef.current = null;
+      pendingRestore = null;
+      setStateOpen(true);
+      setStateText(pending.text);
       setStateProblems([
-        `project: ${pending.project} could not be opened: ${error}`,
+        `project: ${pending.state.project} could not be opened: ${error}`,
       ]);
       setStateNote("");
     }
@@ -3061,9 +3023,33 @@ function ProjectPrimVisReactPageImpl() {
 }
 
 export default function ProjectPrimVisReactPage() {
+  const {proj_id} = useParams<{proj_id: string}>();
+  if (!proj_id) {
+    return <NotFound/>;
+  }
+
+  // Keyed by the project, which is the whole of the rule for changing one:
+  // **opening another prim leaves the page in the state a reload of it would.**
+  // React drops this subtree and builds it again when the key changes, so
+  // every setting, every answer from the server and every open section go back
+  // to what a fresh page has, without a list of them to keep up to date -- and
+  // it was such a list, quietly out of date, that once carried a supercell
+  // matrix onto a prim that had never been asked for one.
+  //
+  // It also settles an older hazard for good. The previous prim's answers are
+  // all described against a basis -- a supercell's site translations are
+  // cell-major and basis-minor, and its periodic images name a sublattice
+  // each -- and reading one against the next prim's basis threw inside a
+  // `useMemo` and took the page down with it. There is no longer a moment at
+  // which the two could meet: a prim's answers live and die with the page that
+  // asked for them.
+  //
+  // The provider stays outside the key: the list of projects is the same list
+  // whichever of them is open, and refetching it would be the one thing a
+  // reload does that nobody asked for.
   return (
     <ProjectProvider>
-      <ProjectPrimVisReactPageImpl/>
+      <ProjectPrimVisReactPageImpl key={proj_id} proj_id={proj_id}/>
     </ProjectProvider>
   );
 }
