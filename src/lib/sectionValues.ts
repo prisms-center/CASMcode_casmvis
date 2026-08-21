@@ -21,9 +21,6 @@
 
 import type {PrimBackgroundGrid, PrimCellLines} from "./primViewOptions";
 
-// A 3x3 integer matrix, by its rows, as CASM writes a transformation matrix.
-export type Matrix3 = number[][];
-
 const CELL_LINES_WORDING: Record<PrimCellLines, string> = {
   primitive: "primitive cells",
   unit: "unit cells",
@@ -77,29 +74,13 @@ export function markersValue(markerScale: number): string {
   return `size ${markerScale.toFixed(1)}×`;
 }
 
-// 3. Supercell -- always a value.
+// 3. Supercell -- nothing.
 //
-// Named when it can be named, counted when it cannot. `2x1x1` is a reading of
-// a diagonal, and a matrix that is not diagonal has no diagonal to read: what
-// the header is for is the size of what is on screen, and the number of
-// primitive cells is that size either way.
-//
-// Read off the product the drawing is actually built from, not off the two
-// factors the settings hold separately.
-export function supercellValue(transformation: Matrix3, mult: number): string {
-  const scel = transformation.map((row) => row.map((entry) => entry * mult));
-  const volume = Math.abs(determinant3(scel));
-
-  if (isIdentity(scel)) {
-    return `primitive, vol. ${volume}`;
-  }
-  if (isDiagonal(scel)) {
-    return `${scel[0][0]}×${scel[1][1]}×${scel[2][2]}, vol. ${volume}`;
-  }
-  // `conventional, vol. N` belongs here, once the conventional cell can be
-  // asked for -- see the TODO in the design notes.
-  return `vol. ${volume}`;
-}
+// The section is the one that always has a value and never says it: what its
+// header could carry -- the shape of the cell, the volume, the matrix itself
+// -- is written in full in the Summary block at the head of the rail, two
+// inches above it. The wording that read it off the product of `T` and
+// `Mult.` is in the history, should the block ever leave the head of the rail.
 
 // 4. Symmetry -- nothing until an operation is chosen. CASM's own description
 // of the operation, which is a proper name and keeps its case.
@@ -124,20 +105,4 @@ export function viewOptionsValue(cellLines: PrimCellLines): string {
 // section itself.
 export function backgroundGridValue(grid: PrimBackgroundGrid): string | null {
   return grid === "none" ? null : BACKGROUND_GRID_WORDING[grid];
-}
-
-function determinant3(m: Matrix3): number {
-  return (
-    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
-    m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
-    m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
-  );
-}
-
-function isDiagonal(m: Matrix3): boolean {
-  return m.every((row, i) => row.every((entry, j) => i === j || entry === 0));
-}
-
-function isIdentity(m: Matrix3): boolean {
-  return isDiagonal(m) && m[0][0] === 1 && m[1][1] === 1 && m[2][2] === 1;
 }

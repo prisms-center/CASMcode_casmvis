@@ -1,0 +1,204 @@
+// The Summary block at the head of the settings rail.
+//
+// Titled like the rail's own `SETTINGS` and drawn on the same raised ground
+// its sections are, so the rail reads as two regions of one column rather than
+// as a card floating at the top of a list. It never closes: what it holds
+// follows from the settings rather than being one of them, and a reader who
+// has to open something to learn what cell is on screen is a reader who will
+// not open it.
+//
+// Every row is the same three columns -- what it is about, what it is, and a
+// second reading of the same row -- so that a column of them can be read down.
+// A transformation puts a 3x3 of integers where the value would be, and its
+// second reading is the ratio of volumes; the row that counts the supercell's
+// operations has one reading and leaves the third column to it. What the rows
+// say, and which of them there are, is `primSummary.ts`; where they sit is
+// here.
+
+import Box from "@mui/material/Box";
+
+import {usePrimChrome} from "./primViewChrome";
+import type {PrimSummary} from "./primSummary";
+
+// How wide the column of row names is. Fixed, as the rail's own title column
+// is, so that every value in the block starts at the same place. 78px is
+// `PRIM LATTICE` -- twelve characters at 9px in a mono face, tracking
+// included -- which is the longest of them.
+const LEVEL_WIDTH = 78;
+
+// The row name. Small capitals, a step below the rail's other eyebrows: it is
+// read as a label on the thing beside it rather than as a title over a region.
+const LEVEL_FONT_SIZE = 9;
+const LEVEL_LETTER_SPACING = "0.8px";
+
+// What a cell row says, and what it is. One step below the 13px a section
+// title carries and one above the 11px a section's value does: this block is
+// what the rail is read for first.
+const VALUE_FONT_SIZE = 12;
+
+// A transformation's entries, and the ratio beside them. Down at the size of
+// a section's value, because nine numbers in a grid are found by their
+// position and not by their size.
+const MATRIX_FONT_SIZE = 11;
+const MATRIX_LINE_HEIGHT = "15px";
+
+// How wide one entry of a matrix is. Wide enough for a signed two-digit entry,
+// which is what a conventional cell of a centred lattice doubled along one
+// vector already asks for.
+const ENTRY_WIDTH = 26;
+
+export interface SummaryBlockProps {
+  summary: PrimSummary;
+}
+
+export function SummaryBlock({summary}: SummaryBlockProps) {
+  const chrome = usePrimChrome();
+
+  // Between one row and the next, and never above the first: the block's own
+  // top edge is the rail's divider under the title. The first row is always
+  // `PRIM LATTICE`, which is why nothing here counts rows -- there is no state
+  // of this block in which the cells are absent.
+  const rule = {borderTop: `1px solid ${chrome.hairline}`};
+
+  const level = {
+    width: LEVEL_WIDTH,
+    flexShrink: 0,
+    fontSize: LEVEL_FONT_SIZE,
+    letterSpacing: LEVEL_LETTER_SPACING,
+    color: chrome.summaryLevel,
+  };
+
+  return (
+    <>
+      <Box
+        component="span"
+        sx={{
+          display: "block",
+          fontSize: 10,
+          letterSpacing: "1.8px",
+          color: chrome.value,
+          padding: "16px 16px 10px",
+        }}
+      >
+        SUMMARY
+      </Box>
+      <Box sx={{borderTop: `1px solid ${chrome.railBorder}`}}/>
+
+      <Box
+        sx={{
+          backgroundColor: chrome.row,
+          borderBottom: `1px solid ${chrome.railBorder}`,
+          padding: "2px 16px 8px",
+        }}
+      >
+        {summary.cells.map((row, index) => (
+          <Box
+            key={row.level}
+            sx={{
+              display: "flex",
+              alignItems: "baseline",
+              gap: 1.25,
+              padding: "6px 0",
+              ...(index === 0 ? {} : rule),
+            }}
+          >
+            <Box component="span" sx={level}>
+              {row.level}
+            </Box>
+            {/* The lattice parameters are the one value that can outrun its
+                column -- a triclinic lattice has six of them -- so the value
+                wraps within its own column rather than pushing the reading
+                beside it off the rail. */}
+            <Box
+              component="span"
+              sx={{flexGrow: 1, minWidth: 0, fontSize: VALUE_FONT_SIZE}}
+            >
+              {row.value}
+            </Box>
+            <Box
+              component="span"
+              sx={{
+                fontSize: VALUE_FONT_SIZE,
+                color: chrome.summaryAside,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {row.aside}
+            </Box>
+          </Box>
+        ))}
+
+        {summary.transforms.map((transform) => (
+          <Box
+            key={transform.level}
+            sx={{
+              display: "flex",
+              alignItems: "flex-start",
+              gap: 1.25,
+              padding: "8px 0",
+              ...rule,
+            }}
+          >
+            {/* The name and the ratio are set against the *first* row of the
+                matrix rather than its middle: a label centred on three lines
+                of numbers reads as belonging to the middle line of them. */}
+            <Box component="span" sx={{...level, paddingTop: "3px"}}>
+              {transform.level}
+            </Box>
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: `repeat(3, ${ENTRY_WIDTH}px)`,
+                columnGap: 0.75,
+                fontSize: MATRIX_FONT_SIZE,
+                lineHeight: MATRIX_LINE_HEIGHT,
+                textAlign: "right",
+              }}
+            >
+              {transform.matrix.map((row, i) =>
+                row.map((entry, j) => <span key={`${i}${j}`}>{entry}</span>),
+              )}
+            </Box>
+            <Box
+              component="span"
+              sx={{
+                flexGrow: 1,
+                fontSize: MATRIX_FONT_SIZE,
+                color: chrome.summaryAside,
+                textAlign: "right",
+                paddingTop: "3px",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {transform.ratio}
+            </Box>
+          </Box>
+        ))}
+
+        {summary.ops !== null && (
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "baseline",
+              gap: 1.25,
+              padding: "8px 0 2px",
+              ...rule,
+            }}
+          >
+            <Box component="span" sx={level}>
+              OPS
+            </Box>
+            <Box
+              component="span"
+              sx={{fontSize: MATRIX_FONT_SIZE, color: chrome.value}}
+            >
+              {summary.ops}
+            </Box>
+          </Box>
+        )}
+      </Box>
+    </>
+  );
+}
+
+export default SummaryBlock;

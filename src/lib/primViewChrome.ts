@@ -92,6 +92,19 @@ export interface PrimChrome {
   capInk: string;
   capHover: string;
 
+  // The Summary block at the head of the rail.
+  //
+  // Two more tones than a section needs, because a Summary row carries three
+  // things where a header carries two: what the row is about, what it is, and
+  // a second reading of the same row. `summaryLevel` is the name on the left
+  // -- PRIM, P->U, OPS -- which is small capitals and is read as a label
+  // rather than as content, so it sits a step quieter than the value beside
+  // it. `summaryAside` is the second reading on the right -- a point group, a
+  // ratio of volumes -- which is content and so is only a step quieter than
+  // the value, not two.
+  summaryLevel: string;
+  summaryAside: string;
+
   // The half of a segmented toggle that is in force. The same accent wash
   // `openTint` gives an open section, and for the same reason -- it marks the
   // one of a set that is in effect -- but named apart: a toggle over the
@@ -118,6 +131,8 @@ const LIGHT: PrimChrome = {
   capBorder: "#e0e0e0",
   capInk: "#4b5563",
   capHover: "#f4f5f7",
+  summaryLevel: "#9ca3af",
+  summaryAside: "#4b5563",
   segmentOn: "#f2f7fb",
 };
 
@@ -147,6 +162,10 @@ const DARK: PrimChrome = {
   capBorder: "#38424f",
   capInk: "#9aa5b1",
   capHover: "#1d232b",
+  // Not the chevron's `#5d6875`: that tone is a mark to be found, and this is
+  // a word to be read.
+  summaryLevel: "#6d7a88",
+  summaryAside: "#9aa5b1",
   segmentOn: "#17262a",
 };
 

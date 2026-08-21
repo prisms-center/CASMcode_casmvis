@@ -74,12 +74,13 @@ import {
 } from "../lib/siteCoordinateRep";
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
 import SettingsPanel from "../lib/SettingsPanel";
+import SummaryBlock from "../lib/SummaryBlock";
+import {primSummary} from "../lib/primSummary";
 import {usePrimChrome} from "../lib/primViewChrome";
 import {
   backgroundGridValue,
   highlightingValue,
   markersValue,
-  supercellValue,
   symmetryValue,
   viewOptionsValue,
 } from "../lib/sectionValues";
@@ -1695,6 +1696,34 @@ function ProjectPrimVisReactPageImpl() {
     }
   }, [geometry, axesMode, unitCellVectors, supercell]);
 
+  // What the Summary block at the head of the rail reads.
+  //
+  // `Mult.` is a scalar today, so unit -> super is a multiple of the identity.
+  // The block takes it as a matrix all the same: the redesigned Supercell
+  // settings are to set a full one, and the block's own rule -- a cell equal
+  // to the one before it is not written twice -- is about what the matrix is
+  // and not about how it was typed.
+  //
+  // Nothing of the symmetry is passed yet. Naming a group is spglib's answer
+  // to give and there is no route that asks it without building a `Supercell`,
+  // which is the cost these pages are written to avoid; until there is, the
+  // rows carry the lattices, the matrices and the volumes, which are
+  // arithmetic the browser can do.
+  const summary = useMemo(
+    () =>
+      primSummary({
+        latticeVectors: geometry?.lattice_vectors ?? null,
+        primToUnit: transformation,
+        unitToSuper: [
+          [mult, 0, 0],
+          [0, mult, 0],
+          [0, 0, mult],
+        ],
+        symmetry: null,
+      }),
+    [geometry, transformation, mult],
+  );
+
   const rail = (
     <Box
       sx={{
@@ -1712,6 +1741,8 @@ function ProjectPrimVisReactPageImpl() {
         paddingBottom: RAIL_SCROLL_PAST,
       }}
     >
+      <SummaryBlock summary={summary}/>
+
       {/* Titled, like the sidebar on the other side of the page, so the rail
           reads as a panel rather than a stack of loose sections. Small
           capitals rather than a heading: it names the rail once and is not
@@ -1818,11 +1849,13 @@ function ProjectPrimVisReactPageImpl() {
         </Box>
       </SettingsPanel>
 
-      {/* The supercell drawn: the transformation matrix `T`, multiplied. */}
-      <SettingsPanel
-        title="Supercell"
-        value={supercellValue(transformation, mult)}
-      >
+      {/* The supercell drawn: the transformation matrix `T`, multiplied.
+          The header carries no value, alone among the sections: every reading
+          it could take -- the shape of the cell, the volume, the matrix
+          itself -- is in the Summary block at the head of the rail, and a
+          reading written twice on one column is one to reconcile rather than
+          to take in. */}
+      <SettingsPanel title="Supercell">
         <Box sx={{display: "flex", flexDirection: "column", gap: 1}}>
           <Box sx={{display: "flex", justifyContent: "space-between"}}>
             <Typography variant="caption" color="text.secondary">

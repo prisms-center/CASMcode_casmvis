@@ -1,10 +1,10 @@
 // Fixed cases for what a closed settings section says on its header.
 //
 // The behaviour these pin down: a section whose default means *nothing
-// chosen* says nothing, a section that always has a value always says one,
-// and the supercell reads the product of its two factors rather than either
-// of them -- naming the cell where it can be named and counting primitive
-// cells where it cannot.
+// chosen* says nothing, and a section that always has a value always says
+// one. The Supercell section is neither and is not here: it always has a
+// value and says none of it, the Summary block at the head of the rail
+// carrying every reading it could take.
 //
 // The worked examples are the table in `Prim_viewer_design.md`.
 
@@ -15,16 +15,9 @@ import {
   backgroundGridValue,
   highlightingValue,
   markersValue,
-  supercellValue,
   symmetryValue,
   viewOptionsValue,
 } from "./sectionValues.ts";
-
-const IDENTITY = [
-  [1, 0, 0],
-  [0, 1, 0],
-  [0, 0, 1],
-];
 
 describe("a section with nothing chosen", () => {
   it("says nothing", () => {
@@ -81,51 +74,5 @@ describe("a section that always has a value", () => {
     assert.equal(viewOptionsValue("unit"), "unit cells");
     assert.equal(viewOptionsValue("primitive"), "primitive cells");
     assert.equal(viewOptionsValue("none"), "no cells");
-  });
-});
-
-describe("the supercell", () => {
-  it("names the primitive cell", () => {
-    assert.equal(supercellValue(IDENTITY, 1), "primitive, vol. 1");
-  });
-
-  it("reads a diagonal off its diagonal", () => {
-    const T = [
-      [2, 0, 0],
-      [0, 1, 0],
-      [0, 0, 1],
-    ];
-    assert.equal(supercellValue(T, 1), "2×1×1, vol. 2");
-  });
-
-  it("counts cells when there is no diagonal to read", () => {
-    // The conventional cell of an FCC prim: volume 4, no shape to name until
-    // the conventional cell can be asked for.
-    const T = [
-      [-1, 1, 1],
-      [1, -1, 1],
-      [1, 1, -1],
-    ];
-    assert.equal(supercellValue(T, 1), "vol. 4");
-  });
-
-  it("reads the product of the two factors, not either one", () => {
-    // The multiplier scales every entry, so a 2x volume at mult 2 is 8x2.
-    assert.equal(supercellValue(IDENTITY, 2), "2×2×2, vol. 8");
-    const T = [
-      [2, 0, 0],
-      [0, 1, 0],
-      [0, 0, 1],
-    ];
-    assert.equal(supercellValue(T, 2), "4×2×2, vol. 16");
-  });
-
-  it("counts a left-handed cell by its size, not its sign", () => {
-    const T = [
-      [-1, 0, 0],
-      [0, 1, 0],
-      [0, 0, 1],
-    ];
-    assert.equal(supercellValue(T, 1), "-1×1×1, vol. 1");
   });
 });
