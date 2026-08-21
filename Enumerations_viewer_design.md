@@ -29,6 +29,77 @@ the same `PrimStructureView` the prim viewer uses. Nothing about occupation
 reaches the view, and nothing about drawing reaches the enumeration routes.
 
 
+## Where it stands
+
+*Read this first; the decisions below say why, not whether.* Last brought up to
+date 2026-08-21.
+
+### Served
+
+`casm/vis/api/enum.py`, on `CASMcode_project` branch `2.X_alloy_vis`. The prim
+routes are untouched and do all the geometry.
+
+| Route | Gives |
+|-------|-------|
+| `…/enum/{id}/supercells/?source=` | every supercell of a collection: name, `T`, volume, site count, configuration count |
+| `…/enum/{id}/configurations/?source=&supercell_name=&offset=&limit=` | one supercell's configurations, or — with no `supercell_name` — the whole collection flat and in order, each row naming its own cell |
+
+Both take `source=set|list`, page through `offset`/`limit`, and report `total`.
+The index behind them is built in one pass and cached per (project, enumeration,
+source).
+
+### Built
+
+| | |
+|---|---|
+| **Route** | `/project/:proj_id/enum/react/vis`, with a sidebar entry |
+| **App bar** | project · enumeration · source |
+| **Above the drawing** | the configuration's name; `N sites` / `N highlighted` chips; `RESET VIEW`; `PERSP \| ORTHO` |
+| **Choosing one** | supercell (a set only) · page · configuration · stepper · `n of N` |
+| **Summary block** | lattice rows, `P→U` / `U→S` / `P→S`, volumes as ratios — symmetry rows silent, see below |
+| **Rail** | Highlighting · Markers · Occupants · Repetition · View options · Background grid · Projection axes |
+| **Drawing** | occupation drives colour; molecules expand to atoms; vacancies drawn or hidden; periodic images; occupation and block always shown as a matched pair |
+
+Shared with the prim viewer rather than copied: `PrimStructureView`,
+`SettingsPanel`, `SummaryBlock`, `primSummary`, `ProjectionAxesControl`,
+`primViewChips`, `primViewChrome`, and the whole `/prim/supercell/` geometry
+path including its server-side cache.
+
+New and shared-in-principle, for the viewers that come after this one:
+
+| Module | Holds |
+|--------|-------|
+| `enumGeometry.ts` | the two routes above |
+| `primOccupants.ts` | what each occupant is made of, parsed from the prim's own JSON |
+| `configurationDrawing.ts` | an occupation → a draw table and a site expansion |
+| `siteAttributes.ts`, `speciesColors.ts` | split out of `primGeometry.ts` so they load without axios |
+
+`PrimStructureView` gained exactly two optional props — `siteExpansion` and
+`drawTable` — and knows nothing about occupation. That is the seam a third
+viewer should use.
+
+### Not built
+
+| | Why it matters |
+|---|---|
+| **Symmetry section** | the largest gap; the prim viewer's whole section has no counterpart |
+| **Summary symmetry rows** | `/prim/symmetry/` and `/prim/supercell/symmetry/` are not called here, so `PRIM` / `SUPER` / `OPS` stay blank |
+| **Copy and restore** | no view state, no `COPY STATE` / `RESTORE` |
+| **Legend** | `drawnOccupants` is computed and never drawn |
+| **Deep links** | read on mount only, and never written back |
+
+### Not exercised
+
+**Vacancies and molecular occupants are covered by fixed cases in
+`configurationDrawing.test.ts` and have never been seen on screen.** No
+enumeration exists for a prim that has either: of the registered projects only
+MgCd_o and SiGe_occ have enumerations at all, and both are simple binaries.
+Anything that depends on those two paths should be treated as unverified.
+
+Also unresolved there: `PrimResponse.species` is keyed by the *occupants'*
+chemical names, so a molecule's own atoms have no colour of their own and are
+drawn as shades of the molecule. See the occupant rules below.
+
 ## Decisions
 
 ### The configuration's cell is the unit cell of the Summary chain
