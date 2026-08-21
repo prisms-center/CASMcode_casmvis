@@ -53,7 +53,13 @@ import {
 } from "./primGeometry";
 import {NO_CELL_SHIFT} from "./cellTranslation";
 import type {PrimDrawnCounts} from "./primViewChips";
-import {DrawnSite, GhostSites, makeDrawnSites} from "./drawnSites";
+import {
+  DrawnSite,
+  GhostSites,
+  SiteExpansion,
+  countDrawnSites,
+  makeDrawnSites,
+} from "./drawnSites";
 import {fractionalIn} from "./drawnCells";
 import {applySiteRep, identitySiteRep} from "./siteCoordinateRep";
 import {SiteMotion, siteMotionAffine} from "./siteMotion";
@@ -554,6 +560,22 @@ function baseColor(
 // That matters because the per-atom work would otherwise include parsing a hex
 // color string and testing a highlight attribute, and those run again every
 // time anything about the block changes.
+// How to draw one entry of a caller-supplied draw table.
+//
+// Plain values, so that a caller building one needs no three.js: the view
+// parses the color once and darkens the highlighted entries by
+// `selectedColorFactor`, which is what `makeSiteDrawParams` does for the
+// prim's own table.
+export interface DrawEntry {
+  // Hex, as `PrimGeometryData.species` gives it.
+  color: string;
+
+  // Radius in Angstroms, before `markerScale`.
+  radius: number;
+
+  isHighlighted: boolean;
+}
+
 interface SiteDrawParams {
   isHighlighted: boolean;
 
@@ -1973,7 +1995,7 @@ function Sites({
   const radii = useMemo(
     () =>
       drawn.map((item) => {
-        const params = siteDraw[item.site.sublattice];
+        const params = siteDraw[item.drawIndex];
         const isSetAside = highlighting && !params.isHighlighted;
         return params.radius * markerScale * (isSetAside ? unhighlightedScale : 1.0);
       }),
@@ -1991,7 +2013,7 @@ function Sites({
       return;
     }
     for (let i = 0; i < drawn.length; i++) {
-      mesh.setColorAt(i, siteDraw[drawn[i].site.sublattice].color);
+      mesh.setColorAt(i, siteDraw[drawn[i].drawIndex].color);
     }
     if (mesh.instanceColor) {
       mesh.instanceColor.needsUpdate = true;
@@ -2053,7 +2075,7 @@ function HighlightOutlines({
   const meshRef = useRef<THREE.InstancedMesh>(null);
 
   const outlined = useMemo(
-    () => drawn.filter((item) => siteDraw[item.site.sublattice].isHighlighted),
+    () => drawn.filter((item) => siteDraw[item.drawIndex].isHighlighted),
     [drawn, siteDraw],
   );
 
@@ -2061,7 +2083,7 @@ function HighlightOutlines({
     () =>
       outlined.map(
         (item) =>
-          siteDraw[item.site.sublattice].radius *
+          siteDraw[item.drawIndex].radius *
           markerScale *
           (1.0 + outlineFraction),
       ),
@@ -2530,6 +2552,31 @@ export interface PrimStructureViewProps {
   // Sites to highlight; null highlights every site.
   highlight?: PrimHighlight | null;
 
+  // What to draw at each site, when the block is not the prim drawn as its
+  // default occupants.
+  //
+  // These two go together and are the whole of what a configuration adds to
+  // the drawing: `siteExpansion` says which spheres a site draws and which
+  // entry of `drawTable` each takes its color and size from, and `drawTable`
+  // is that table. Passing neither draws the prim, which is what the prim
+  // viewer does; passing both draws whatever the caller can describe, and
+  // nothing in this file has to know what that is.
+  //
+  // `drawTable` is plain values rather than the parsed colors the drawing
+  // uses, so that building one needs no three.js: the view parses it once and
+  // applies `selectedColorFactor` to the highlighted entries, exactly as it
+  // does for the prim's own table.
+  siteExpansion?: SiteExpansion | null;
+  drawTable?: DrawEntry[] | null;
+
+  // Whether anything is highlighted at all, when `drawTable` decides what is.
+  //
+  // With the prim's own table the answer is `highlight !== null`, and this is
+  // not needed. A caller whose highlight is not a site attribute -- picking
+  // out an occupant of a configuration -- has nothing to put in `highlight`,
+  // so it says so here instead. Undefined leaves the prim's rule in force.
+  highlighting?: boolean;
+
   projection?: PrimProjection;
 
   // Multiplies the site marker radius; 1 is the Bokeh view's size.
@@ -2586,6 +2633,9 @@ export function PrimStructureView({
   unitLatticeVectors = "none",
   colorBy = "default_occ",
   highlight = null,
+  siteExpansion = null,
+  drawTable = null,
+  highlighting: highlightingProp,
   projection = "single-point",
   markerScale = 1.0,
   unhighlightedScale = UNHIGHLIGHTED_SCALE_DEFAULT,
@@ -2728,15 +2778,72 @@ export function PrimStructureView({
             siteLatticePoints,
             siteTransform,
             ghosts,
+            siteExpansion,
           )
         : [],
-    [geometry, siteCells, siteLatticePoints, siteTransform, ghosts],
+    [geometry, siteCells, siteLatticePoints, siteTransform, ghosts, siteExpansion],
   );
 
-  // The images are drawn after the sites, so the sites are everything before
-  // them.
-  const n_ghosts = ghosts?.sublattices.length ?? 0;
-  const n_sites = drawn.length - n_ghosts;
+  // Whether anything is picked out. The caller's word for it when there is
+  // one, and otherwise the prim's rule -- a highlight is a site attribute, and
+  // there is one or there is not.
+  const highlighting = highlightingProp ?? highlight !== null;
+
+  // How much of the block is on screen, in sites and in images.
+  //
+  // Counted rather than sliced. The images are still appended after the sites,
+  // but a site can draw more than one sphere -- a molecular occupant draws one
+  // per atom -- so neither count is a fixed offset into the list any more, and
+  // a site is counted once however many spheres it drew.
+  const {sites: n_sites, images: n_ghosts} = useMemo(
+    () => countDrawnSites(drawn),
+    [drawn],
+  );
+
+  // Depends only on the prim, so the shades stay put as the view is changed.
+  const occupantColors = useMemo(
+    () => (geometry ? makeOccupantColors(geometry) : {}),
+    [geometry],
+  );
+  // Color, size, and highlight state per entry of the draw table, so the
+  // per-atom loops do no color parsing and no attribute matching however large
+  // the block is.
+  //
+  // The table is indexed by `DrawnSite.drawIndex`. With nothing supplied that
+  // is the sublattice and the table is the prim's basis drawn as its default
+  // occupants; a caller drawing something that varies from cell to cell -- a
+  // configuration -- supplies both the table and the expansion that indexes
+  // it, and this file needs to know nothing about what varies.
+  const siteDraw = useMemo(
+    () =>
+      drawTable !== undefined && drawTable !== null
+        ? drawTable.map((entry) => ({
+            isHighlighted: entry.isHighlighted,
+            color: new THREE.Color(
+              entry.isHighlighted
+                ? adjustColor(entry.color, selectedColorFactor)
+                : entry.color,
+            ),
+            radius: entry.radius,
+          }))
+        : geometry
+          ? makeSiteDrawParams(
+              geometry,
+              occupantColors,
+              colorBy,
+              highlight,
+              selectedColorFactor,
+            )
+          : [],
+    [
+      drawTable,
+      geometry,
+      occupantColors,
+      colorBy,
+      highlight,
+      selectedColorFactor,
+    ],
+  );
 
   // How many of the drawn sites the highlight picks out.
   //
@@ -2749,20 +2856,26 @@ export function PrimStructureView({
   // Keyed on the attribute and the value rather than on `highlight` itself,
   // since the caller builds that object afresh on every render of its own and
   // this walks every atom on screen.
+  // Read off the draw table rather than tested again here, so that a caller
+  // highlighting by something the prim's site attributes do not describe -- a
+  // configuration's occupants -- is counted by the same rule it is drawn by.
+  // For the prim the two are the same test: the table is built by
+  // `makeSiteDrawParams`, which is `siteAttributeMatches` per sublattice.
   const n_highlighted = useMemo(() => {
-    if (highlight === null) {
+    if (!highlighting) {
       return null;
     }
     let count = 0;
-    for (let i = 0; i < n_sites; i++) {
-      if (
-        siteAttributeMatches(drawn[i].site, highlight.attribute, highlight.value)
-      ) {
+    for (const item of drawn) {
+      if (item.atomIndex !== 0 || item.isGhost) {
+        continue;
+      }
+      if (siteDraw[item.drawIndex]?.isHighlighted) {
         count += 1;
       }
     }
     return count;
-  }, [drawn, n_sites, highlight?.attribute, highlight?.value]);
+  }, [drawn, siteDraw, highlighting]);
 
   // Reported outward, for the chips in the bar above the drawing.
   //
@@ -2837,26 +2950,6 @@ export function PrimStructureView({
         ? framing(cellVectors, shift)
         : {center: [0, 0, 0] as [number, number, number], radius: 1.0},
     [cellVectors, shift],
-  );
-  // Depends only on the prim, so the shades stay put as the view is changed.
-  const occupantColors = useMemo(
-    () => (geometry ? makeOccupantColors(geometry) : {}),
-    [geometry],
-  );
-  // Color, size, and highlight state per site, so the per-atom loops do no
-  // color parsing and no attribute matching however large the block is.
-  const siteDraw = useMemo(
-    () =>
-      geometry
-        ? makeSiteDrawParams(
-            geometry,
-            occupantColors,
-            colorBy,
-            highlight,
-            selectedColorFactor,
-          )
-        : [],
-    [geometry, occupantColors, colorBy, highlight, selectedColorFactor],
   );
 
   // The atoms as drawn, which is what a symmetry axis or plane is measured
@@ -3313,7 +3406,7 @@ export function PrimStructureView({
           <Sites
             siteDraw={siteDraw}
             drawn={drawn}
-            highlighting={highlight !== null}
+            highlighting={highlighting}
             markerScale={markerScale}
             unhighlightedScale={unhighlightedScale}
             motionRef={motionRef}

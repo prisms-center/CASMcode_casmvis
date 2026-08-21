@@ -23,7 +23,68 @@ export interface DrawnSite {
   // directly, which is exact, rather than matching the carried Cartesian
   // point back to a basis site, which is only ever right up to a tolerance.
   cell: [number, number, number];
+
+  // Which entry of the view's draw-parameter table this sphere takes its color
+  // and radius from. The sublattice when the block is drawn as the prim's
+  // default occupants, which is what the prim viewer draws and so what the
+  // table is indexed by there; for a configuration the caller builds a table of
+  // its own and this names an entry of that.
+  drawIndex: number;
+
+  // Whether this sphere is a periodic image rather than a site of the block.
+  //
+  // The images are appended after the sites, so their position in the list
+  // used to say so. It no longer does on its own: a site can contribute more
+  // than one sphere, so the boundary is no longer at a fixed offset.
+  isGhost: boolean;
+
+  // Which atom of its occupant this sphere is: 0 for an atomic occupant, and
+  // for every sphere of a block drawn as its default occupants. A molecular
+  // occupant contributes one sphere per atom, numbered from 0.
+  //
+  // Counting the *sites* on screen is counting the spheres with `atomIndex ===
+  // 0`, which is what the chips above the drawing report -- one CO on a site is
+  // one site, whatever it is drawn as.
+  atomIndex: number;
+
+  // The occupant on the site, and which of its atoms this sphere is. Null for
+  // a block drawn as its default occupants, where the site's own
+  // `default_occ` is the answer and nothing has chosen otherwise.
+  occupant: string | null;
+  atom: string | null;
 }
+
+// One sphere to draw at a site, as `SiteExpansion` describes it.
+export interface SiteSphere {
+  drawIndex: number;
+
+  // Where the sphere sits relative to the site, in Angstroms. All zeros for an
+  // atom that is the site.
+  offset_cart: number[];
+
+  occupant: string | null;
+  atom: string | null;
+}
+
+// What to draw at one site of the block.
+//
+// Called once per site and once per image. Returning an empty list draws
+// nothing there, which is how a vacancy is hidden.
+//
+// This is where a configuration enters the drawing: the prim viewer passes
+// none and every site is one sphere of its own sublattice, while the
+// enumerations viewer passes one that reads the occupation and expands a
+// molecular occupant into its atoms. The geometry either side of it is the
+// same.
+export type SiteExpansion = (
+  sublattice: number,
+  cell: number[],
+  // Where this site's occupant sits in a configuration's occupation array --
+  // `c * n_basis + b`, which is the order this file walks the block in -- or
+  // null for an image, whose occupant is that of the site it is an image of
+  // and has to be found by wrapping its cell back into the supercell.
+  occupationIndex: number | null,
+) => SiteSphere[];
 
 // The periodic images that close the drawn cells, as the server describes
 // them: which basis site each is of, and the lattice translation to apply to
@@ -73,13 +134,21 @@ export function makeDrawnSites(
     translation: NO_TRANSLATION,
   },
   ghosts?: GhostSites | null,
+  expand?: SiteExpansion | null,
 ): DrawnSite[] {
   const [a, b, c] = geometry.lattice_vectors;
   const drawn: DrawnSite[] = [];
 
-  // One atom: basis site `s`, translated by the lattice point `(i, j, k)`, and
-  // then carried by whatever the applied operations add up to.
-  const place = (s: number, [i, j, k]: number[]) => {
+  // One site: basis site `s`, translated by the lattice point `(i, j, k)`, and
+  // then carried by whatever the applied operations add up to. It draws one
+  // sphere per atom of whatever occupies it, which is one sphere unless
+  // something says otherwise.
+  const place = (
+    s: number,
+    [i, j, k]: number[],
+    occupationIndex: number | null,
+    isGhost: boolean,
+  ) => {
     const site = geometry.sites[s];
     // A sublattice this basis does not have. Nothing in one server answer can
     // name one, but the lattice points and the images are described against
@@ -93,25 +162,46 @@ export function makeDrawnSites(
     const r = site.coordinate_cart;
     // Where the site sits in the block as the server describes it, before
     // the operations that have been applied to it.
-    const x = [0, 1, 2].map((d) => r[d] + i * a[d] + j * b[d] + k * c[d]);
+    const x0 = [0, 1, 2].map((d) => r[d] + i * a[d] + j * b[d] + k * c[d]);
     const M = siteTransform.matrix;
-    drawn.push({
-      site,
-      coordinate_cart: [0, 1, 2].map(
-        (d) =>
-          M[d][0] * x[0] +
-          M[d][1] * x[1] +
-          M[d][2] * x[2] +
-          siteTransform.translation[d],
-      ),
-      cell: [i, j, k],
-    });
+
+    const spheres =
+      expand != null
+        ? expand(s, [i, j, k], occupationIndex)
+        : DEFAULT_SPHERES(s);
+
+    for (let n = 0; n < spheres.length; n++) {
+      const sphere = spheres[n];
+      // The atom's offset within its occupant is added *before* the operation
+      // is applied, so a molecule turns with the crystal rather than keeping
+      // its original orientation at a turned site. That is also what makes the
+      // drawing agree with the occupant the operation lands on: a CO.x carried
+      // by a 4-fold is drawn exactly where CO.y sits.
+      const x = [0, 1, 2].map((d) => x0[d] + sphere.offset_cart[d]);
+      drawn.push({
+        site,
+        coordinate_cart: [0, 1, 2].map(
+          (d) =>
+            M[d][0] * x[0] +
+            M[d][1] * x[1] +
+            M[d][2] * x[2] +
+            siteTransform.translation[d],
+        ),
+        cell: [i, j, k],
+        drawIndex: sphere.drawIndex,
+        isGhost,
+        atomIndex: n,
+        occupant: sphere.occupant,
+        atom: sphere.atom,
+      });
+    }
   };
 
   // With a translation per site, each basis site goes where it was put; with
   // one per cell, every basis site of a cell shares its cell's. The per-site
   // list is cell-major and basis-minor, which is the order this loop would
-  // have produced anyway.
+  // have produced anyway -- and the order a configuration's occupation is in,
+  // which is why the index into it is just the position reached here.
   const n = geometry.sites.length;
   const points = siteLatticePoints ?? latticePoints;
   const perSite = siteLatticePoints != null;
@@ -120,16 +210,54 @@ export function makeDrawnSites(
     const first = perSite ? index % n : 0;
     const last = perSite ? first : n - 1;
     for (let s = first; s <= last; s++) {
-      place(s, points[index]);
+      place(s, points[index], perSite ? index : index * n + s, false);
     }
   }
 
   if (ghosts) {
     for (let index = 0; index < ghosts.sublattices.length; index++) {
-      place(ghosts.sublattices[index], ghosts.latticePoints[index]);
+      place(ghosts.sublattices[index], ghosts.latticePoints[index], null, true);
     }
   }
 
   return drawn;
+}
+
+// One sphere at the site, taking its draw parameters from the sublattice.
+// What a block is drawn as when nothing has said otherwise.
+function DEFAULT_SPHERES(sublattice: number): SiteSphere[] {
+  return [
+    {
+      drawIndex: sublattice,
+      offset_cart: NO_TRANSLATION,
+      occupant: null,
+      atom: null,
+    },
+  ];
+}
+
+// How many of a drawn list are sites of the block, and how many are images.
+//
+// Counted rather than sliced: the images are still appended after the sites,
+// but a site can contribute more than one sphere, so neither count is a fixed
+// offset into the list any more. A site is counted once however many spheres
+// it drew -- one CO on a site is one site.
+export function countDrawnSites(drawn: DrawnSite[]): {
+  sites: number;
+  images: number;
+} {
+  let sites = 0;
+  let images = 0;
+  for (const item of drawn) {
+    if (item.atomIndex !== 0) {
+      continue;
+    }
+    if (item.isGhost) {
+      images += 1;
+    } else {
+      sites += 1;
+    }
+  }
+  return {sites, images};
 }
 
