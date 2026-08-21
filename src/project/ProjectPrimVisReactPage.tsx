@@ -515,6 +515,19 @@ function ProjectPrimVisReactPageImpl() {
     const run = async () => {
       setLoading(true);
       setError("");
+      // Drop everything the *previous* prim's answers built, before the new
+      // prim's arrives rather than after. These are all described against a
+      // basis: the supercell's site translations are cell-major and
+      // basis-minor, and its images name a sublattice each. Left standing,
+      // they are read against whichever basis is in `geometry` at the time --
+      // and a prim with fewer sites than the last one has no sublattice for
+      // an image of it to be of, which is a crash and not a wrong picture.
+      //
+      // Cleared here and not in the success branch so that the pair is never
+      // mismatched in either order, whichever response arrives first.
+      setSupercell(null);
+      setEquivalents(null);
+      setFrozenBase(null);
       try {
         const data = await fetchPrimGeometry(proj_id);
         if (isActive) {

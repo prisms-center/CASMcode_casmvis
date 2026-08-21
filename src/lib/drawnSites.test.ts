@@ -169,3 +169,28 @@ describe("a translation per site", () => {
     );
   });
 });
+
+// Two projects' answers can meet for one render: the page keeps its component
+// across a change of prim, so the new basis can be in hand before the new
+// supercell is. An image of a sublattice the new basis does not have is what
+// used to end the session -- it threw inside a `useMemo`, and with no error
+// boundary above it react took the whole page down and left it blank.
+describe("a sublattice the basis does not have", () => {
+  it("is skipped rather than thrown on", () => {
+    const twoSites = {
+      ...GEOMETRY,
+      sites: GEOMETRY.sites.slice(0, 1),
+    };
+    const ghosts = {
+      sublattices: [0, 7],
+      latticePoints: [
+        [0, 0, 0],
+        [1, 0, 0],
+      ],
+    };
+    const drawn = makeDrawnSites(twoSites, [[0, 0, 0]], null, undefined, ghosts);
+    // The one image it could place, and the site of the cell itself.
+    assert.equal(drawn.length, 2);
+    assert.ok(drawn.every((atom) => atom.site !== undefined));
+  });
+});

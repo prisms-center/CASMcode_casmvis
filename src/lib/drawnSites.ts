@@ -81,6 +81,15 @@ export function makeDrawnSites(
   // then carried by whatever the applied operations add up to.
   const place = (s: number, [i, j, k]: number[]) => {
     const site = geometry.sites[s];
+    // A sublattice this basis does not have. Nothing in one server answer can
+    // name one, but the lattice points and the images are described against
+    // the basis they were asked for, and a page that has just changed prim
+    // holds the new basis before the new answers arrive. Skipped rather than
+    // drawn wrong, and skipped rather than thrown: what is on screen for the
+    // frame is a picture with an atom missing, which the next answer replaces.
+    if (site === undefined) {
+      return;
+    }
     const r = site.coordinate_cart;
     // Where the site sits in the block as the server describes it, before
     // the operations that have been applied to it.
