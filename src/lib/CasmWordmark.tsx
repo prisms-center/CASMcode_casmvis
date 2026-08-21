@@ -72,9 +72,9 @@ const LINES: LineSpec[] = [
   {text: TAGLINE, x: 0.67, baseline: 170.04, size: 28.58, arrival: "written"},
 ];
 
-// The site's face, as the MUI theme names it: Roboto Mono, from Typekit, which
-// ships it at 400 and 700 only.
-const MONO = '"roboto-mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+// The site's face, as the MUI theme names it: Roboto Mono, self-hosted from
+// `@fontsource/roboto-mono` so that it is served by whatever serves the app.
+const MONO = '"Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 const MONO_WEIGHT = 400;
 
 // Cap height as a fraction of the font size, near enough for Roboto Mono. It
@@ -317,7 +317,7 @@ export default function CasmWordmark(props: CasmWordmarkProps) {
     // is not fetched, and `fonts.ready` can resolve before the request for it
     // has even gone out.
     fonts
-      .load(`${MONO_WEIGHT} ${LINES[0].size}px "roboto-mono"`)
+      .load(`${MONO_WEIGHT} ${LINES[0].size}px "Roboto Mono"`)
       .catch(() => undefined)
       .then(() => fonts.ready)
       .then(measure);

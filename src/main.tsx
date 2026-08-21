@@ -5,6 +5,18 @@ import CssBaseline from '@mui/material/CssBaseline';
 import {createTheme} from '@mui/material/styles';
 import {ColorModeProvider} from './ColorModeContext';
 import App from './App';
+// The site's face, carried with the build rather than fetched from a CDN. The
+// viewer ships inside the casm-project wheel and is served from a local
+// process, often on a machine with no route out; a linked stylesheet leaves it
+// with no face at all there. Vite fingerprints the woff2 into `dist/assets`,
+// so the font travels with everything else it serves.
+//
+// Each weight's stylesheet declares every subset behind a `unicode-range`, so
+// a browser still fetches only the ranges a page actually draws -- the Greek
+// one, for instance, only where a lattice parameter names an angle.
+import '@fontsource/roboto-mono/400.css';
+import '@fontsource/roboto-mono/500.css';
+import '@fontsource/roboto-mono/700.css';
 import './index.css'; // Import the CSS file
 
 function getDesignTokens(mode: string) {
@@ -93,19 +105,18 @@ function getDesignTokens(mode: string) {
         }),
     },
     typography: {
+      // Every fallback is itself monospaced. What follows the face is not
+      // decoration: Roboto Mono carries no combining marks, so the overbar an
+      // index or a Hermann-Mauguin symbol is written with -- U+0305 -- always
+      // comes from the next font in this list. A proportional fallback draws
+      // that bar against its own advance width and the columns of indices stop
+      // lining up.
       fontFamily: [
-        'roboto-mono',
-        'monspace',
-        '-apple-system',
-        'BlinkMacSystemFont',
-        '"Segoe UI"',
-        'Roboto',
-        '"Helvetica Neue"',
-        'Arial',
-        'sans-serif',
-        '"Apple Color Emoji"',
-        '"Segoe UI Emoji"',
-        '"Segoe UI Symbol"',
+        '"Roboto Mono"',
+        'ui-monospace',
+        'SFMono-Regular',
+        'Menlo',
+        'monospace',
       ].join(','),
       // One step down from the Material default of 14, which scales every
       // variant by 13/14: labels and buttons land at 13px and captions at
@@ -216,7 +227,16 @@ function Main() {
   return (
     <ColorModeProvider mode={mode} requestedMode={requestedMode} toggleColorMode={colorMode.toggleColorMode}>
       <ThemeProvider theme={theme}>
-        <CssBaseline/>
+        {/* `enableColorScheme` is what puts `color-scheme` on the document,
+            which is the only thing that tells the browser to draw its own
+            widgets dark: the spinner arrows on a `type="number"` field, the
+            scrollbars, and the caret. Everything else here is painted by MUI
+            or by our own styles, so without it a dark page keeps a set of
+            light chrome it never asked for -- the up and down arrows on the
+            transformation matrix entries most visibly. It follows
+            `palette.mode`, so it is the same switch as the rest of the theme
+            rather than a second one to keep in step. */}
+        <CssBaseline enableColorScheme/>
         <App/>
       </ThemeProvider>
     </ColorModeProvider>
