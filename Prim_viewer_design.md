@@ -16,7 +16,7 @@ The starting point is the "value, named" wording: the value is written with the 
 |---|---------|-----------------|--------|
 | 1 | Highlighting | (nothing) | `Default occ. - Si` |
 | 2 | Markers | `size 1.0×` | `size 0.5×` |
-| 3 | Supercell | `primitive, vol. 1` | `2×1×1, vol. 2` |
+| 3 | Supercell | (nothing) | (nothing) — see below |
 | 4 | Symmetry | (nothing) | `2 x, x, -x` |
 | 5 | View options | `single point, unit cells` | `orthographic, unit cells` |
 | 6 | Background grid | (nothing) | `primitive cells` |
@@ -25,6 +25,8 @@ The starting point is the "value, named" wording: the value is written with the 
 The state in the second column throughout: a 2×1×1 block, the Mg sites highlighted, three operations applied, orthographic.
 
 Copy and restore is no longer one of them: its two buttons sit in the bar above the view, so the rail holds seven sections. See the decisions below.
+
+Supercell is the one section that always has a value and never says it: the Summary block at the head of the rail carries every reading it could take. The wording worked out for it is kept below, since the question it answers — how to read a cell whose matrix has no diagonal — came back on the Summary block's own rows.
 
 Rules the wording follows:
 
@@ -41,6 +43,11 @@ Open on the wording:
 - **Background grid** has two settings and two more below them (the chosen vectors); `primitive cells, chosen` says which lattice and which cell but not which vectors.
 
 ### When the unit cell matrix is not diagonal
+
+*Written for the Supercell header, which is now silent. It is kept because the
+Summary block met the same question and answered it differently: the block has
+room for the matrix itself, so it writes the matrix and the volume as a ratio
+and never has to name a shape at all.*
 
 `2×1×1` is a reading of the diagonal, and there is no diagonal to read when the matrix is not one — which is the ordinary case for a conventional cell of a centred lattice, and for anything the equivalents walk onto. Four ways out, in the order they were considered:
 
@@ -158,15 +165,21 @@ Two things fell out of setting it up:
   *fallback* font, which is why the theme's fallback stack must be monospaced
   through to the end: a proportional fallback draws the bar against its own
   advance width and the columns of indices stop lining up.
+- **Nor U+2192**, the arrow the Summary block's `P→U` is written with — its
+  latin subset carries U+2191 and U+2193 and not the one between them. It comes
+  from the fallback like the overbars do, and keeps its column for the same
+  reason. What *is* in the face, in its `greek` subset, is `α β γ`, which the
+  lattice rows want.
 
 **The view sits on a ground of its own, with 8 px corners.** The drawing had no
 edge and floated in the middle of the page. The ground is one step away from the
 page in each mode — a shade off white in light, a shade under the page in dark —
 so the view reads as a recess whichever way round the page is.
 
-**The Supercell header speaks until the Summary block exists.** It is to go
-silent once the Summary is above it, as the rule further down says; until then
-it is the only place its shape and volume are written.
+**The Supercell header is silent.** The Summary block above it holds every
+reading it could carry — the shape of the cell, the volume, the matrix itself —
+and a reading written twice on one column is one to reconcile rather than to
+take in. It is the one section that always has a value and says none of it.
 
 **A cell is named the same everywhere.** `prim`, `unit`, `super` — the legend's
 short forms — on the Projection axes header as well. Cartesian is `cart`, and
@@ -227,11 +240,15 @@ Open: whether the row shares the translation line rather than sitting above it, 
 
 ### The Summary block
 
-A block at the head of the rail, above `Settings`, titled **Summary**. It never closes, and it holds the three lattices and the transformations between them:
+*Built on 2026-08-21. What follows is what it does, with the reasoning that
+settled each part; where a question was open, the answer is marked **Decided**.*
+
+A block at the head of the rail, above `Settings`, titled **Summary**. It never closes, and it holds the lattices the drawing is built from and the transformations between them:
 
 | Row | Carries |
 |-----|---------|
-| `PRIM LATTICE` | the Bravais parameters of the primitive lattice, and the lattice point group |
+| `PRIM LATTICE` | the parameters of the primitive cell, and the lattice point group |
+| `CONV. LATTICE` | the parameters of the conventional cell, for a centred lattice |
 | `PRIM` | the space group, and the crystal point group |
 | `UNIT` | the space group of the unit cell's factor group, and its crystal point group |
 | `SUPER` | the space group of the supercell factor group, and its crystal point group |
@@ -242,24 +259,78 @@ A block at the head of the rail, above `Settings`, titled **Summary**. It never 
 
 Volumes are written as a ratio — `N x / y`, "N x per y" — which names both cells and reads the same on a row, on a closed section, and in a chip.
 
-**When prim → unit is the identity, three things go:** the `UNIT` row, `P→U`, and `U→S`. Each would only repeat something already on the board — the `UNIT` row repeats `PRIM`, `P→U` is an identity nobody typed, and `U→S` repeats `P→S`. About 90 px of rail comes back.
+It is drawn full-bleed on the rail rather than as the card the board shows: the
+rail is one column with two titled regions, `SUMMARY` and `SETTINGS`, each an
+eyebrow over rows raised off the rail's ground. A card at the head of a list of
+full-width sections reads as something that arrived from elsewhere.
 
-The `LATTICE` row carries only what the Bravais system leaves free:
+**A cell that is the same as the one before it is not written again, and neither
+is the identity that relates them.** The design notes stated this for the case
+that reaches it most often — prim → unit is the identity, so the `UNIT` row,
+`P→U` and `U→S` all go, since each would only repeat something already on the
+board and about 90 px of rail comes back. The same argument covers the other
+end: with `Mult.` at 1 the supercell *is* the unit cell, and a `SUPER` row
+repeating `UNIT` is worth no more than a `UNIT` row repeating `PRIM`. What
+survives a collapse is the outermost naming of it, so the row that is left is
+`SUPER` and the matrix that is left is `P→S`, however the middle disappeared.
+With both identities — the default view — the block is `PRIM LATTICE`, `PRIM`
+and `OPS`, and no matrix at all.
 
-| System | Shown |
-|--------|-------|
-| cubic | `a` |
-| tetragonal, hexagonal | `a, c` |
-| rhombohedral | `a, α` |
-| orthorhombic | `a, b, c` |
-| monoclinic | `a, b, c, β` |
-| triclinic | `a, b, c, α, β, γ` |
+**Decided — what a lattice row carries: one reading per distinct value, and never a right angle.**
+This replaces the table of Bravais systems the notes carried. A length repeated
+is a length the symmetry has fixed, and a right angle is what a reader assumes
+of any angle not mentioned, so neither is worth the width; anything else is
+exactly what tells this cell from the next one. The rule gives the table back
+for every system that has a standard setting — hexagonal excepted, where it
+writes the 120° out — and it does two things a table cannot:
 
-Open:
+- it reads a cell that is in no standard setting at all (a monoclinic prim whose
+  unique axis is `a` says `α`, where a table keyed on "monoclinic" would have
+  written `β` and said nothing true);
+- it writes the primitive cell of a centred lattice as it stands (`a = 2.828 Å,
+  α = 60.00°` for an FCC prim), which has no standard shape at all — rhombohedral
+  for a cubic F lattice, and worse for a body-centred tetragonal one.
 
-**Where the space group symbols come from.** `libcasm.sym_info.spg_type(symgroup)` — on `Prim.factor_group` for the prim row, and on `Supercell.factor_group` for the unit cell and supercell rows, which also gives the sizes the `OPS` row wants. It returns an spglib `SpaceGroupType`, or `None` when the lookup fails, which is what the fallback to point group and op count is for.
+Two values are the same value within CASM's own lattice tolerance, `1e-5`, which
+is what decides the symmetry these readings are a consequence of and is fifty
+times finer than the smallest difference either is written to. Lengths carry
+three decimals and angles two.
 
-Checked against the worked example on 2026-08-20:
+**Decided — the conventional cell is a row of its own, and only for a centred lattice.**
+The canvas left open which cell the parameters describe, since for a centred
+lattice the quoted `a` is conventionally the conventional cell's and not the
+prim's. Both are written, and each is named where it is written rather than
+inside the reading: `PRIM LATTICE` and `CONV. LATTICE`, one under the other. A
+lattice that is not centred has one cell and one row — the conventional cell of
+an uncentred lattice *is* the prim cell, so there is nothing to tell apart.
+(spglib will also restate an uncentred lattice in its standard setting, turning
+a monoclinic β of 78.69° into 101.31°; that is the same cell and is not a row.)
+The lattice point group sits on the `PRIM LATTICE` row and is not repeated: it
+belongs to the lattice, which is one lattice however many cells of it are
+written.
+
+**Where the values come from.** Three sources, in the order a row prefers them:
+
+1. **The named symmetry**, from the two routes added on 2026-08-21:
+   `/prim/symmetry/` for the lattice point group, the prim's space group and the
+   conventional cell — asked once per project, since none of it moves — and
+   `/prim/supercell/symmetry/?T=` for one cell's factor group, asked for the unit
+   cell and the supercell as the matrices settle. Both answer from the lattice
+   alone; see the cost note below.
+2. **A count of operations**, worked out in the browser: the equivalents response
+   already carries every operation of the prim factor group as an integer matrix
+   in the prim's own coordinates (`site_rep.matrix_frac`), and which of them a
+   cell keeps is the test `T^-1 M_R T` integral. This costs one 3×3 product per
+   operation and no request, so it follows the matrix as it is typed.
+3. **Nothing**, before either has answered.
+
+A named answer is used only for the matrix it answers — the responses are held
+by that matrix — so while a newly typed cell's answer is on its way the row
+reads the count, which is current, rather than the symbol of the cell before it,
+which is not.
+
+Checked against the worked example on 2026-08-20, and again against the running
+server on 2026-08-21:
 
 | Cell | `T` | ops | `spg_type` |
 |------|-----|-----|------------|
@@ -267,24 +338,50 @@ Checked against the worked example on 2026-08-20:
 | conventional | `[[-1,1,1],[1,-1,1],[1,1,-1]]` | 48 | `Fm-3m` (225) |
 | 2×1×1 of conventional | `[[-2,1,1],[2,-1,1],[2,1,-1]]` | 16 | `I4/mmm` (139), point group `4/mmm` |
 
-Two things fall out of that:
+Three things fall out of that:
 
-- **spglib's symbols are ASCII** — `Fm-3m`, `m-3m`. The overbar form the rail shows (`Fm3̅m`, `m3̅m`) is ours to render: replace `-<digit>` with the digit plus U+0305.
-- **`Supercell.factor_group` means building a `Supercell`**, which is the 1700× cost the prim-viewer routes avoid. A large supercell needs a fast path — the group itself is the prim factor group filtered by the lattice test (`R L = L M` for integer `M`), and only the symbol lookup needs a `SymGroup` with a lattice attached.
+- **spglib's symbols are ASCII** — `Fm-3m`, `m-3m` — and the block shows them as
+  they arrive. The overbar form (`Fm3̅m`) is ours to render and the rule for
+  writing it is still under review; see Notation.
+- **A cell's factor group needs no `Supercell`.** It is the operations of the prim
+  factor group that leave that cell's lattice invariant, which is a test on `T`
+  alone, and only the symbol lookup needs a `SymGroup` with a lattice attached.
+  The route is about 2 ms at any volume, where building a `Supercell` for the
+  same question costs 3 ms at 1,000 unit cells and 103 ms at 27,000.
+- **The lattice attached is the prim's, not the supercell's.** Those operations
+  come with the prim's translations, and that is what decides the symbol: attach
+  the superlattice instead and the 2×1×1 above reads `P4/mmm` (123) — the space
+  group of a crystal having only the supercell's own translations, which is a
+  different group. With the prim lattice attached it reads `I4/mmm`, which is
+  what `Supercell.factor_group` gives.
 
 **What the space group on the `UNIT` and `SUPER` rows means.** It is the space group of that cell's factor group — for the supercell, `G_S`: the operations of the prim factor group that leave the supercell lattice invariant, together with the prim's translations. It is a subgroup of the prim's space group, and it changes as the cell changes, which is what makes the row worth having.
 
-In the worked example: the conventional cell of an FCC prim keeps all 48 operations, so `UNIT` reads `Fm3̅m (225)` again — the same symbol as `PRIM`, and correctly so. The 2×1×1 supercell keeps 16, and an F-centred lattice carrying `4/mmm` is `I4/mmm (139)` in its own setting.
+In the worked example: the conventional cell of an FCC prim keeps all 48 operations, so `UNIT` reads `Fm-3m (225)` again — the same symbol as `PRIM`, and correctly so. The 2×1×1 supercell keeps 16, and an F-centred lattice carrying `4/mmm` is `I4/mmm (139)` in its own setting.
 
-Where the rest comes from: shapes, volumes and the third matrix are arithmetic in the browser (`T_unit`, `M`, `T_unit · M`, and their determinants). Each factor group is the operations of the prim factor group that leave the respective lattice invariant — a test on `T` alone (`R L = L M` for integer `M`), which stays clear of building a `Supercell`.
+Where the rest comes from: shapes, volumes and the third matrix are arithmetic in the browser (`T_unit`, `M`, `T_unit · M`, and their determinants).
 
-**The Supercell section header says nothing while the Summary block is present.** Every reading it could carry is already two inches above it.
+**The Supercell section header says nothing while the Summary block is present.** Every reading it could carry is already two inches above it. Done: the header carries no value, alone among the sections, and the wording that read it off the product of `T` and `Mult.` is in the history should the block ever leave the head of the rail.
+
+Still open:
+
+- **The rail scrolls, and the block does not follow it.** "Two inches above it" is
+  true at the top of the rail and not at the bottom of a long one. If the silent
+  Supercell header reads as a hole once the rail is long, the block is what
+  should move — sticky at the head — rather than the header speaking again.
 
 ### The Supercell settings
 
 **Unit cell type** — a select: `Primitive`, `Conventional`, `General`. This replaces resetting the matrix by hand: primitive is the identity, and general is the user's own matrix.
 
-> **TODO — `Conventional` is not available yet.** The conventional cell has to come from the API and that endpoint does not exist. Until it does, the option ships disabled. When it is written it must be **lattice-only**, or it restores the 1700× regression the prim-viewer symmetry routes were fixed for.
+> **The conventional cell is now served.** `/prim/symmetry/` carries it for a
+> centred lattice, as the integer matrix `T` with `C = P T` and as lattice
+> vectors in the prim's own orientation, and it is lattice-only as required —
+> spglib's dataset for the prim lattice alone, which builds no `Supercell`. The
+> Summary block already reads it. What is left for this select is to set the
+> matrix from it, and to disable the option for a prim whose lattice is not
+> centred, where the conventional cell is the prim cell and the choice would do
+> nothing.
 
 **Prim → unit** is drawn under it. It is editable only for `General`, and only then does it carry a `MAKE CANONICAL` of its own. For `Primitive` it is not drawn at all; for `Conventional` it is drawn but held.
 
@@ -345,4 +442,5 @@ The boards run ahead of the code in places and behind it in others. Where they d
 - the "changed from the default" dot, and a legend listing occupants that are not drawn;
 - `Copy and restore` drawn as a rail section as well as in the bar, and a `Reset all` in the rail's head;
 - section titles at weight 500, and the pre-"value, named" header wording (`none`, `site size 1.0`, `off`, `as JSON`, `1×1×1 · ×1`);
-- the Supercell section drawn with the old `T` and scalar `Mult.`; the redesigned one is on the "Supercell settings, redesigned" board.
+- the Supercell section drawn with the old `T` and scalar `Mult.`; the redesigned one is on the "Supercell settings, redesigned" board;
+- the Summary block drawn as a card with a Bravais table and one lattice row: it ships full-bleed on the rail, with a `CONV. LATTICE` row for a centred lattice, and one rule in place of the table — the board's own open question about which cell the parameters describe is answered above.
