@@ -1,10 +1,10 @@
 // Fixed cases for what the Summary block says.
 //
-// The behaviour these pin down: a cell that is the same as the one before it
-// is named once and not twice, the matrix that survives a collapse is the one
-// spanning the outermost pair, a volume is written as a ratio naming both
-// cells, and the lattice row carries only the parameters the Bravais system
-// leaves free.
+// The behaviour these pin down: every row the settings can reach is drawn
+// whatever it says -- an identity included -- so that the block changes height
+// for nothing but a change of prim, a volume is written as a ratio naming both
+// cells, and a lattice row carries one reading per distinct value and never a
+// right angle.
 //
 // The worked example throughout is the one in `Prim_viewer_design.md`: an FCC
 // prim, its conventional cell, and that cell doubled along one vector.
@@ -19,7 +19,7 @@ import {
   latticeParameters,
   latticeValue,
   primSummary,
-  summaryChain,
+  summaryTransforms,
 } from "./primSummary.ts";
 import type {CellSymmetry, PrimSymmetry} from "./primSummary.ts";
 
@@ -52,45 +52,52 @@ const FCC_VECTORS = [
 const levels = (rows: {level: string}[]) => rows.map((row) => row.level);
 
 describe("the chain of cells", () => {
-  it("names one cell when the prim is what is drawn", () => {
-    const summary = primSummary({
+  const rows = (primToUnit: number[][], unitToSuper: number[][]) =>
+    primSummary({
       latticeVectors: null,
-      primToUnit: IDENTITY,
-      unitToSuper: IDENTITY,
+      primToUnit,
+      unitToSuper,
       symmetry: null,
     });
-    assert.deepEqual(levels(summary.cells), ["PRIM LATTICE", "PRIM"]);
-    assert.deepEqual(summary.transforms, []);
+
+  it("names all three cells whatever they are", () => {
+    // The prim drawn as itself: SUPER repeats PRIM and is drawn anyway. A row
+    // that came and went with the settings would move the rail under the very
+    // press that changed it.
+    const summary = rows(IDENTITY, IDENTITY);
+    assert.deepEqual(levels(summary.cells), [
+      "PRIM LATTICE",
+      "PRIM",
+      "UNIT",
+      "SUPER",
+    ]);
+    assert.deepEqual(levels(summary.transforms), ["P→U", "U→S", "P→S"]);
   });
 
-  it("drops the unit cell when it is the prim", () => {
-    // `Mult.` at 2 is the cell twice over along each of its own vectors,
-    // which is eight of them and not two.
-    const {cells, transforms} = summaryChain(IDENTITY, times(2));
-    assert.deepEqual(cells, ["super"]);
-    assert.deepEqual(levels(transforms), ["P→S"]);
-    assert.equal(transforms[0].ratio, "8 prim / super");
+  it("keeps the same rows once there is a supercell", () => {
+    const summary = rows(CONVENTIONAL, times(2));
+    assert.deepEqual(levels(summary.cells), levels(rows(IDENTITY, IDENTITY).cells));
+    assert.deepEqual(levels(summary.transforms), ["P→U", "U→S", "P→S"]);
   });
 
-  it("drops the unit cell when the supercell is it", () => {
-    // A 2x1x1 unit cell with `Mult.` at 1: the cell in the middle is one end
-    // of the chain, so what is left is named for the outermost pair.
-    const T = [
-      [2, 0, 0],
-      [0, 1, 0],
-      [0, 0, 1],
-    ];
-    const {cells, transforms} = summaryChain(T, IDENTITY);
-    assert.deepEqual(cells, ["super"]);
-    assert.deepEqual(levels(transforms), ["P→S"]);
-    assert.deepEqual(transforms[0].matrix, T);
-    assert.equal(transforms[0].ratio, "2 prim / super");
+  it("folds away the middle of the chain and the matrices", () => {
+    // What stays is what the settings cannot move, and SUPER -- which is what
+    // is on screen, and the reading worth watching while a matrix is typed.
+    const summary = rows(CONVENTIONAL, times(2));
+    assert.deepEqual(
+      summary.cells.filter((row) => row.always).map((row) => row.level),
+      ["PRIM LATTICE", "PRIM", "SUPER"],
+    );
   });
 
-  it("draws all three transformations when the middle is in the middle", () => {
-    const {cells, transforms} = summaryChain(CONVENTIONAL, times(2));
-    assert.deepEqual(cells, ["unit", "super"]);
-    assert.deepEqual(levels(transforms), ["P→U", "U→S", "P→S"]);
+  it("writes an identity out rather than dropping it", () => {
+    const transforms = summaryTransforms(CONVENTIONAL, IDENTITY);
+    assert.deepEqual(transforms[1].matrix, IDENTITY);
+    assert.equal(transforms[1].ratio, "1 unit / super");
+  });
+
+  it("reads the volumes as ratios naming both cells", () => {
+    const {transforms} = rows(CONVENTIONAL, times(2));
     assert.deepEqual(
       transforms.map((transform) => transform.ratio),
       ["4 prim / unit", "8 unit / super", "32 prim / super"],
@@ -108,8 +115,45 @@ describe("the chain of cells", () => {
       [0, 1, 0],
       [0, 0, 2],
     ];
-    const {transforms} = summaryChain(T, IDENTITY);
-    assert.equal(transforms[0].ratio, "2 prim / super");
+    assert.equal(summaryTransforms(T, IDENTITY)[2].ratio, "2 prim / super");
+  });
+});
+
+describe("what the head of the block reads", () => {
+  const value = (primToUnit: number[][], unitToSuper: number[][]) =>
+    primSummary({
+      latticeVectors: null,
+      primToUnit,
+      unitToSuper,
+      symmetry: null,
+    }).value;
+
+  it("says nothing when the prim is what is drawn", () => {
+    // Every transformation is an identity and the unit cell is the prim, so
+    // there is nothing under the fold to announce.
+    assert.equal(value(IDENTITY, IDENTITY), null);
+  });
+
+  it("says how big the drawing is as soon as it is more than the prim", () => {
+    assert.equal(value(IDENTITY, times(2)), "8 prim / super");
+    assert.equal(value(CONVENTIONAL, IDENTITY), "4 prim / super");
+    assert.equal(value(CONVENTIONAL, times(2)), "32 prim / super");
+  });
+
+  it("says nothing for a matrix that is the identity in disguise", () => {
+    // A unimodular pair whose product is the identity draws the prim, and the
+    // head says so however the two factors were typed.
+    const T = [
+      [1, 1, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ];
+    const inverse = [
+      [1, -1, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ];
+    assert.equal(value(T, inverse), null);
   });
 });
 
@@ -171,14 +215,13 @@ describe("the OPS row", () => {
     assert.equal(summary.ops, "16 in the supercell factor group");
   });
 
-  it("still counts it when the supercell row has collapsed away", () => {
+  it("counts it when the prim itself is what is drawn", () => {
     const summary = primSummary({
       latticeVectors: FCC_VECTORS,
       primToUnit: IDENTITY,
       unitToSuper: IDENTITY,
       symmetry,
     });
-    assert.deepEqual(levels(summary.cells), ["PRIM LATTICE", "PRIM"]);
     assert.equal(summary.ops, "16 in the supercell factor group");
   });
 
@@ -308,7 +351,7 @@ describe("the conventional cell", () => {
       unitToSuper: IDENTITY,
       symmetry,
     });
-    assert.deepEqual(levels(summary.cells), [
+    assert.deepEqual(levels(summary.cells).slice(0, 3), [
       "PRIM LATTICE",
       "CONV. LATTICE",
       "PRIM",
@@ -328,7 +371,8 @@ describe("the conventional cell", () => {
       unitToSuper: IDENTITY,
       symmetry: {...symmetry, conventional: null},
     });
-    assert.deepEqual(levels(summary.cells), ["PRIM LATTICE", "PRIM"]);
+    assert.deepEqual(levels(summary.cells).slice(0, 2), ["PRIM LATTICE", "PRIM"]);
+    assert.ok(!levels(summary.cells).includes("CONV. LATTICE"));
   });
 });
 
@@ -459,15 +503,15 @@ describe("what the counts alone say", () => {
       unitToSuper: times(2),
       symmetry: countedSymmetry(operations, IDENTITY, times(2)),
     });
-    assert.deepEqual(summary.cells, [
-      {
-        level: "PRIM LATTICE",
-        value: latticeValue(latticeParameters(FCC_VECTORS)),
-        aside: "",
-      },
-      {level: "PRIM", value: "48 ops", aside: ""},
-      {level: "SUPER", value: "48 ops", aside: ""},
-    ]);
+    assert.deepEqual(
+      summary.cells.map((row) => [row.level, row.value]),
+      [
+        ["PRIM LATTICE", latticeValue(latticeParameters(FCC_VECTORS))],
+        ["PRIM", "48 ops"],
+        ["UNIT", "48 ops"],
+        ["SUPER", "48 ops"],
+      ],
+    );
     assert.equal(summary.ops, "48 in the supercell factor group");
   });
 });

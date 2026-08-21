@@ -12,14 +12,25 @@
 // case except for what is a proper name in the crystal, a comma between two
 // readings of one thing, and a number that has a unit carries it.
 //
-// One rule is this file's own. **A cell that is the same as the one before it
-// is not written again, and neither is the identity that relates them.** The
-// design notes state it for the case that reaches it most often -- prim ->
-// unit is the identity, so the UNIT row, `P->U` and `U->S` all go -- and the
-// same argument covers the other end: with `Mult.` at 1 the supercell *is* the
-// unit cell, and a SUPER row repeating UNIT is worth no more than a UNIT row
-// repeating PRIM. What survives a collapse is the outermost naming of it, so
-// the matrix that is left is `P->S` however the middle disappeared.
+// One rule is this file's own, and it is about height rather than about
+// wording. **Nothing the settings can change may change how tall the block
+// is.** The rail is a column, and the Supercell settings that drive most of
+// this are below the block in it: a row appearing here moves the very spinner
+// that was pressed to make it appear, so a second press lands on whatever slid
+// under the pointer -- another section's header, which opens or closes.
+//
+// So every row the settings can reach is drawn whatever it says. `P->U` is
+// written out as an identity when the unit cell is the prim, and SUPER repeats
+// PRIM when the prim is what is drawn: an identity nobody typed is worth less
+// than a rail that stays still. What varies is only what the *prim* decides --
+// how many lattice parameters there are to write, and whether the lattice has
+// a conventional cell of its own -- and a change of prim reloads the page's
+// answers anyway.
+//
+// The block earns that height back by folding: the rows that the settings move
+// -- the unit cell and the three transformations -- are behind a control of
+// the reader's own, and the head reads the volume of what is drawn so that a
+// closed block still says how big it is. See `SummaryBlock.tsx`.
 
 // A 3x3 integer matrix, by its rows, as CASM writes a transformation matrix.
 export type Matrix3 = number[][];
@@ -111,6 +122,12 @@ export interface SummaryCellRow {
   level: string;
   value: string;
   aside: string;
+
+  // Whether the block draws it while it is folded shut. The rows that stay are
+  // the ones the settings cannot move -- the lattices and the prim -- together
+  // with SUPER, which is what is on screen and the one reading worth watching
+  // while a matrix is typed.
+  always: boolean;
 }
 
 // One row carrying a transformation: the matrix, and how many cells of the one
@@ -122,12 +139,23 @@ export interface SummaryTransform {
 }
 
 export interface PrimSummary {
+  // What the head of the block reads on its right, beside its title.
+  //
+  // The size of what is drawn, which is the one thing a folded block would
+  // otherwise not say -- and, being text on a head, it is also the sign that
+  // there is something under the fold. Null when the drawing is the prim
+  // itself: the transformations are then all identities and the unit cell is
+  // the prim, so opening the block adds nothing.
+  value: string | null;
+
   cells: SummaryCellRow[];
+
+  // The three transformations, drawn only while the block is open. Always all
+  // three, whatever they are: see the note at the head of this file.
   transforms: SummaryTransform[];
 
   // What the OPS row says, or null while nothing has said. Always about the
-  // supercell's factor group, including when the supercell is the prim and the
-  // SUPER row itself has collapsed away.
+  // supercell's factor group, including when the supercell is the prim.
   ops: string | null;
 }
 
@@ -251,45 +279,20 @@ export function volumeRatio(n: number, of: string, per: string): string {
   return `${n} ${of} / ${per}`;
 }
 
-// Which cells the block names, and which transformations it draws.
+// The three transformations, in the order they are drawn.
 //
-// See the rule at the head of this file: a cell equal to the one before it is
-// not named twice, and the identity relating them is not drawn. What is left
-// is labelled by the outermost pair it still spans, so a collapsed chain reads
-// `P->S` and never `U->S`.
-export function summaryChain(
+// Always all three. Which of them is an identity, and whether two of them are
+// the same matrix, is exactly what the settings change, and a row that came
+// and went with that would move the rail under the press that changed it.
+export function summaryTransforms(
   primToUnit: Matrix3,
   unitToSuper: Matrix3,
-): {cells: ("unit" | "super")[]; transforms: SummaryTransform[]} {
-  const unitIsPrim = isIdentity(primToUnit);
-  const superIsUnit = isIdentity(unitToSuper);
-  const primToSuper = multiply(primToUnit, unitToSuper);
-
-  // Every cell the same: the prim is what is drawn, and there is nothing
-  // between it and itself to write down.
-  if (unitIsPrim && superIsUnit) {
-    return {cells: [], transforms: []};
-  }
-
-  // Two cells, whichever end collapsed. The one that is left is named SUPER
-  // and reached by `P->S`, because that is the outermost naming of it and the
-  // supercell is what is on screen: a middle cell is worth a row only while it
-  // is genuinely in the middle.
-  if (unitIsPrim || superIsUnit) {
-    return {
-      cells: ["super"],
-      transforms: [transform("P→S", primToSuper, "prim", "super")],
-    };
-  }
-
-  return {
-    cells: ["unit", "super"],
-    transforms: [
-      transform("P→U", primToUnit, "prim", "unit"),
-      transform("U→S", unitToSuper, "unit", "super"),
-      transform("P→S", primToSuper, "prim", "super"),
-    ],
-  };
+): SummaryTransform[] {
+  return [
+    transform("P→U", primToUnit, "prim", "unit"),
+    transform("U→S", unitToSuper, "unit", "super"),
+    transform("P→S", multiply(primToUnit, unitToSuper), "prim", "super"),
+  ];
 }
 
 function transform(
@@ -304,15 +307,16 @@ function transform(
 // The whole block: every row it draws, in the order it draws them.
 export function primSummary(input: PrimSummaryInput): PrimSummary {
   const {latticeVectors, primToUnit, unitToSuper, symmetry} = input;
-  const {cells, transforms} = summaryChain(primToUnit, unitToSuper);
+  const primToSuper = multiply(primToUnit, unitToSuper);
 
-  const rows: SummaryCellRow[] = [
+  const cells: SummaryCellRow[] = [
     {
       level: "PRIM LATTICE",
       value: latticeValue(
         latticeVectors === null ? null : latticeParameters(latticeVectors),
       ),
       aside: symmetry?.latticePointGroup ?? "",
+      always: true,
     },
   ];
 
@@ -321,23 +325,42 @@ export function primSummary(input: PrimSummaryInput): PrimSummary {
   // themselves: an `a` quoted for a centred lattice is conventionally the
   // conventional cell's and not the prim's, and a row that carried both would
   // have to say which was which anyway.
+  //
+  // Whether it is drawn is the prim's to decide and not the settings', which
+  // is why it can be one of the rows that stay.
   if (symmetry?.conventional != null) {
-    rows.push({
+    cells.push({
       level: "CONV. LATTICE",
       value: latticeValue(latticeParameters(symmetry.conventional.latticeVectors)),
       aside: "",
+      always: true,
     });
   }
 
-  rows.push({level: "PRIM", ...cellSymmetryReadings(symmetry?.prim ?? null)});
-  if (cells.includes("unit")) {
-    rows.push({level: "UNIT", ...cellSymmetryReadings(symmetry?.unit ?? null)});
-  }
-  if (cells.includes("super")) {
-    rows.push({level: "SUPER", ...cellSymmetryReadings(symmetry?.super ?? null)});
-  }
+  cells.push({
+    level: "PRIM",
+    ...cellSymmetryReadings(symmetry?.prim ?? null),
+    always: true,
+  });
+  cells.push({
+    level: "UNIT",
+    ...cellSymmetryReadings(symmetry?.unit ?? null),
+    always: false,
+  });
+  cells.push({
+    level: "SUPER",
+    ...cellSymmetryReadings(symmetry?.super ?? null),
+    always: true,
+  });
 
-  return {cells: rows, transforms, ops: opsValue(symmetry)};
+  return {
+    value: isIdentity(primToSuper)
+      ? null
+      : volumeRatio(volume(primToSuper), "prim", "super"),
+    cells,
+    transforms: summaryTransforms(primToUnit, unitToSuper),
+    ops: opsValue(symmetry),
+  };
 }
 
 // --- What the browser can count for itself ---
