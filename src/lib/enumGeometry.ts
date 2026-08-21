@@ -1,0 +1,178 @@
+// The enumeration payloads served by casm-api-server.
+//
+// Mirrors `casm.vis.api.enum`: the supercells an enumeration holds
+// configurations in, and the configurations of one of them. Nothing here
+// describes *geometry* -- which unit cells a supercell holds, where its sites
+// sit, and which periodic images close it are the prim routes' answers, and a
+// configuration adds only an occupation on top of them. So this module pairs
+// with `primGeometry.ts` rather than replacing it, and the enumerations viewer
+// draws on the same geometry the prim viewer does.
+
+import axios from "axios";
+
+import {getApiServerUrl} from "../functions";
+import type {TransformationMatrix} from "./primGeometry.ts";
+
+// Which of an enumeration's two collections to read.
+//
+// The names the Bokeh enumeration view gives them are "configuration_set" and
+// "configuration_list"; the route takes the short forms.
+export type EnumSource = "set" | "list";
+
+export const ENUM_SOURCE_LABELS: Record<EnumSource, string> = {
+  set: "Configuration set",
+  list: "Configuration list",
+};
+
+// The same names, to be read inside a sentence rather than on a control.
+//
+// An enumeration holds either collection or neither, and saying which one is
+// missing is the whole of what makes that message useful -- "no configuration
+// list exists for enum-1" sends the reader to the other option, where "no
+// configurations" would leave them looking for the fault.
+export const ENUM_SOURCE_PHRASES: Record<EnumSource, string> = {
+  set: "configuration set",
+  list: "configuration list",
+};
+
+// One supercell of an enumeration, and how much of it there is.
+export interface EnumSupercellInfo {
+  // CASM's name for the supercell, "SCEL4_1_2_2_0_0_0". With a configuration
+  // id after a slash it is a configuration's name.
+  supercell_name: string;
+
+  // The transformation matrix T, by its rows -- the same T the prim routes
+  // take as a query parameter, so it goes straight to `fetchSupercell`.
+  transformation_matrix_to_super: number[][];
+
+  // The number of prim unit cells, `abs(det(T))`.
+  n_unitcells: number;
+
+  // How many sites a configuration in this supercell has an occupant for,
+  // which is the length of every `occupation` under it.
+  n_sites: number;
+
+  // How many configurations the enumeration holds here. Read before asking for
+  // them, so the viewer knows whether the listing will page.
+  n_configurations: number;
+}
+
+export interface EnumSupercellsData {
+  proj_id: string;
+  enum_id: string;
+  source: EnumSource;
+
+  // Over all supercells.
+  n_configurations: number;
+
+  // Ordered by volume and then by name -- smallest cell first, which is the
+  // order an enumeration is read in and not the order the names sort in
+  // ("SCEL10_..." sorts before "SCEL2_...").
+  supercells: EnumSupercellInfo[];
+}
+
+export async function fetchEnumSupercells(
+  proj_id: string,
+  enum_id: string,
+  source: EnumSource = "set",
+): Promise<EnumSupercellsData> {
+  const apiServerUrl: string = await getApiServerUrl();
+  const response = await axios.get(
+    `${apiServerUrl}/casm/project/${proj_id}/enum/${enum_id}/supercells/`,
+    {params: {source}},
+  );
+  return response.data as EnumSupercellsData;
+}
+
+// One configuration: which occupant sits on each site of its supercell.
+export interface ConfigurationInfo {
+  // The configuration's id within its supercell, "3". CASM writes these as
+  // decimal integers and orders them numerically, which is not how they sort
+  // as strings.
+  configuration_id: string;
+
+  // The index, into each site's own `occ_dof`, of the occupant on it.
+  //
+  // One entry per site of the supercell, cell-major and basis-minor -- entry
+  // `c * n_basis + b` is basis site `b` of unit cell `c`, which is the order
+  // `makeDrawnSites` walks the block in, so the two are read against each
+  // other with no rearrangement.
+  //
+  // The value is an index and not a name: site `b` allows the occupants
+  // `PrimSiteInfo.occ_dof[b]`, and this picks one of them. Two sites with the
+  // same value need not hold the same occupant.
+  occupation: number[];
+}
+
+export interface EnumConfigurationsData {
+  proj_id: string;
+  enum_id: string;
+  source: EnumSource;
+
+  supercell_name: string;
+  transformation_matrix_to_super: number[][];
+
+  // How many configurations this supercell holds, which is what `offset` and
+  // `limit` page through -- not the number returned.
+  total: number;
+  offset: number;
+  limit: number;
+
+  configurations: ConfigurationInfo[];
+}
+
+// The configurations of one supercell.
+//
+// A whole supercell at a time is the unit the viewer asks in, because it is
+// the unit stepping happens within: with one supercell's configurations in
+// hand, moving to the next configuration costs no request at all. The largest
+// supercell of the largest enumeration this was built against is 4,200
+// configurations and about 300 KB, so the ordinary case is one request and no
+// paging; `offset` and `limit` are there for the enumeration that is not
+// ordinary, and `total` says when they are needed.
+export async function fetchEnumConfigurations(
+  proj_id: string,
+  enum_id: string,
+  supercell_name: string,
+  source: EnumSource = "set",
+  offset?: number,
+  limit?: number,
+): Promise<EnumConfigurationsData> {
+  const apiServerUrl: string = await getApiServerUrl();
+  const response = await axios.get(
+    `${apiServerUrl}/casm/project/${proj_id}/enum/${enum_id}/configurations/`,
+    {params: {supercell_name, source, offset, limit}},
+  );
+  return response.data as EnumConfigurationsData;
+}
+
+// The transformation matrix as `TransformationMatrix`, which is what the prim
+// routes take.
+//
+// The payload types it as a plain nested list, since that is what JSON gives;
+// this is the assertion that it is three rows of three, made in one place
+// rather than at every call.
+export function asTransformationMatrix(T: number[][]): TransformationMatrix {
+  return [
+    [T[0][0], T[0][1], T[0][2]],
+    [T[1][0], T[1][1], T[1][2]],
+    [T[2][0], T[2][1], T[2][2]],
+  ];
+}
+
+// A configuration's full name, "SCEL4_1_2_2_0_0_0/3".
+export function configurationName(
+  supercell_name: string,
+  configuration_id: string,
+): string {
+  return `${supercell_name}/${configuration_id}`;
+}
+
+// The volume a supercell name states, read off the name itself.
+//
+// "SCEL4_1_2_2_0_0_0" is four prim cells. The number is also `n_unitcells` in
+// the payload; this is for the places that have a name and nothing else.
+export function volumeFromSupercellName(name: string): number | null {
+  const match = /^SCEL(\d+)_/.exec(name);
+  return match === null ? null : Number(match[1]);
+}
