@@ -587,6 +587,27 @@ function ProjectPrimVisReactPageImpl() {
       setFrozenBase(null);
       setPrimSymmetry(null);
       setNamedCells(null);
+
+      // And start over the settings that mean something else in another prim,
+      // which is the rule a state pasted from another project already follows:
+      // the supercell matrix and its multiplier, the operation chosen, and
+      // everything applied. `2x1x1` of one crystal is not `2x1x1` of the next,
+      // and an operation is an *index* into a factor group -- number seven of
+      // one prim is not number seven of another, and would be applied as
+      // whatever the new prim's seventh happens to be.
+      //
+      // What is kept is what is about the view rather than about the crystal:
+      // the marker sizes, which cells are outlined, the projection, where the
+      // camera stands. Those mean the same thing whatever is drawn.
+      //
+      // Before the fetch rather than after it, with the answers above: a
+      // matrix left standing is a request for a supercell of the previous
+      // prim, and it would be sent the moment `proj_id` changed.
+      setTransformation(IDENTITY_TRANSFORMATION);
+      setMult(1);
+      setOperationIndex(null);
+      resetPosition();
+
       try {
         const data = await fetchPrimGeometry(proj_id);
         if (isActive) {
@@ -595,8 +616,6 @@ function ProjectPrimVisReactPageImpl() {
           // than keeping a value the new prim may not have.
           setHighlightKey(NO_HIGHLIGHT);
           setHighlightValue("");
-          setCarried({settled: AT_HOME, requested: AT_HOME});
-          setFrozenBase(null);
         }
       } catch (e: any) {
         if (isActive) {

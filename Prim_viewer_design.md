@@ -181,6 +181,21 @@ reading it could carry — the shape of the cell, the volume, the matrix itself 
 and a reading written twice on one column is one to reconcile rather than to
 take in. It is the one section that always has a value and says none of it.
 
+**A change of project starts over what belongs to the crystal, and keeps what
+belongs to the view.** The rule a state pasted from another project already
+followed — `T_unit`, a highlight and everything applied mean something else in
+another prim — is the same rule the project selector needs, and it was not
+being applied there: the supercell matrix carried across, so opening another
+prim drew a `2×1×1` of it that nobody had asked for. Going now are the
+supercell matrix and its multiplier, the operation chosen, and everything
+applied; the operation especially, since it is an *index* into a factor group
+and number seven of one prim is not number seven of the next. Staying are the
+marker sizes, which cells are outlined, the projection, and where the camera
+stands, none of which are about the crystal. The settings are dropped before
+the new prim is asked for, with the previous prim's answers, since a matrix
+left standing would be sent as a request for a supercell of the prim that has
+just gone.
+
 **A cell is named the same everywhere.** `prim`, `unit`, `super` — the legend's
 short forms — on the Projection axes header as well. Cartesian is `cart`, and
 without an "of": it is the one mode that reads against no lattice, so there is
