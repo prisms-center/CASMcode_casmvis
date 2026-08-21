@@ -304,6 +304,16 @@ The block is held at the height of the tallest mode, so switching never moves wh
 
 ## Notation
 
+> **Under review — do not implement the rule below yet.** How overbars are to be
+> written in *space group* symbols is unsettled, and the rendering rule further
+> down (replace `-<digit>` with the digit plus U+0305) is what is in question.
+> Nothing in the viewer converts them today: an operation's header value shows
+> CASM's description as CASM writes it.
+>
+> Settled separately, and not affected: a **negative Miller index** carries an
+> overbar. The Projection axes header writes `~11̅0`, because it is one run of
+> text where `1-10` could be read as three indices or as two.
+
 Overbars are a digit or a letter followed by U+0305, COMBINING OVERLINE — there are no precomposed overbarred glyphs. To copy:
 
 ```

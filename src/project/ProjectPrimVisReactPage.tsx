@@ -280,6 +280,17 @@ function ProjectPrimVisReactPageImpl() {
   const {proj_id} = useParams<{ proj_id: string }>();
   const toolbar_height = 80;
 
+  // KNOWN HAZARD: this returns before the thirty-odd hooks below it, which
+  // breaks the rule that every render calls the same hooks in the same order.
+  // It does not fire today -- the only route that renders this page is
+  // `/project/:proj_id/prim/react/vis`, which cannot match without a
+  // `proj_id` -- but a render where it did would be followed by one where it
+  // did not, and react would throw on the count. That throw now reaches the
+  // error boundary rather than blanking the page, which is the same failure a
+  // change of project used to cause; see the commit that added it.
+  //
+  // The fix is to lift the guard into the wrapper below, where it can decide
+  // between `NotFound` and the implementation before either mounts.
   if (!proj_id) {
     return <NotFound/>;
   }
