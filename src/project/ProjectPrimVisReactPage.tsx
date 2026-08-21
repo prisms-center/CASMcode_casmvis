@@ -280,15 +280,15 @@ const PROJECTION_CAPS: {key: PrimProjection; label: string}[] = [
 // ellipsized. The operation select is deliberately narrower; see it for why.
 const SELECT_WIDTH = 300;
 
-// The named symmetry of the two drawn cells, each with the matrix it answers.
+// The named symmetry of the two drawn cells, as the last answer gave it.
 //
 // Kept as a pair rather than as a map of every matrix ever asked about: two
-// entries is all a drawing has, and holding the key beside each is what lets a
-// row tell an answer that is *its own* from one that belongs to the cell
-// before it.
+// cells is all a drawing has. Which matrices the pair answers is deliberately
+// not kept -- see the merge below, where a row holds what it has whether or
+// not the answer is still the current cell's.
 interface NamedCells {
-  unit: {key: string; data: CellSymmetryData};
-  super: {key: string; data: CellSymmetryData};
+  unit: CellSymmetryData;
+  super: CellSymmetryData;
 }
 
 // One cell's symmetry as the Summary block reads it.
@@ -366,11 +366,6 @@ function ProjectPrimVisReactPageImpl() {
   // added to, so nothing accumulates over a session.
   const [primSymmetry, setPrimSymmetry] = useState<PrimSymmetryData | null>(null);
   const [namedCells, setNamedCells] = useState<NamedCells | null>(null);
-
-  // Whether an answer for the matrices as they now stand is on its way. It is
-  // what lets a row hold the reading it has rather than falling back to a
-  // count for as long as a spinner is being pressed; see the merge below.
-  const [namingCells, setNamingCells] = useState(false);
 
   // The block the atoms are carried from, frozen at the first operation
   // applied since the last time the structure was put back. Null while nothing
@@ -1561,26 +1556,23 @@ function ProjectPrimVisReactPageImpl() {
 
   // What the two drawn cells' factor groups are called.
   //
-  // Debounced, and the block waits for it: a matrix being typed in passes
-  // through cells nobody asked to see, and a spinner held down passes through
-  // one per press. `namingCells` is set the moment the matrices change and
-  // cleared when the answer lands, which is what tells the rows to hold what
-  // they have until the pressing stops.
+  // Debounced: a matrix being typed in passes through cells nobody asked to
+  // see, and a spinner held down passes through one per press. The two cells
+  // are asked for together and land together, so the UNIT and SUPER rows never
+  // disagree about which matrices they describe, and one request serves both
+  // when the cells are the same -- which they are whenever `Mult.` is 1.
   //
-  // The two cells are asked for together and land together, so the UNIT and
-  // SUPER rows never disagree about which matrices they describe, and one
-  // request serves both when the cells are the same -- which they are whenever
-  // `Mult.` is 1.
+  // A failure clears what was named rather than leaving it: it is what tells
+  // the rows to fall back to counting, and a server without the route fails
+  // every time.
   useEffect(() => {
     if (!proj_id || transformationDeterminant(transformation) === 0) {
       return;
     }
-    const unitKey = transformationParam(transformation);
-    const superKey = transformationParam(drawnTransformation);
     const cells: TransformationMatrix[] =
-      unitKey === superKey ? [transformation] : [transformation, drawnTransformation];
-
-    setNamingCells(true);
+      transformationParam(transformation) === transformationParam(drawnTransformation)
+        ? [transformation]
+        : [transformation, drawnTransformation];
 
     let cancelled = false;
     const timer = setTimeout(() => {
@@ -1588,19 +1580,14 @@ function ProjectPrimVisReactPageImpl() {
         .then((answers) => {
           if (!cancelled) {
             setNamedCells({
-              unit: {key: unitKey, data: answers[0].symmetry},
-              super: {
-                key: superKey,
-                data: answers[answers.length - 1].symmetry,
-              },
+              unit: answers[0].symmetry,
+              super: answers[answers.length - 1].symmetry,
             });
-            setNamingCells(false);
           }
         })
         .catch(() => {
           if (!cancelled) {
             setNamedCells(null);
-            setNamingCells(false);
           }
         });
     }, SUPERCELL_DEBOUNCE_MS);
@@ -1865,49 +1852,41 @@ function ProjectPrimVisReactPageImpl() {
     [equivalents, transformation, unitToSuper],
   );
 
-  // The three sources put together, in the order a row prefers them: the
-  // answer for this very matrix, the answer it has while a new one is coming,
-  // and a count.
+  // The two sources put together: what has been named, and what has been
+  // counted.
   //
-  // The middle one is what keeps a space group still under a spinner. Pressing
-  // one steps the matrix once per press, and a row that dropped to `16 ops`
-  // between each press and the answer would spend the whole press churning
-  // between two shapes of reading. So while an answer is on its way the row
-  // keeps the one it has, which is a cell or two behind and settles a quarter
-  // of a second after the pressing stops.
+  // A row that has ever been named keeps its reading until the next answer
+  // replaces it. It does not check whether the answer is still this matrix's,
+  // and that is the point: pressing a spinner steps the matrix once per press
+  // and starts the quarter-second wait over, and a row that dropped to its
+  // count in between would churn between two shapes of reading for as long as
+  // the pressing lasted. Held, it is a cell or two behind while a spinner is
+  // going and settles a quarter of a second after it stops.
   //
-  // Once the answer has landed and is still not this matrix's, there is
-  // nothing more coming and the count -- which is always current -- is what
-  // the row says. That is the case of a server without the route, and of a
-  // request that failed.
-  const symmetry = useMemo(() => {
-    const named = (side: "unit" | "super", T: TransformationMatrix) => {
-      const answer = namedCells?.[side];
-      if (answer === undefined) {
-        return null;
-      }
-      return answer.key === transformationParam(T) || namingCells
-        ? asCellSymmetry(answer.data)
-        : null;
-    };
-    return {
+  // It is safe to hold because an answer is always followed by another: every
+  // change of either matrix sends a request, and a request that fails clears
+  // what was named. So the count is what a row says when nothing has named it
+  // -- a server without the route, or the moment before the first answer --
+  // and not something it passes through on the way.
+  //
+  // The check that this replaced was a flag set in an effect, which react runs
+  // *after* the browser has painted: the first frame of every press was drawn
+  // with the flag still down and the count in the row, which is the flicker
+  // this is written to prevent. Nothing here is state; it is all decided while
+  // the row is being rendered.
+  const symmetry = useMemo(
+    () => ({
       latticePointGroup: primSymmetry?.lattice_point_group ?? null,
       conventional:
         primSymmetry?.conventional == null
           ? null
           : {latticeVectors: primSymmetry.conventional.lattice_vectors},
       prim: asCellSymmetry(primSymmetry?.prim) ?? counted?.prim ?? null,
-      unit: named("unit", transformation) ?? counted?.unit ?? null,
-      super: named("super", drawnTransformation) ?? counted?.super ?? null,
-    };
-  }, [
-    primSymmetry,
-    namedCells,
-    namingCells,
-    counted,
-    transformation,
-    drawnTransformation,
-  ]);
+      unit: asCellSymmetry(namedCells?.unit) ?? counted?.unit ?? null,
+      super: asCellSymmetry(namedCells?.super) ?? counted?.super ?? null,
+    }),
+    [primSymmetry, namedCells, counted],
+  );
 
   // What the Summary block at the head of the rail reads.
   const summary = useMemo(

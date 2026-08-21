@@ -297,14 +297,22 @@ super` — and taken off: the size is on the `P→S` row and in the settings und
 it, and a head that reads out something none of its own rows carry is a third
 place to keep the same number.
 
-**A named reading is held while a new one is coming.** Pressing a spinner steps
-the matrix once per press, and each press starts the quarter-second wait over.
-A row that dropped to its count (`12 ops`) between every press and its answer
-would spend the whole press churning between two shapes of reading, so instead
-it keeps the reading it has: a cell or two behind while the pressing lasts, and
-settled a quarter of a second after it stops. Only once an answer has landed and
-is still not this matrix's — a server without the route, or a request that
-failed — does the row fall back to the count, which is always current.
+**A row that has ever been named keeps its reading until the next answer
+replaces it.** Pressing a spinner steps the matrix once per press, and each
+press starts the quarter-second wait over. A row that dropped to its count
+(`12 ops`) in between would churn between two shapes of reading for as long as
+the pressing lasted, so instead it holds: a cell or two behind while a spinner
+is going, and settled a quarter of a second after it stops. Holding is safe
+because an answer is always followed by another — every change of either matrix
+sends a request, and a request that fails clears what was named — so the count
+is what a row says when *nothing* has named it, and not something it passes
+through on the way.
+
+The first attempt at this kept a flag that said an answer was coming, and set it
+in an effect. React runs those after the browser has painted, so the first frame
+of every press was drawn with the flag still down and the count in the row —
+which is the flicker the rule above is written to prevent. Nothing about the
+holding is state now; it is all decided while the row is rendered.
 With both identities — the default view — the block is `PRIM LATTICE`, `PRIM`
 and `OPS`, and no matrix at all.
 
@@ -357,10 +365,8 @@ written.
    operation and no request, so it follows the matrix as it is typed.
 3. **Nothing**, before either has answered.
 
-A named answer knows which matrix it answers — the pair is held with the two
-matrices beside it — which is what lets a row tell its own answer from the one
-belonging to the cell before it, and so what makes holding the older reading a
-choice rather than an accident.
+The two cells are asked for together and land together, so the `UNIT` and
+`SUPER` rows never disagree about which matrices they describe.
 
 Checked against the worked example on 2026-08-20, and again against the running
 server on 2026-08-21:
