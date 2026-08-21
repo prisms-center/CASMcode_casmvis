@@ -65,8 +65,12 @@ silent.
 
 The rail holds settings — things about how the view draws. Which configuration
 is on screen is not a setting; it is what the view is *of*. It sits in a row
-under the bar: the enumeration, the collection, the supercell (for a set), the
+under the bar: the enumeration, the source, the supercell (for a set), the
 page, the configuration, and the stepper beside them.
+
+The control choosing between the two collections is labelled **Source** — it
+picks which of the enumeration's collections the view reads, and the collections
+name themselves in its options.
 
 The same argument that put `PERSP | ORTHO` in the bar puts the stepper there:
 it is pressed repeatedly while watching the drawing.
@@ -90,6 +94,40 @@ read off the configuration's name above the drawing.
 Reading a list as though it were a set is what the first version did, and it
 looked like nothing being wrong — the same interface, the same controls, silently
 reordered contents.
+
+### The occupation and the block are shown together or not at all
+
+They arrive separately — the occupation comes with the configuration, the block
+comes from a request — and pairing a new one with an old one does not look like
+a delay. It looks like a different crystal.
+
+Stepping through a list, where each configuration can be in a different cell,
+it showed as atoms recolouring inside an outline that had not moved: the new
+configuration's occupants read onto the old cell's sites, which is a picture of
+nothing that exists. Only the *sites already drawn* changed colour, and the cell
+lines and the site count caught up whenever the clicking stopped.
+
+So the view is only ever handed a matched pair, checked against the matrix the
+supercell response echoes back. A step still loading holds the last whole
+picture rather than assembling half of the next one.
+
+### What waits is the value typed, not the request
+
+The block was fetched behind a 250 ms debounce. That debounce exists for one
+reason — typing `12` into the repetition passes through `1`, and the block that
+names is not worth drawing — but it was sitting on the *request*, so it delayed
+every other reason the block changes, and the loudest of those is stepping from
+one configuration to the next.
+
+The wait belongs on the repetition value instead. Everything *chosen* — a
+configuration, a supercell, a source — is a complete choice the moment it is
+made and is drawn at once; only what is *typed* settles first. The supercell
+route is cached server-side by its matrix, so stepping back and forth through a
+listing asks the server once per cell and never again.
+
+One consequence worth naming: the Summary block reads the settled repetition,
+because it describes what is drawn, while the Repetition section header reads
+the live one, because it describes what is set.
 
 ### Long listings are paged, not scrolled
 

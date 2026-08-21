@@ -211,10 +211,27 @@ function pageLabel(page: number, total: number): string {
   return `Pg. ${page + 1}: (${begin}-${end})`;
 }
 
-// How long to wait before asking the server about a repetition being typed.
-// Typing "12" passes through "1", and the block that names is not worth a
-// request of its own.
+// How long a typed repetition has to settle before it is drawn.
+//
+// Typing "12" passes through "1", and the block that names is not worth
+// drawing. What waits is the *value*, not the request -- a request debounced
+// instead would delay every other reason the block changes, and the loudest of
+// those is stepping from one configuration to the next.
 const SUPERCELL_DEBOUNCE_MS = 250;
+
+// A value as it stands once it has stopped changing.
+//
+// Only what is typed goes through this. Everything chosen -- a configuration, a
+// supercell, a collection -- is a complete choice the moment it is made and is
+// drawn at once.
+function useSettled<T>(value: T, delay: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return settled;
+}
 
 // What a supercell row in the select says: the name, and how many
 // configurations are under it. The count is what tells a supercell worth
@@ -596,21 +613,24 @@ function ProjectEnumVisReactPageImpl() {
   const configSupercellName =
     configuration?.supercell_name ?? configurations?.supercell_name ?? "";
 
+  // The repetition as it stands once typing has stopped. The rail goes on
+  // showing what was typed; this is what gets drawn.
+  const settledRepeat = useSettled(repeat, SUPERCELL_DEBOUNCE_MS);
+
   // `T_config M`: the block on screen. The composition is in the order
   // `summaryChain` composes it, which is the order these matrices are held in.
   const drawnTransformation = useMemo<TransformationMatrix | null>(
     () =>
       configTransformation === null
         ? null
-        : (multiply(configTransformation, repeat) as TransformationMatrix),
-    [configTransformation, repeat],
+        : (multiply(configTransformation, settledRepeat) as TransformationMatrix),
+    [configTransformation, settledRepeat],
   );
 
   const placement = SITE_PLACEMENT_FOR_CELL_LINES[cellLines];
 
   // The geometry of that block, from the prim routes -- unchanged, cached
   // server-side by the matrix, and shared with the prim viewer.
-  const supercellDelayRef = useRef(0);
   useEffect(() => {
     if (drawnTransformation === null) {
       setSupercell(null);
@@ -621,25 +641,23 @@ function ProjectEnumVisReactPageImpl() {
       return;
     }
     let active = true;
-    const delay = supercellDelayRef.current;
-    supercellDelayRef.current = SUPERCELL_DEBOUNCE_MS;
-    const timer = setTimeout(() => {
-      fetchSupercell(proj_id, drawnTransformation, placement)
-        .then((data) => {
-          if (active) {
-            setSupercell(data);
-            setSupercellError("");
-          }
-        })
-        .catch((e) => {
-          if (active) {
-            setSupercellError(String(e));
-          }
-        });
-    }, delay);
+    // Asked for straight away. The matrix it is asked for has already settled,
+    // and the route is cached server-side by that matrix, so stepping back and
+    // forth through a listing asks the server once per cell and no more.
+    fetchSupercell(proj_id, drawnTransformation, placement)
+      .then((data) => {
+        if (active) {
+          setSupercell(data);
+          setSupercellError("");
+        }
+      })
+      .catch((e) => {
+        if (active) {
+          setSupercellError(String(e));
+        }
+      });
     return () => {
       active = false;
-      clearTimeout(timer);
     };
   }, [proj_id, drawnTransformation, placement]);
 
@@ -801,59 +819,76 @@ function ProjectEnumVisReactPageImpl() {
     highlight,
   ]);
 
-  // What is actually handed to the view: the drawing when it is current, and
-  // the last current one while a new one is on its way.
+  // Whether the block in hand is the block now wanted.
   //
-  // Without this the view falls back to drawing the prim's own default
-  // occupants for a frame or two whenever the cell changes -- an all-Mg
-  // picture of a configuration that is not all Mg, which is worse than a
-  // picture that is a moment behind.
-  const lastDrawing = useRef<ReturnType<typeof makeConfigurationDrawing> | null>(
-    null,
-  );
-  if (drawing !== null) {
-    lastDrawing.current = drawing;
+  // The response echoes the matrix it answers, which is what makes this a
+  // check rather than a guess.
+  const blockIsCurrent =
+    supercell !== null &&
+    drawnTransformation !== null &&
+    drawnTransformation.every((row, i) =>
+      row.every((x, j) => x === supercell.transformation_matrix_to_super[i][j]),
+    );
+
+  // What is handed to the view: an occupation and the block it belongs to,
+  // together, and never one without the other.
+  //
+  // These arrive separately -- the occupation with the configuration, the block
+  // from a request -- and pairing a new one with an old one does not look like
+  // a delay, it looks like a different crystal. Stepping through a list, where
+  // every configuration can be in a different cell, it showed as atoms
+  // recolouring inside an outline that had not moved: the new configuration's
+  // occupants read onto the old cell's sites, which is a picture of nothing at
+  // all. Only a matched pair is ever shown, so a step that is still loading
+  // holds the last whole picture rather than assembling half of the next one.
+  const shownRef = useRef<{
+    drawing: ReturnType<typeof makeConfigurationDrawing>;
+    supercell: SupercellData;
+  } | null>(null);
+  if (drawing !== null && blockIsCurrent && supercell !== null) {
+    shownRef.current = {drawing, supercell};
   } else if (configuration === null) {
-    // Held only across a change of cell, never across a change of *subject*.
-    // With no configuration to draw there is nothing for the last one to be a
-    // moment behind, and keeping it would leave the previous collection's
-    // atoms on screen under a note saying the current one is empty.
-    lastDrawing.current = null;
+    // Held across a change of cell, never across a change of *subject*: with
+    // no configuration to draw, keeping the last one would leave the previous
+    // collection's atoms on screen under a note saying this one is empty.
+    shownRef.current = null;
   }
-  const shownDrawing = drawing ?? lastDrawing.current;
+  const shown = shownRef.current;
+  const shownDrawing = shown?.drawing ?? null;
+  const shownSupercell = shown?.supercell ?? null;
 
   const ghosts = useMemo(() => {
-    if (periodicImages === "off" || supercell === null) {
+    if (periodicImages === "off" || shownSupercell === null) {
       return null;
     }
-    const sublattices = supercell.ghost_sublattices ?? [];
-    const latticePoints = supercell.ghost_lattice_points ?? [];
+    const sublattices = shownSupercell.ghost_sublattices ?? [];
+    const latticePoints = shownSupercell.ghost_lattice_points ?? [];
     return sublattices.length === 0 ? null : {sublattices, latticePoints};
-  }, [periodicImages, supercell]);
+  }, [periodicImages, shownSupercell]);
 
   // U = P T_config, the configuration's own cell in Cartesian coordinates.
   const unitCellVectors = useMemo(() => {
-    if (supercell === null) {
+    if (shownSupercell === null) {
       return undefined;
     }
     // S = U M, and the drawing was asked for as `T_config M`, so dividing the
     // superlattice by the repetition gives the configuration's cell back --
     // exact for the diagonal repetitions, which is what this divides.
-    const m = repeat[0][0];
+    const m = settledRepeat[0][0];
     const diagonal =
-      repeat[0][1] === 0 &&
-      repeat[0][2] === 0 &&
-      repeat[1][0] === 0 &&
-      repeat[1][2] === 0 &&
-      repeat[2][0] === 0 &&
-      repeat[2][1] === 0 &&
-      repeat[1][1] === m &&
-      repeat[2][2] === m;
+      settledRepeat[0][1] === 0 &&
+      settledRepeat[0][2] === 0 &&
+      settledRepeat[1][0] === 0 &&
+      settledRepeat[1][2] === 0 &&
+      settledRepeat[2][0] === 0 &&
+      settledRepeat[2][1] === 0 &&
+      settledRepeat[1][1] === m &&
+      settledRepeat[2][2] === m;
     if (!diagonal || m === 0) {
       return undefined;
     }
-    return supercell.superlattice_vectors.map((v) => v.map((x) => x / m));
-  }, [supercell, repeat]);
+    return shownSupercell.superlattice_vectors.map((v) => v.map((x) => x / m));
+  }, [shownSupercell, settledRepeat]);
 
   const axesMode = axesSettings.mode ?? "cart";
   const axesLatticeVectors = useMemo(() => {
@@ -864,11 +899,11 @@ function ProjectEnumVisReactPageImpl() {
       case "unit":
         return unitCellVectors ?? null;
       case "supercell":
-        return supercell?.superlattice_vectors ?? null;
+        return shownSupercell?.superlattice_vectors ?? null;
       default:
         return geometry.lattice_vectors;
     }
-  }, [geometry, axesMode, unitCellVectors, supercell]);
+  }, [geometry, axesMode, unitCellVectors, shownSupercell]);
 
   // -- The Summary block --
   //
@@ -883,13 +918,17 @@ function ProjectEnumVisReactPageImpl() {
       primSummary({
         latticeVectors: geometry?.lattice_vectors ?? null,
         primToUnit: configTransformation ?? IDENTITY,
-        unitToSuper: repeat,
+        // What is drawn, not what is typed -- the block follows the settled
+        // repetition, and the block is what this block of rows describes. The
+        // Repetition header above still reads the live value, which is the
+        // setting rather than its consequence.
+        unitToSuper: settledRepeat,
         // Naming the groups is the symmetry routes' answer and is not asked
         // for here yet; the block falls back to saying nothing, which is what
         // it does before those routes answer on the prim page too.
         symmetry: null,
       }),
-    [geometry, configTransformation, repeat],
+    [geometry, configTransformation, settledRepeat],
   );
 
   // Whether the collection now chosen is simply not there.
@@ -1533,7 +1572,7 @@ function ProjectEnumVisReactPageImpl() {
         <ProjectionAxesControl
           geometry={geometry}
           unitCellVectors={unitCellVectors}
-          superlatticeVectors={supercell?.superlattice_vectors}
+          superlatticeVectors={shownSupercell?.superlattice_vectors}
           visible={axesOpen}
           link={orientationLink}
           onApply={setViewAxes}
@@ -1715,10 +1754,10 @@ function ProjectEnumVisReactPageImpl() {
       </FormControl>
 
       <FormControl size="small" sx={{minWidth: 170}}>
-        <InputLabel id="enum-source-label">Collection</InputLabel>
+        <InputLabel id="enum-source-label">Source</InputLabel>
         <Select
           labelId="enum-source-label"
-          label="Collection"
+          label="Source"
           value={source}
           onChange={(event: SelectChangeEvent<string>) =>
             setSource(event.target.value as EnumSource)
@@ -1876,14 +1915,12 @@ function ProjectEnumVisReactPageImpl() {
           // Nothing at all when there is no configuration: the fallback of a
           // single cell would draw the prim's own default occupants, which is
           // a picture of something the page is not showing.
-          latticePoints={
-            configuration === null ? [] : (supercell?.lattice_points ?? [[0, 0, 0]])
-          }
-          siteLatticePoints={supercell?.site_lattice_points ?? null}
+          latticePoints={shownSupercell?.lattice_points ?? []}
+          siteLatticePoints={shownSupercell?.site_lattice_points ?? null}
           ghosts={ghosts}
-          superlatticeVectors={supercell?.superlattice_vectors}
+          superlatticeVectors={shownSupercell?.superlattice_vectors}
           unitCellVectors={unitCellVectors}
-          unitCellRepeats={repeat[0][0]}
+          unitCellRepeats={settledRepeat[0][0]}
           unitLatticeVectors={unitLatticeVectors}
           cellLines={cellLines}
           masterGrid={masterGrid}
