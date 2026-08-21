@@ -247,11 +247,10 @@ A block at the head of the rail, above `Settings`, titled **Summary**. It holds 
 
 | Row | Carries | Shut |
 |-----|---------|------|
-| head | the volume of what is drawn, `8 prim / super` | — |
 | `PRIM LATTICE` | the parameters of the primitive cell, and the lattice point group | shown |
 | `CONV. LATTICE` | the parameters of the conventional cell, for a centred lattice | shown |
 | `PRIM` | the space group, and the crystal point group | shown |
-| `UNIT` | the space group of the unit cell's factor group, and its crystal point group | folded |
+| `UNIT` | the space group of the unit cell's factor group, and its crystal point group | shown |
 | `SUPER` | the space group of the supercell factor group, and its crystal point group | shown |
 | `P→U` | the prim → unit cell matrix, and `4 prim / unit` | folded |
 | `U→S` | the unit cell → supercell matrix, and `2 unit / super` | folded |
@@ -286,19 +285,26 @@ conventional cell of its own — and a change of prim reloads every answer on th
 page anyway.
 
 **The block earns that height back by folding, and the reader works the fold.**
-The rows behind it are the ones the settings move: the middle of the chain and
-the three matrices. Shut, the block still answers the two questions asked while
-a matrix is being typed — *how big is it*, on the head, and *what symmetry has
-it*, on the `SUPER` row that stays.
+What folds is the three transformations, and nothing else. Every row that names
+a cell stays: watching a space group change as a matrix is typed is what the
+block is watched for, and the transformations are the rows worth the trade —
+three lines each, and the matrix itself is in the settings a few inches below.
 
 The head is the whole control, as a section's header is, and carries the same
-chevron: pointing along the rail while shut, up and in the accent while open.
-Its reading is the volume of what is drawn, `8 prim / super`, which is also the
-sign that there is anything under the fold — text on a head means there is
-something there, which is the rail's rule for a closed section and the reason
-neither carries a dot. When the drawing is the prim itself the head says
-nothing, and correctly: the transformations are then all identities and the unit
-cell is the prim, so opening the block adds nothing.
+chevron: pointing along the rail while shut, up and in the accent while open. It
+carries no reading. One was tried — the volume of what is drawn, `8 prim /
+super` — and taken off: the size is on the `P→S` row and in the settings under
+it, and a head that reads out something none of its own rows carry is a third
+place to keep the same number.
+
+**A named reading is held while a new one is coming.** Pressing a spinner steps
+the matrix once per press, and each press starts the quarter-second wait over.
+A row that dropped to its count (`12 ops`) between every press and its answer
+would spend the whole press churning between two shapes of reading, so instead
+it keeps the reading it has: a cell or two behind while the pressing lasts, and
+settled a quarter of a second after it stops. Only once an answer has landed and
+is still not this matrix's — a server without the route, or a request that
+failed — does the row fall back to the count, which is always current.
 With both identities — the default view — the block is `PRIM LATTICE`, `PRIM`
 and `OPS`, and no matrix at all.
 
@@ -337,7 +343,8 @@ written.
 
 **Where the values come from.** Three sources, in the order a row prefers them:
 
-1. **The named symmetry**, from the two routes added on 2026-08-21:
+1. **The named symmetry**, from the two routes added on 2026-08-21, held through
+   a burst of presses as above:
    `/prim/symmetry/` for the lattice point group, the prim's space group and the
    conventional cell — asked once per project, since none of it moves — and
    `/prim/supercell/symmetry/?T=` for one cell's factor group, asked for the unit
@@ -350,10 +357,10 @@ written.
    operation and no request, so it follows the matrix as it is typed.
 3. **Nothing**, before either has answered.
 
-A named answer is used only for the matrix it answers — the responses are held
-by that matrix — so while a newly typed cell's answer is on its way the row
-reads the count, which is current, rather than the symbol of the cell before it,
-which is not.
+A named answer knows which matrix it answers — the pair is held with the two
+matrices beside it — which is what lets a row tell its own answer from the one
+belonging to the cell before it, and so what makes holding the older reading a
+choice rather than an accident.
 
 Checked against the worked example on 2026-08-20, and again against the running
 server on 2026-08-21:

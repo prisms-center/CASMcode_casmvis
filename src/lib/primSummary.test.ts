@@ -80,13 +80,13 @@ describe("the chain of cells", () => {
     assert.deepEqual(levels(summary.transforms), ["P→U", "U→S", "P→S"]);
   });
 
-  it("folds away the middle of the chain and the matrices", () => {
-    // What stays is what the settings cannot move, and SUPER -- which is what
-    // is on screen, and the reading worth watching while a matrix is typed.
+  it("folds away the transformations and nothing else", () => {
+    // Every row that names a cell stays: what those rows say as a matrix is
+    // typed is the reading the block is watched for.
     const summary = rows(CONVENTIONAL, times(2));
     assert.deepEqual(
       summary.cells.filter((row) => row.always).map((row) => row.level),
-      ["PRIM LATTICE", "PRIM", "SUPER"],
+      levels(summary.cells),
     );
   });
 
@@ -116,44 +116,6 @@ describe("the chain of cells", () => {
       [0, 0, 2],
     ];
     assert.equal(summaryTransforms(T, IDENTITY)[2].ratio, "2 prim / super");
-  });
-});
-
-describe("what the head of the block reads", () => {
-  const value = (primToUnit: number[][], unitToSuper: number[][]) =>
-    primSummary({
-      latticeVectors: null,
-      primToUnit,
-      unitToSuper,
-      symmetry: null,
-    }).value;
-
-  it("says nothing when the prim is what is drawn", () => {
-    // Every transformation is an identity and the unit cell is the prim, so
-    // there is nothing under the fold to announce.
-    assert.equal(value(IDENTITY, IDENTITY), null);
-  });
-
-  it("says how big the drawing is as soon as it is more than the prim", () => {
-    assert.equal(value(IDENTITY, times(2)), "8 prim / super");
-    assert.equal(value(CONVENTIONAL, IDENTITY), "4 prim / super");
-    assert.equal(value(CONVENTIONAL, times(2)), "32 prim / super");
-  });
-
-  it("says nothing for a matrix that is the identity in disguise", () => {
-    // A unimodular pair whose product is the identity draws the prim, and the
-    // head says so however the two factors were typed.
-    const T = [
-      [1, 1, 0],
-      [0, 1, 0],
-      [0, 0, 1],
-    ];
-    const inverse = [
-      [1, -1, 0],
-      [0, 1, 0],
-      [0, 0, 1],
-    ];
-    assert.equal(value(T, inverse), null);
   });
 });
 

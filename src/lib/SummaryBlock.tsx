@@ -12,12 +12,10 @@
 // the rows the settings move are behind the fold, and the rest are drawn
 // whatever they say.
 //
-// Folded, it still answers the two questions a reader has while typing a
-// matrix -- how big is what is drawn, on the head beside the title, and what
-// symmetry does it have, on the SUPER row. Open, it adds the unit cell and the
-// three transformations. Text on the head is also what says there is anything
-// under the fold, which is the rail's own rule for a closed section and the
-// reason neither carries a dot.
+// Folded, it still names every cell -- what the reader watches while a matrix
+// is typed is the symmetry those rows carry. What folds away is the three
+// transformations, which are three lines each and are already in the Supercell
+// settings below.
 //
 // Every row is the same three columns -- what it is about, what it is, and a
 // second reading of the same row -- so that a column of them can be read down.
@@ -149,16 +147,11 @@ export function SummaryBlock({summary}: SummaryBlockProps) {
           SUMMARY
         </Box>
         <Box sx={{flexGrow: 1}}/>
-        {/* The size of what is drawn, and the sign that there is something
-            folded away. Nothing at all when the drawing is the prim: the
-            transformations are then identities and the unit cell is the prim,
-            so there is nothing under the fold to announce. */}
-        <Box
-          component="span"
-          sx={{fontSize: 11, color: chrome.value, whiteSpace: "nowrap"}}
-        >
-          {summary.value}
-        </Box>
+        {/* The chevron is the whole of what the head says besides its title.
+            A reading here would be a third place to say the size of what is
+            drawn -- the `P->S` row has it as a ratio, and the settings below
+            have the matrix itself -- and it would be the one reading on the
+            rail that named nothing under it. */}
         {open ? (
           <ExpandLessIcon sx={{fontSize: 18, color: "primary.main"}}/>
         ) : (

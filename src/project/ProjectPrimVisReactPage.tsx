@@ -280,6 +280,17 @@ const PROJECTION_CAPS: {key: PrimProjection; label: string}[] = [
 // ellipsized. The operation select is deliberately narrower; see it for why.
 const SELECT_WIDTH = 300;
 
+// The named symmetry of the two drawn cells, each with the matrix it answers.
+//
+// Kept as a pair rather than as a map of every matrix ever asked about: two
+// entries is all a drawing has, and holding the key beside each is what lets a
+// row tell an answer that is *its own* from one that belongs to the cell
+// before it.
+interface NamedCells {
+  unit: {key: string; data: CellSymmetryData};
+  super: {key: string; data: CellSymmetryData};
+}
+
 // One cell's symmetry as the Summary block reads it.
 //
 // The names differ on the two sides on purpose: the payload is CASM's, whose
@@ -354,9 +365,12 @@ function ProjectPrimVisReactPageImpl() {
   // the unit cell and the supercell -- and the pair is replaced rather than
   // added to, so nothing accumulates over a session.
   const [primSymmetry, setPrimSymmetry] = useState<PrimSymmetryData | null>(null);
-  const [cellSymmetry, setCellSymmetry] = useState<Record<string, CellSymmetryData>>(
-    {},
-  );
+  const [namedCells, setNamedCells] = useState<NamedCells | null>(null);
+
+  // Whether an answer for the matrices as they now stand is on its way. It is
+  // what lets a row hold the reading it has rather than falling back to a
+  // count for as long as a spinner is being pressed; see the merge below.
+  const [namingCells, setNamingCells] = useState(false);
 
   // The block the atoms are carried from, frozen at the first operation
   // applied since the last time the structure was put back. Null while nothing
@@ -577,7 +591,7 @@ function ProjectPrimVisReactPageImpl() {
       setEquivalents(null);
       setFrozenBase(null);
       setPrimSymmetry(null);
-      setCellSymmetry({});
+      setNamedCells(null);
       try {
         const data = await fetchPrimGeometry(proj_id);
         if (isActive) {
@@ -1547,38 +1561,46 @@ function ProjectPrimVisReactPageImpl() {
 
   // What the two drawn cells' factor groups are called.
   //
-  // Debounced with the rest: a matrix being typed in passes through cells
-  // nobody asked to see. The two are asked for together and land together, so
-  // the UNIT and SUPER rows never disagree about which matrices they describe,
-  // and one request serves both when the cells are the same -- which they are
-  // whenever `Mult.` is 1.
+  // Debounced, and the block waits for it: a matrix being typed in passes
+  // through cells nobody asked to see, and a spinner held down passes through
+  // one per press. `namingCells` is set the moment the matrices change and
+  // cleared when the answer lands, which is what tells the rows to hold what
+  // they have until the pressing stops.
+  //
+  // The two cells are asked for together and land together, so the UNIT and
+  // SUPER rows never disagree about which matrices they describe, and one
+  // request serves both when the cells are the same -- which they are whenever
+  // `Mult.` is 1.
   useEffect(() => {
     if (!proj_id || transformationDeterminant(transformation) === 0) {
       return;
     }
+    const unitKey = transformationParam(transformation);
+    const superKey = transformationParam(drawnTransformation);
     const cells: TransformationMatrix[] =
-      transformationParam(transformation) === transformationParam(drawnTransformation)
-        ? [transformation]
-        : [transformation, drawnTransformation];
+      unitKey === superKey ? [transformation] : [transformation, drawnTransformation];
+
+    setNamingCells(true);
 
     let cancelled = false;
     const timer = setTimeout(() => {
       Promise.all(cells.map((T) => fetchSupercellSymmetry(proj_id, T)))
         .then((answers) => {
           if (!cancelled) {
-            setCellSymmetry(
-              Object.fromEntries(
-                answers.map((answer, index) => [
-                  transformationParam(cells[index]),
-                  answer.symmetry,
-                ]),
-              ),
-            );
+            setNamedCells({
+              unit: {key: unitKey, data: answers[0].symmetry},
+              super: {
+                key: superKey,
+                data: answers[answers.length - 1].symmetry,
+              },
+            });
+            setNamingCells(false);
           }
         })
         .catch(() => {
           if (!cancelled) {
-            setCellSymmetry({});
+            setNamedCells(null);
+            setNamingCells(false);
           }
         });
     }, SUPERCELL_DEBOUNCE_MS);
@@ -1843,16 +1865,31 @@ function ProjectPrimVisReactPageImpl() {
     [equivalents, transformation, unitToSuper],
   );
 
-  // The two sources put together: a group that has been named is named, and
-  // one that has not is counted.
+  // The three sources put together, in the order a row prefers them: the
+  // answer for this very matrix, the answer it has while a new one is coming,
+  // and a count.
   //
-  // A named answer is used only for the matrix it answers -- `cellSymmetry` is
-  // keyed by that matrix -- so while a newly typed cell's answer is on its
-  // way, its row reads the count, which is current, rather than the symbol of
-  // the cell before it, which is not.
+  // The middle one is what keeps a space group still under a spinner. Pressing
+  // one steps the matrix once per press, and a row that dropped to `16 ops`
+  // between each press and the answer would spend the whole press churning
+  // between two shapes of reading. So while an answer is on its way the row
+  // keeps the one it has, which is a cell or two behind and settles a quarter
+  // of a second after the pressing stops.
+  //
+  // Once the answer has landed and is still not this matrix's, there is
+  // nothing more coming and the count -- which is always current -- is what
+  // the row says. That is the case of a server without the route, and of a
+  // request that failed.
   const symmetry = useMemo(() => {
-    const named = (T: TransformationMatrix) =>
-      asCellSymmetry(cellSymmetry[transformationParam(T)]);
+    const named = (side: "unit" | "super", T: TransformationMatrix) => {
+      const answer = namedCells?.[side];
+      if (answer === undefined) {
+        return null;
+      }
+      return answer.key === transformationParam(T) || namingCells
+        ? asCellSymmetry(answer.data)
+        : null;
+    };
     return {
       latticePointGroup: primSymmetry?.lattice_point_group ?? null,
       conventional:
@@ -1860,10 +1897,17 @@ function ProjectPrimVisReactPageImpl() {
           ? null
           : {latticeVectors: primSymmetry.conventional.lattice_vectors},
       prim: asCellSymmetry(primSymmetry?.prim) ?? counted?.prim ?? null,
-      unit: named(transformation) ?? counted?.unit ?? null,
-      super: named(drawnTransformation) ?? counted?.super ?? null,
+      unit: named("unit", transformation) ?? counted?.unit ?? null,
+      super: named("super", drawnTransformation) ?? counted?.super ?? null,
     };
-  }, [primSymmetry, cellSymmetry, counted, transformation, drawnTransformation]);
+  }, [
+    primSymmetry,
+    namedCells,
+    namingCells,
+    counted,
+    transformation,
+    drawnTransformation,
+  ]);
 
   // What the Summary block at the head of the rail reads.
   const summary = useMemo(

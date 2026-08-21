@@ -27,10 +27,10 @@
 // a conventional cell of its own -- and a change of prim reloads the page's
 // answers anyway.
 //
-// The block earns that height back by folding: the rows that the settings move
-// -- the unit cell and the three transformations -- are behind a control of
-// the reader's own, and the head reads the volume of what is drawn so that a
-// closed block still says how big it is. See `SummaryBlock.tsx`.
+// The block earns that height back by folding: the three transformations are
+// behind a control of the reader's own. Every row that names a cell stays,
+// shut or open, because what those rows say as a matrix is typed is the
+// reading the block is watched for. See `SummaryBlock.tsx`.
 
 // A 3x3 integer matrix, by its rows, as CASM writes a transformation matrix.
 export type Matrix3 = number[][];
@@ -123,10 +123,11 @@ export interface SummaryCellRow {
   value: string;
   aside: string;
 
-  // Whether the block draws it while it is folded shut. The rows that stay are
-  // the ones the settings cannot move -- the lattices and the prim -- together
-  // with SUPER, which is what is on screen and the one reading worth watching
-  // while a matrix is typed.
+  // Whether the block draws it while it is folded shut. Every row naming a
+  // cell does: the lattices and the prim because they do not move, and the
+  // unit cell and the supercell because watching their symmetry change as a
+  // matrix is typed is what the block is for. Only the transformations fold
+  // away, being three lines each and already written in the settings below.
   always: boolean;
 }
 
@@ -139,15 +140,6 @@ export interface SummaryTransform {
 }
 
 export interface PrimSummary {
-  // What the head of the block reads on its right, beside its title.
-  //
-  // The size of what is drawn, which is the one thing a folded block would
-  // otherwise not say -- and, being text on a head, it is also the sign that
-  // there is something under the fold. Null when the drawing is the prim
-  // itself: the transformations are then all identities and the unit cell is
-  // the prim, so opening the block adds nothing.
-  value: string | null;
-
   cells: SummaryCellRow[];
 
   // The three transformations, drawn only while the block is open. Always all
@@ -307,7 +299,6 @@ function transform(
 // The whole block: every row it draws, in the order it draws them.
 export function primSummary(input: PrimSummaryInput): PrimSummary {
   const {latticeVectors, primToUnit, unitToSuper, symmetry} = input;
-  const primToSuper = multiply(primToUnit, unitToSuper);
 
   const cells: SummaryCellRow[] = [
     {
@@ -345,7 +336,7 @@ export function primSummary(input: PrimSummaryInput): PrimSummary {
   cells.push({
     level: "UNIT",
     ...cellSymmetryReadings(symmetry?.unit ?? null),
-    always: false,
+    always: true,
   });
   cells.push({
     level: "SUPER",
@@ -354,9 +345,6 @@ export function primSummary(input: PrimSummaryInput): PrimSummary {
   });
 
   return {
-    value: isIdentity(primToSuper)
-      ? null
-      : volumeRatio(volume(primToSuper), "prim", "super"),
     cells,
     transforms: summaryTransforms(primToUnit, unitToSuper),
     ops: opsValue(symmetry),
