@@ -279,7 +279,7 @@ A block at the head of the rail, above `Settings`, titled **Summary**. It holds 
 | `P→S` | the prim → supercell matrix, and `8 prim / super` | folded |
 | `OPS` | how many operations are in the supercell factor group | shown |
 
-Volumes are written as a ratio — `N x / y`, "N x per y" — which names both cells and reads the same on a row, on a closed section, and in a chip.
+Volumes are written as a ratio — `N x / y`, "N x per y" — which names both cells and reads the same on a row of the block as in a chip above the drawing.
 
 It is drawn full-bleed on the rail rather than as the card the board shows: the
 rail is one column with two titled regions, `SUMMARY` and `SETTINGS`, each an
@@ -335,8 +335,6 @@ in an effect. React runs those after the browser has painted, so the first frame
 of every press was drawn with the flag still down and the count in the row —
 which is the flicker the rule above is written to prevent. Nothing about the
 holding is state now; it is all decided while the row is rendered.
-With both identities — the default view — the block is `PRIM LATTICE`, `PRIM`
-and `OPS`, and no matrix at all.
 
 **Decided — what a lattice row carries: one reading per distinct value, and never a right angle.**
 This replaces the table of Bravais systems the notes carried. A length repeated
