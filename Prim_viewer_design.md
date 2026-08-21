@@ -243,19 +243,20 @@ Open: whether the row shares the translation line rather than sitting above it, 
 *Built on 2026-08-21. What follows is what it does, with the reasoning that
 settled each part; where a question was open, the answer is marked **Decided**.*
 
-A block at the head of the rail, above `Settings`, titled **Summary**. It never closes, and it holds the lattices the drawing is built from and the transformations between them:
+A block at the head of the rail, above `Settings`, titled **Summary**. It holds the lattices the drawing is built from and the transformations between them, and it folds — the third column below says which rows are behind the fold:
 
-| Row | Carries |
-|-----|---------|
-| `PRIM LATTICE` | the parameters of the primitive cell, and the lattice point group |
-| `CONV. LATTICE` | the parameters of the conventional cell, for a centred lattice |
-| `PRIM` | the space group, and the crystal point group |
-| `UNIT` | the space group of the unit cell's factor group, and its crystal point group |
-| `SUPER` | the space group of the supercell factor group, and its crystal point group |
-| `P→U` | the prim → unit cell matrix, and `4 prim / unit` |
-| `U→S` | the unit cell → supercell matrix, and `2 unit / super` |
-| `P→S` | the prim → supercell matrix, and `8 prim / super` |
-| `OPS` | how many operations are in the supercell factor group |
+| Row | Carries | Shut |
+|-----|---------|------|
+| head | the volume of what is drawn, `8 prim / super` | — |
+| `PRIM LATTICE` | the parameters of the primitive cell, and the lattice point group | shown |
+| `CONV. LATTICE` | the parameters of the conventional cell, for a centred lattice | shown |
+| `PRIM` | the space group, and the crystal point group | shown |
+| `UNIT` | the space group of the unit cell's factor group, and its crystal point group | folded |
+| `SUPER` | the space group of the supercell factor group, and its crystal point group | shown |
+| `P→U` | the prim → unit cell matrix, and `4 prim / unit` | folded |
+| `U→S` | the unit cell → supercell matrix, and `2 unit / super` | folded |
+| `P→S` | the prim → supercell matrix, and `8 prim / super` | folded |
+| `OPS` | how many operations are in the supercell factor group | shown |
 
 Volumes are written as a ratio — `N x / y`, "N x per y" — which names both cells and reads the same on a row, on a closed section, and in a chip.
 
@@ -264,15 +265,40 @@ rail is one column with two titled regions, `SUMMARY` and `SETTINGS`, each an
 eyebrow over rows raised off the rail's ground. A card at the head of a list of
 full-width sections reads as something that arrived from elsewhere.
 
-**A cell that is the same as the one before it is not written again, and neither
-is the identity that relates them.** The design notes stated this for the case
-that reaches it most often — prim → unit is the identity, so the `UNIT` row,
-`P→U` and `U→S` all go, since each would only repeat something already on the
-board and about 90 px of rail comes back. The same argument covers the other
-end: with `Mult.` at 1 the supercell *is* the unit cell, and a `SUPER` row
-repeating `UNIT` is worth no more than a `UNIT` row repeating `PRIM`. What
-survives a collapse is the outermost naming of it, so the row that is left is
-`SUPER` and the matrix that is left is `P→S`, however the middle disappeared.
+**Decided — nothing the settings can change may change how tall the block is.**
+
+This replaces the collapse rule the notes carried, which dropped a cell equal to
+the one before it and the identity relating them — the `UNIT` row and two
+matrices went whenever prim → unit was the identity, and about 90 px of rail
+came back. It was right about the rail and wrong about the column. The Supercell
+settings that drive most of this block are *below* it: a row appearing as a
+matrix is typed moves the very spinner that was pressed, and a second press
+lands on whatever slid under the pointer — a section header, which opens or
+closes. Repeated presses are the ordinary way to use a spinner, so this was the
+ordinary case and not a corner.
+
+So every row the settings can reach is drawn whatever it says. `P→U` is written
+out as an identity when the unit cell is the prim, and `SUPER` repeats `PRIM`
+when the prim is what is drawn: an identity nobody typed is worth less than a
+rail that stays still. What is left to vary is what the *prim* decides — how
+many lattice parameters there are to write, and whether the lattice has a
+conventional cell of its own — and a change of prim reloads every answer on the
+page anyway.
+
+**The block earns that height back by folding, and the reader works the fold.**
+The rows behind it are the ones the settings move: the middle of the chain and
+the three matrices. Shut, the block still answers the two questions asked while
+a matrix is being typed — *how big is it*, on the head, and *what symmetry has
+it*, on the `SUPER` row that stays.
+
+The head is the whole control, as a section's header is, and carries the same
+chevron: pointing along the rail while shut, up and in the accent while open.
+Its reading is the volume of what is drawn, `8 prim / super`, which is also the
+sign that there is anything under the fold — text on a head means there is
+something there, which is the rail's rule for a closed section and the reason
+neither carries a dot. When the drawing is the prim itself the head says
+nothing, and correctly: the transformations are then all identities and the unit
+cell is the prim, so opening the block adds nothing.
 With both identities — the default view — the block is `PRIM LATTICE`, `PRIM`
 and `OPS`, and no matrix at all.
 
@@ -368,7 +394,9 @@ Still open:
 - **The rail scrolls, and the block does not follow it.** "Two inches above it" is
   true at the top of the rail and not at the bottom of a long one. If the silent
   Supercell header reads as a hole once the rail is long, the block is what
-  should move — sticky at the head — rather than the header speaking again.
+  should move — sticky at the head — rather than the header speaking again. The
+  fold makes this less pressing: shut, the block is short enough that the
+  Supercell section is rarely far from it.
 
 ### The Supercell settings
 
