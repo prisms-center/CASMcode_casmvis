@@ -21,10 +21,12 @@ import {usePrimChrome} from "./primViewChrome";
 import type {PrimSummary} from "./primSummary";
 
 // How wide the column of row names is. Fixed, as the rail's own title column
-// is, so that every value in the block starts at the same place. 78px is
-// `PRIM LATTICE` -- twelve characters at 9px in a mono face, tracking
-// included -- which is the longest of them.
-const LEVEL_WIDTH = 78;
+// is, so that every value in the block starts at the same place. 86px is
+// `CONV. LATTICE` -- thirteen characters at 9px in a mono face, tracking
+// included -- which is the longest of them, and is drawn only for a centred
+// lattice; the column is held at it either way so that the values do not
+// shift when a prim with one is opened.
+const LEVEL_WIDTH = 86;
 
 // The row name. Small capitals, a step below the rail's other eyebrows: it is
 // read as a label on the thing beside it rather than as a title over a region.

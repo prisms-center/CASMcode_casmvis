@@ -24,18 +24,6 @@
 // A 3x3 integer matrix, by its rows, as CASM writes a transformation matrix.
 export type Matrix3 = number[][];
 
-// The Bravais system of a lattice, which decides which of its six parameters
-// are free and which the symmetry has already fixed. Named as CASM and spglib
-// name them, in the order the design notes list them.
-export type BravaisSystem =
-  | "cubic"
-  | "tetragonal"
-  | "hexagonal"
-  | "rhombohedral"
-  | "orthorhombic"
-  | "monoclinic"
-  | "triclinic";
-
 // The six parameters of a lattice: three lengths in Angstroms and three
 // angles in degrees.
 export interface LatticeParameters {
@@ -47,20 +35,6 @@ export interface LatticeParameters {
   gamma: number;
 }
 
-// Which parameters each system leaves free. The rest are not written: a cubic
-// lattice whose row read `a = 2.45 Å, b = 2.45 Å, c = 2.45 Å, α = 90.00°, ...`
-// would spend five readings saying what one reading and the point group
-// beside it already say.
-export const BRAVAIS_FREE: Record<BravaisSystem, (keyof LatticeParameters)[]> = {
-  cubic: ["a"],
-  tetragonal: ["a", "c"],
-  hexagonal: ["a", "c"],
-  rhombohedral: ["a", "alpha"],
-  orthorhombic: ["a", "b", "c"],
-  monoclinic: ["a", "b", "c", "beta"],
-  triclinic: ["a", "b", "c", "alpha", "beta", "gamma"],
-};
-
 // What each parameter is called. The Greek letters are in the face -- Roboto
 // Mono carries them in its `greek` subset, which the app loads with the rest.
 const PARAMETER_LABELS: Record<keyof LatticeParameters, string> = {
@@ -71,6 +45,13 @@ const PARAMETER_LABELS: Record<keyof LatticeParameters, string> = {
   beta: "β",
   gamma: "γ",
 };
+
+// When two parameters are the same parameter, and when an angle is a right
+// angle. CASM's own lattice tolerance, which is what decides the symmetry
+// these readings are a consequence of -- and fifty times finer than the
+// smallest difference either of them is written to, so nothing is called
+// equal that would have been printed apart.
+const SAME = 1e-5;
 
 // How precisely a parameter is written. Lengths to three places, as every
 // other coordinate this viewer prints is; angles to two, since the third
@@ -114,8 +95,11 @@ export interface PrimSymmetry {
   // that row is about the lattice and not about the crystal.
   latticePointGroup: string | null;
 
-  // Which parameters of that lattice are free.
-  system: BravaisSystem | null;
+  // The conventional cell of the prim lattice, when the lattice is centred
+  // and that cell is therefore not the prim's own. Its vectors are in the
+  // prim's orientation, as the rows of the list, so the two rows read as two
+  // cells of one lattice rather than as two lattices.
+  conventional: {latticeVectors: number[][]} | null;
 
   prim: CellSymmetry | null;
   unit: CellSymmetry | null;
@@ -176,26 +160,47 @@ export function latticeParameters(vectors: number[][]): LatticeParameters {
   };
 }
 
-// The PRIM LATTICE row's value: the parameters the Bravais system leaves free.
+// A lattice row's value: what it takes to reconstruct that cell, and no more.
 //
-// Until the system is known nothing can be claimed to be fixed, so all six are
-// written -- which is what a triclinic lattice would say anyway, and is never
-// a lie about a lattice of higher symmetry, only more than it needs.
-export function latticeValue(
-  parameters: LatticeParameters | null,
-  system: BravaisSystem | null,
-): string {
+// One rule, and no table of Bravais systems: **write one reading per distinct
+// value, and never write a right angle.** A length repeated is a length the
+// symmetry has fixed, and a right angle is what a reader assumes of any angle
+// not mentioned, so neither is worth the width -- while anything else is
+// exactly what tells this cell from the next one.
+//
+// It gives the design notes' table back for every system that has a standard
+// setting, hexagonal excepted, where it writes the 120 degrees out. What it
+// does that a table cannot is read a cell that is in no standard setting at
+// all: a monoclinic prim whose unique axis is a rather than b says so, and the
+// primitive cell of a centred lattice -- which has no standard shape, being
+// rhombohedral for a cubic F lattice and worse for a body-centred tetragonal
+// one -- is written exactly as it stands.
+export function latticeValue(parameters: LatticeParameters | null): string {
   if (parameters === null) {
     return "";
   }
-  return (BRAVAIS_FREE[system ?? "triclinic"])
-    .map((key) => {
-      const isAngle = key === "alpha" || key === "beta" || key === "gamma";
-      const digits = isAngle ? ANGLE_DIGITS : LENGTH_DIGITS;
-      const unit = isAngle ? "°" : " Å";
-      return `${PARAMETER_LABELS[key]} = ${parameters[key].toFixed(digits)}${unit}`;
-    })
-    .join(", ");
+
+  const readings: string[] = [];
+  const written: number[] = [];
+  const write = (key: keyof LatticeParameters, digits: number, unit: string) => {
+    const value = parameters[key];
+    if (written.some((seen) => Math.abs(seen - value) < SAME)) {
+      return;
+    }
+    written.push(value);
+    readings.push(`${PARAMETER_LABELS[key]} = ${value.toFixed(digits)}${unit}`);
+  };
+
+  for (const key of ["a", "b", "c"] as const) {
+    write(key, LENGTH_DIGITS, " Å");
+  }
+  written.length = 0;
+  for (const key of ["alpha", "beta", "gamma"] as const) {
+    if (Math.abs(parameters[key] - 90) >= SAME) {
+      write(key, ANGLE_DIGITS, "°");
+    }
+  }
+  return readings.join(", ");
 }
 
 // What a cell row says, from what is known of that cell's symmetry.
@@ -306,12 +311,25 @@ export function primSummary(input: PrimSummaryInput): PrimSummary {
       level: "PRIM LATTICE",
       value: latticeValue(
         latticeVectors === null ? null : latticeParameters(latticeVectors),
-        symmetry?.system ?? null,
       ),
       aside: symmetry?.latticePointGroup ?? "",
     },
-    {level: "PRIM", ...cellSymmetryReadings(symmetry?.prim ?? null)},
   ];
+
+  // The conventional cell, when there is one to tell apart from the prim's.
+  // The two are named where they are written rather than in the readings
+  // themselves: an `a` quoted for a centred lattice is conventionally the
+  // conventional cell's and not the prim's, and a row that carried both would
+  // have to say which was which anyway.
+  if (symmetry?.conventional != null) {
+    rows.push({
+      level: "CONV. LATTICE",
+      value: latticeValue(latticeParameters(symmetry.conventional.latticeVectors)),
+      aside: "",
+    });
+  }
+
+  rows.push({level: "PRIM", ...cellSymmetryReadings(symmetry?.prim ?? null)});
   if (cells.includes("unit")) {
     rows.push({level: "UNIT", ...cellSymmetryReadings(symmetry?.unit ?? null)});
   }
@@ -380,7 +398,7 @@ export function countedSymmetry(
 
   return {
     latticePointGroup: null,
-    system: null,
+    conventional: null,
     prim: counted(matricesFrac.length),
     unit: counted(countOpsLeavingLattice(matricesFrac, primToUnit)),
     super: counted(

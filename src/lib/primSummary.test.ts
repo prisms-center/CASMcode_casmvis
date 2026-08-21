@@ -155,7 +155,7 @@ describe("what a cell row says", () => {
 describe("the OPS row", () => {
   const symmetry: PrimSymmetry = {
     latticePointGroup: "m-3m",
-    system: "cubic",
+    conventional: null,
     prim: null,
     unit: null,
     super: {spaceGroup: null, spaceGroupNumber: null, pointGroup: null, ops: 16},
@@ -206,7 +206,7 @@ describe("the lattice row", () => {
     }
   });
 
-  it("gives an angle of a right-angled lattice exactly", () => {
+  it("gives a right angle exactly, and does not write it", () => {
     // The arc cosine of a dot product a hair over one is not a number; the
     // clamp is what keeps this from reading NaN.
     const parameters = latticeParameters([
@@ -215,34 +215,120 @@ describe("the lattice row", () => {
       [0, 0, 3],
     ]);
     assert.equal(parameters.alpha, 90);
-    assert.equal(latticeValue(parameters, "cubic"), "a = 3.000 Å");
+    assert.equal(latticeValue(parameters), "a = 3.000 Å");
   });
 
-  it("carries only what the system leaves free", () => {
-    const parameters = latticeParameters([
-      [3, 0, 0],
-      [0, 3, 0],
-      [0, 0, 5],
-    ]);
-    assert.equal(latticeValue(parameters, "tetragonal"), "a = 3.000 Å, c = 5.000 Å");
-    assert.equal(latticeValue(parameters, "rhombohedral"), "a = 3.000 Å, α = 90.00°");
+  it("writes one reading per distinct value", () => {
     assert.equal(
-      latticeValue(parameters, "monoclinic"),
-      "a = 3.000 Å, b = 3.000 Å, c = 5.000 Å, β = 90.00°",
+      latticeValue(
+        latticeParameters([
+          [3, 0, 0],
+          [0, 3, 0],
+          [0, 0, 5],
+        ]),
+      ),
+      "a = 3.000 Å, c = 5.000 Å",
+    );
+    assert.equal(
+      latticeValue(
+        latticeParameters([
+          [3, 0, 0],
+          [0, 4, 0],
+          [0, 0, 5],
+        ]),
+      ),
+      "a = 3.000 Å, b = 4.000 Å, c = 5.000 Å",
     );
   });
 
-  it("claims nothing is fixed until the system is known", () => {
-    const parameters = latticeParameters(FCC_VECTORS);
+  it("writes the angles a cell is not square in", () => {
+    // A hexagonal prim: the two right angles go, the 120 stays.
     assert.equal(
-      latticeValue(parameters, null),
-      latticeValue(parameters, "triclinic"),
+      latticeValue(
+        latticeParameters([
+          [3.19218907, 0.0, 0.0],
+          [-1.59609453, 2.76451683, 0.0],
+          [0.0, 0.0, 5.18401957],
+        ]),
+      ),
+      "a = 3.192 Å, c = 5.184 Å, γ = 120.00°",
     );
-    assert.match(latticeValue(parameters, null), /^a = 2\.828 Å, b = /);
+  });
+
+  it("writes the primitive cell of a centred lattice as it stands", () => {
+    // Three face diagonals: one length and one angle, and no table of Bravais
+    // systems would have offered the angle.
+    assert.equal(latticeValue(latticeParameters(FCC_VECTORS)), "a = 2.828 Å, α = 60.00°");
+  });
+
+  it("names the axis a monoclinic cell is actually unique in", () => {
+    // Unique axis a, which no standard setting has: `α` is written and `b`
+    // and `c` stand apart, where a table keyed on "monoclinic" would have
+    // written `β` and said nothing true.
+    assert.equal(
+      latticeValue(
+        latticeParameters([
+          [3, 0, 0],
+          [0, 4, 0],
+          [0, 1, 5],
+        ]),
+      ),
+      "a = 3.000 Å, b = 4.000 Å, c = 5.099 Å, α = 78.69°",
+    );
   });
 
   it("says nothing before the prim has arrived", () => {
-    assert.equal(latticeValue(null, "cubic"), "");
+    assert.equal(latticeValue(null), "");
+  });
+});
+
+describe("the conventional cell", () => {
+  // The conventional cell of the FCC prim above: a cube of side 4, in the
+  // prim's own orientation.
+  const conventional = {
+    latticeVectors: [
+      [4, 0, 0],
+      [0, 4, 0],
+      [0, 0, 4],
+    ],
+  };
+
+  const symmetry: PrimSymmetry = {
+    latticePointGroup: "m-3m",
+    conventional,
+    prim: null,
+    unit: null,
+    super: null,
+  };
+
+  it("is a row of its own, under the prim's", () => {
+    const summary = primSummary({
+      latticeVectors: FCC_VECTORS,
+      primToUnit: IDENTITY,
+      unitToSuper: IDENTITY,
+      symmetry,
+    });
+    assert.deepEqual(levels(summary.cells), [
+      "PRIM LATTICE",
+      "CONV. LATTICE",
+      "PRIM",
+    ]);
+    assert.equal(summary.cells[0].value, "a = 2.828 Å, α = 60.00°");
+    assert.equal(summary.cells[0].aside, "m-3m");
+    assert.equal(summary.cells[1].value, "a = 4.000 Å");
+    // The point group belongs to the lattice, which is one lattice however
+    // many cells of it are written.
+    assert.equal(summary.cells[1].aside, "");
+  });
+
+  it("is not drawn for a lattice that has none of its own", () => {
+    const summary = primSummary({
+      latticeVectors: FCC_VECTORS,
+      primToUnit: IDENTITY,
+      unitToSuper: IDENTITY,
+      symmetry: {...symmetry, conventional: null},
+    });
+    assert.deepEqual(levels(summary.cells), ["PRIM LATTICE", "PRIM"]);
   });
 });
 
@@ -374,7 +460,11 @@ describe("what the counts alone say", () => {
       symmetry: countedSymmetry(operations, IDENTITY, times(2)),
     });
     assert.deepEqual(summary.cells, [
-      {level: "PRIM LATTICE", value: latticeValue(latticeParameters(FCC_VECTORS), null), aside: ""},
+      {
+        level: "PRIM LATTICE",
+        value: latticeValue(latticeParameters(FCC_VECTORS)),
+        aside: "",
+      },
       {level: "PRIM", value: "48 ops", aside: ""},
       {level: "SUPER", value: "48 ops", aside: ""},
     ]);

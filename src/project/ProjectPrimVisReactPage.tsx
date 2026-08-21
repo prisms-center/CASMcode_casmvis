@@ -42,6 +42,8 @@ import {
   PrimGeometryData,
   PrimSiteAttribute,
   SITE_ATTRIBUTES,
+  CellSymmetryData,
+  PrimSymmetryData,
   SiteCoordinateRepData,
   SupercellData,
   SupercellOperationData,
@@ -51,7 +53,10 @@ import {
   EquivalentSupercellsData,
   fetchCanonicalSupercell,
   fetchEquivalentSupercells,
+  fetchPrimSymmetry,
   fetchSupercell,
+  fetchSupercellSymmetry,
+  transformationParam,
   formatCoordinate,
   getSiteAttribute,
   siteAttributeValues,
@@ -76,6 +81,7 @@ import ProjectionAxesControl from "../lib/ProjectionAxesControl";
 import SettingsPanel from "../lib/SettingsPanel";
 import SummaryBlock from "../lib/SummaryBlock";
 import {countedSymmetry, primSummary} from "../lib/primSummary";
+import type {CellSymmetry} from "../lib/primSummary";
 import {usePrimChrome} from "../lib/primViewChrome";
 import {
   backgroundGridValue,
@@ -274,6 +280,24 @@ const PROJECTION_CAPS: {key: PrimProjection; label: string}[] = [
 // ellipsized. The operation select is deliberately narrower; see it for why.
 const SELECT_WIDTH = 300;
 
+// One cell's symmetry as the Summary block reads it.
+//
+// The names differ on the two sides on purpose: the payload is CASM's, whose
+// field names are its own, and the block's are the block's. This is the one
+// place the two meet.
+function asCellSymmetry(
+  data: CellSymmetryData | null | undefined,
+): CellSymmetry | null {
+  return data === null || data === undefined
+    ? null
+    : {
+        spaceGroup: data.space_group,
+        spaceGroupNumber: data.space_group_number,
+        pointGroup: data.point_group,
+        ops: data.n_operations,
+      };
+}
+
 function ProjectPrimVisReactPageImpl() {
   useColorScheme();
   const chrome = usePrimChrome();
@@ -321,6 +345,18 @@ function ProjectPrimVisReactPageImpl() {
 
   // Which unit cells the supercell holds, from the server.
   const [supercell, setSupercell] = useState<SupercellData | null>(null);
+
+  // What the prim's symmetry and its lattice's are called, and what each
+  // drawn cell's factor group is called. The first is settled by the prim and
+  // is asked for once; the second follows the matrices and is asked for as
+  // they settle, keyed by the matrix it answers so that an answer for a cell
+  // that has since changed is not read onto the new one. Two keys at most --
+  // the unit cell and the supercell -- and the pair is replaced rather than
+  // added to, so nothing accumulates over a session.
+  const [primSymmetry, setPrimSymmetry] = useState<PrimSymmetryData | null>(null);
+  const [cellSymmetry, setCellSymmetry] = useState<Record<string, CellSymmetryData>>(
+    {},
+  );
 
   // The block the atoms are carried from, frozen at the first operation
   // applied since the last time the structure was put back. Null while nothing
@@ -540,6 +576,8 @@ function ProjectPrimVisReactPageImpl() {
       setSupercell(null);
       setEquivalents(null);
       setFrozenBase(null);
+      setPrimSymmetry(null);
+      setCellSymmetry({});
       try {
         const data = await fetchPrimGeometry(proj_id);
         if (isActive) {
@@ -1481,6 +1519,76 @@ function ProjectPrimVisReactPageImpl() {
     [supercell, mult],
   );
 
+  // What the prim's symmetry is called. One request per project: none of it
+  // moves for anything the viewer does. A failure leaves it unnamed rather
+  // than reported -- the block falls back to counting operations, which is
+  // enough to read the rail by, and a server too old to have the route is
+  // exactly that case.
+  useEffect(() => {
+    if (!proj_id) {
+      return;
+    }
+    let cancelled = false;
+    fetchPrimSymmetry(proj_id)
+      .then((data) => {
+        if (!cancelled) {
+          setPrimSymmetry(data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPrimSymmetry(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [proj_id]);
+
+  // What the two drawn cells' factor groups are called.
+  //
+  // Debounced with the rest: a matrix being typed in passes through cells
+  // nobody asked to see. The two are asked for together and land together, so
+  // the UNIT and SUPER rows never disagree about which matrices they describe,
+  // and one request serves both when the cells are the same -- which they are
+  // whenever `Mult.` is 1.
+  useEffect(() => {
+    if (!proj_id || transformationDeterminant(transformation) === 0) {
+      return;
+    }
+    const cells: TransformationMatrix[] =
+      transformationParam(transformation) === transformationParam(drawnTransformation)
+        ? [transformation]
+        : [transformation, drawnTransformation];
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      Promise.all(cells.map((T) => fetchSupercellSymmetry(proj_id, T)))
+        .then((answers) => {
+          if (!cancelled) {
+            setCellSymmetry(
+              Object.fromEntries(
+                answers.map((answer, index) => [
+                  transformationParam(cells[index]),
+                  answer.symmetry,
+                ]),
+              ),
+            );
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setCellSymmetry({});
+          }
+        });
+    }, SUPERCELL_DEBOUNCE_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [proj_id, transformation, drawnTransformation]);
+
   // The equivalents of the unit cell itself, not of the block that `Mult.`
   // makes of it: multiplying a cell does not change which orientations of it
   // the prim's symmetry allows.
@@ -1717,14 +1825,13 @@ function ProjectPrimVisReactPageImpl() {
   // with its integer matrix in the prim's own fractional coordinates, and
   // which of them a cell keeps is a test on that matrix and the cell's
   // transformation -- so all three counts follow the matrix as it is typed,
-  // with no request behind them. Naming those groups is spglib's answer to
-  // give and needs a route that does not exist yet; until it does, a count is
-  // what the rows say.
+  // with no request behind them. It is what the rows say until the symmetry
+  // route has named the groups, and what they fall back to when it cannot.
   //
   // The operations do not depend on the supercell the response was asked
   // about, only on the prim, so a response still in flight for a newer matrix
   // is no reason to wait.
-  const symmetry = useMemo(
+  const counted = useMemo(
     () =>
       equivalents === null
         ? null
@@ -1735,6 +1842,28 @@ function ProjectPrimVisReactPageImpl() {
           ),
     [equivalents, transformation, unitToSuper],
   );
+
+  // The two sources put together: a group that has been named is named, and
+  // one that has not is counted.
+  //
+  // A named answer is used only for the matrix it answers -- `cellSymmetry` is
+  // keyed by that matrix -- so while a newly typed cell's answer is on its
+  // way, its row reads the count, which is current, rather than the symbol of
+  // the cell before it, which is not.
+  const symmetry = useMemo(() => {
+    const named = (T: TransformationMatrix) =>
+      asCellSymmetry(cellSymmetry[transformationParam(T)]);
+    return {
+      latticePointGroup: primSymmetry?.lattice_point_group ?? null,
+      conventional:
+        primSymmetry?.conventional == null
+          ? null
+          : {latticeVectors: primSymmetry.conventional.lattice_vectors},
+      prim: asCellSymmetry(primSymmetry?.prim) ?? counted?.prim ?? null,
+      unit: named(transformation) ?? counted?.unit ?? null,
+      super: named(drawnTransformation) ?? counted?.super ?? null,
+    };
+  }, [primSymmetry, cellSymmetry, counted, transformation, drawnTransformation]);
 
   // What the Summary block at the head of the rail reads.
   const summary = useMemo(

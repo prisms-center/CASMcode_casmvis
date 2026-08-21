@@ -317,6 +317,86 @@ export async function fetchEquivalentSupercells(
   return response.data as EquivalentSupercellsData;
 }
 
+// The conventional cell of the prim lattice.
+//
+// Mirrors `ConventionalCell` in casm.vis.api.prim. Only a centred lattice has
+// one to report: the conventional cell of an uncentred lattice is the prim
+// cell itself, and the response says so with a null.
+export interface ConventionalCellData {
+  // The integer matrix `T` with `C = P T`, by its rows. Its determinant is the
+  // number of primitive cells the conventional cell holds -- 2 for a
+  // body-centred lattice, 4 for a face-centred one.
+  transformation_matrix_to_conventional: number[][];
+
+  // Its lattice vectors, each in Cartesian coordinates, as the rows -- in the
+  // prim's own orientation and not spglib's standard one, so the two cells can
+  // be read against each other.
+  lattice_vectors: number[][];
+}
+
+// The symmetry of one cell of the prim: its factor group, named.
+//
+// Mirrors `CellSymmetry` in casm.vis.api.prim. The symbols are spglib's and so
+// are ASCII -- `Fm-3m`, `m-3m`. How an overbar is to be written in a space
+// group symbol is under review in the design notes, and nothing converts them
+// today.
+export interface CellSymmetryData {
+  n_operations: number;
+  space_group: string | null;
+  space_group_number: number | null;
+  point_group: string | null;
+}
+
+// What the symmetry of a project's prim and of its lattice is called.
+//
+// Mirrors `PrimSymmetryResponse` in casm.vis.api.prim. All of it is settled by
+// the prim alone, so it is asked for once per project.
+export interface PrimSymmetryData {
+  proj_id: string;
+
+  // The Hermann-Mauguin symbol of the prim *lattice's* point group, which is a
+  // larger group than the prim's own crystal point group whenever the basis
+  // has less symmetry than the lattice it sits on.
+  lattice_point_group: string | null;
+
+  conventional: ConventionalCellData | null;
+
+  prim: CellSymmetryData;
+}
+
+export async function fetchPrimSymmetry(proj_id: string): Promise<PrimSymmetryData> {
+  const apiServerUrl: string = await getApiServerUrl();
+  const response = await axios.get(
+    `${apiServerUrl}/casm/project/${proj_id}/prim/symmetry/`,
+  );
+  return response.data as PrimSymmetryData;
+}
+
+// The factor group of one supercell, named.
+//
+// Mirrors `SupercellSymmetryResponse` in casm.vis.api.prim. The route answers
+// from the lattice alone -- the operations of the prim factor group that leave
+// the superlattice invariant, with a spglib lookup on top -- so it costs the
+// same for a supercell of a thousand cells as for one of two, and builds no
+// `Supercell`.
+export interface SupercellSymmetryData {
+  proj_id: string;
+  transformation_matrix_to_super: number[][];
+  symmetry: CellSymmetryData;
+}
+
+export async function fetchSupercellSymmetry(
+  proj_id: string,
+  T: TransformationMatrix,
+): Promise<SupercellSymmetryData> {
+  const apiServerUrl: string = await getApiServerUrl();
+  const response = await axios.get(
+    `${apiServerUrl}/casm/project/${proj_id}/prim/supercell/symmetry/`,
+    {params: {T: transformationParam(T)}},
+  );
+  return response.data as SupercellSymmetryData;
+}
+
 // Where the sites are placed. "cell" leaves each basis site in the unit cell
 // that carries it; "supercell" brings every site inside the superlattice
 // parallelepiped. Which is wanted depends on which cells are being outlined --
