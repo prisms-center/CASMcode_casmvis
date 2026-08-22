@@ -576,6 +576,33 @@ export interface DrawEntry {
   isHighlighted: boolean;
 }
 
+// What the hover card says about a site's symmetry, when the prim's own answer
+// is not the right one for what is drawn.
+//
+// A configuration is the case this exists for: an occupation breaks symmetry
+// the prim has, so `PrimSiteInfo.site_name` and the prim site point groups
+// describe a different crystal. The view does not know that -- it knows only
+// that the caller has taken these three over.
+export interface SiteSymmetryLabels {
+  // The asymmetric unit the site is in, "s1", "s2", ..., in place of
+  // `PrimSiteInfo.site_name`.
+  site_name: string;
+
+  pointgroup_international: string;
+  pointgroup_schoenflies: string;
+}
+
+// The labels for one site of the block, addressed by `(sublattice, cell)` and
+// by nothing else -- exactly as `SiteExpansion` is, and for the same reason:
+// the block may repeat the caller's cell and carries periodic images, so its
+// own walk position indexes nothing. Returning null says the caller cannot
+// answer for that site, and the card then says nothing about its symmetry
+// rather than falling back to the prim's.
+export type SiteSymmetryAt = (
+  sublattice: number,
+  cell: number[],
+) => SiteSymmetryLabels | null;
+
 interface SiteDrawParams {
   isHighlighted: boolean;
 
@@ -2569,6 +2596,16 @@ export interface PrimStructureViewProps {
   siteExpansion?: SiteExpansion | null;
   drawTable?: DrawEntry[] | null;
 
+  // Who answers for a site's symmetry on the hover card.
+  //
+  // The third of the optional props, and the same seam as the two above: null
+  // leaves the prim's own `site_name` and site point group in force, which is
+  // what the prim viewer wants. Passing one says the prim's answer is about a
+  // different crystal, and the card then prints this or -- for a site this
+  // cannot answer for -- nothing at all. It never falls back, because the
+  // fallback is exactly the wrong claim this replaces.
+  siteSymmetry?: SiteSymmetryAt | null;
+
   // Whether anything is highlighted at all, when `drawTable` decides what is.
   //
   // With the prim's own table the answer is `highlight !== null`, and this is
@@ -2635,6 +2672,7 @@ export function PrimStructureView({
   highlight = null,
   siteExpansion = null,
   drawTable = null,
+  siteSymmetry = null,
   highlighting: highlightingProp,
   projection = "single-point",
   markerScale = 1.0,
@@ -3288,6 +3326,29 @@ export function PrimStructureView({
     return {site: geometry.sites[sublattice], cell};
   })();
 
+  // What the card says about that site's symmetry.
+  //
+  // The prim's own answer only while nothing has taken it over. A caller that
+  // has -- because what is drawn is not the prim, and the prim's asymmetric
+  // units and site groups belong to a different crystal -- answers here
+  // instead, and a site it cannot answer for gets no symmetry line at all.
+  // There is no falling back to the prim: that is the claim being replaced.
+  const hoveredSymmetry: SiteSymmetryLabels | null =
+    hoveredCurrentSite === null
+      ? null
+      : siteSymmetry === null
+        ? {
+            site_name: hoveredCurrentSite.site.site_name,
+            pointgroup_international:
+              hoveredCurrentSite.site.pointgroup_international,
+            pointgroup_schoenflies:
+              hoveredCurrentSite.site.pointgroup_schoenflies,
+          }
+        : siteSymmetry(
+            hoveredCurrentSite.site.sublattice,
+            hoveredCurrentSite.cell,
+          );
+
   return (
     <div style={{marginLeft: gutter, marginRight: gutter}}>
       {/* What is drawn used to be counted here, in a line of prose above the
@@ -3452,7 +3513,8 @@ export function PrimStructureView({
                 }}
               >
                 <div>
-                  {`b=${hoveredCurrentSite.site.sublattice}, ${hoveredCurrentSite.site.site_name}`}
+                  {`b=${hoveredCurrentSite.site.sublattice}`}
+                  {hoveredSymmetry !== null && `, ${hoveredSymmetry.site_name}`}
                   {`, (i, j, k)=(${hoveredCurrentSite.cell.join(", ")})`}
                 </div>
                 <div>
@@ -3460,10 +3522,15 @@ export function PrimStructureView({
                   {hoveredCurrentSite.site.local_dof.length > 0 &&
                     `; DoF: ${hoveredCurrentSite.site.local_dof.join(", ")}`}
                 </div>
-                <div>
-                  {`site symmetry: ${hoveredCurrentSite.site.pointgroup_international}`}
-                  {` (${hoveredCurrentSite.site.pointgroup_schoenflies})`}
-                </div>
+                {/* Left off entirely when nothing can answer for it, rather
+                    than written with a dash: a line saying "site symmetry: --"
+                    reads as an answer, and this is the absence of one. */}
+                {hoveredSymmetry !== null && (
+                  <div>
+                    {`site symmetry: ${hoveredSymmetry.pointgroup_international}`}
+                    {` (${hoveredSymmetry.pointgroup_schoenflies})`}
+                  </div>
+                )}
                 <div>{`x_cart = ${formatCoordinate(hoveredSite.coordinate_cart)}`}</div>
                 {/* Every cell on screen, in a fixed order, so the reading that
                     answers the question at hand is always in the same place. */}
