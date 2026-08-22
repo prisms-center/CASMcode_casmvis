@@ -59,8 +59,16 @@ export type PrimPeriodicImages = "on" | "off";
 // Range offered for `markerScale`. At 1 a site is drawn at half its species'
 // nominal atomic radius, as in the Bokeh view; the low end thins out a dense
 // basis, and the high end gives touching spheres.
-export const MARKER_SCALE_MIN = 0.25;
+//
+// Down to zero, which draws no sites at all. That is a real thing to ask for
+// rather than a degenerate setting: what is left is the cell lines, the grids,
+// the lattice vectors and the symmetry elements, and a plane or an axis
+// running through a block is much easier to read with the atoms out of the
+// way. It is reached by a slider and undone by the same one, so nothing is
+// lost by allowing it.
+export const MARKER_SCALE_MIN = 0.0;
 export const MARKER_SCALE_MAX = 3.0;
+export const MARKER_SCALE_DEFAULT = 1.0;
 
 // Range offered for `unhighlightedScale`, the size of a site outside the
 // highlight relative to one inside it. Capped at 1, so a highlighted site is
@@ -68,7 +76,26 @@ export const MARKER_SCALE_MAX = 3.0;
 //
 // The default leaves them at full size, as the Bokeh view does. It is offered
 // at all because this view has depth: shrinking the rest is what lets a
-// highlighted site be seen inside a block of several cells.
-export const UNHIGHLIGHTED_SCALE_MIN = 0.1;
+// highlighted site be seen inside a block of several cells. Zero is the end of
+// that argument rather than a special case -- the highlight alone, standing in
+// the cell it belongs to -- and it is the setting a dense block wants most.
+export const UNHIGHLIGHTED_SCALE_MIN = 0.0;
 export const UNHIGHLIGHTED_SCALE_MAX = 1.0;
 export const UNHIGHLIGHTED_SCALE_DEFAULT = 1.0;
+
+// Range offered for `outlineFraction`, the thickness of a highlighted site's
+// outline as a fraction of that site's radius.
+//
+// The outline is a shell around the site rather than a line on the screen, so
+// this is a width in the scene: it grows with the site as the view is zoomed,
+// instead of staying a fixed number of pixels. That is what makes it worth
+// setting at all -- a thickness that reads well on one marker size reads as a
+// hairline or as a halo on another, and the marker size is a slider directly
+// above it.
+//
+// Zero draws no outline, leaving the darkened fill as the whole of what marks
+// a highlighted site. Half a radius is a band as wide as the site is deep,
+// which is as far as it is useful before neighbours start to merge.
+export const OUTLINE_FRACTION_MIN = 0.0;
+export const OUTLINE_FRACTION_MAX = 0.5;
+export const OUTLINE_FRACTION_DEFAULT = 0.12;

@@ -67,13 +67,20 @@ import {ViewAxes, invert, latticeMatrix} from "./viewAxes";
 // What the view can be set to, and the limits on it, apart from the drawing:
 // the settings text reads and writes these and cannot import this file.
 export {
+  MARKER_SCALE_DEFAULT,
   MARKER_SCALE_MAX,
   MARKER_SCALE_MIN,
+  OUTLINE_FRACTION_DEFAULT,
+  OUTLINE_FRACTION_MAX,
+  OUTLINE_FRACTION_MIN,
   UNHIGHLIGHTED_SCALE_DEFAULT,
   UNHIGHLIGHTED_SCALE_MAX,
   UNHIGHLIGHTED_SCALE_MIN,
 } from "./primViewOptions";
-import {UNHIGHLIGHTED_SCALE_DEFAULT} from "./primViewOptions";
+import {
+  OUTLINE_FRACTION_DEFAULT,
+  UNHIGHLIGHTED_SCALE_DEFAULT,
+} from "./primViewOptions";
 import {usePrimChrome} from "./primViewChrome";
 export type {
   PrimBackgroundGrid,
@@ -183,13 +190,10 @@ const INVERSION_MARK_SEGMENTS = 64;
 export const HIGHLIGHT_COLOR = "cyan";
 export const SELECTED_COLOR_FACTOR = -0.3;
 
-// Outline thickness, as a fraction of a site's radius.
-//
-// The outline is a shell around the site, so unlike the Bokeh view's
-// `line_width` this is a width in the scene rather than in pixels: it grows
-// with the site as the view is zoomed, instead of staying a fixed number of
-// pixels.
-export const OUTLINE_FRACTION = 0.12;
+// Outline thickness, as a fraction of a site's radius. The range offered for
+// it, and why it is a fraction rather than a pixel width, are in
+// `primViewOptions.ts` with the other settable ranges.
+export const OUTLINE_FRACTION = OUTLINE_FRACTION_DEFAULT;
 
 // Categorical colors for coloring by asymmetric unit. Category10, the same
 // palette `casm.project.plot` uses for the same purpose.
@@ -2119,7 +2123,15 @@ function HighlightOutlines({
 
   useInstancePlacement(meshRef, outlined, radii, motionRef);
 
-  if (outlined.length === 0) {
+  // Nothing to outline, or an outline of no width.
+  //
+  // The second is a setting and not an edge case: with the thickness at zero
+  // the darkened fill is the whole of what marks a highlighted site. It has to
+  // be caught here rather than drawn, because a shell of exactly the site's
+  // own radius is two surfaces in one place, and what that looks like is not
+  // "no outline" but the site flickering between two colors as the camera
+  // moves.
+  if (outlined.length === 0 || outlineFraction <= 0) {
     return null;
   }
 
