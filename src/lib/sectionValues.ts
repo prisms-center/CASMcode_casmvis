@@ -71,17 +71,33 @@ export function highlightingValue(key: string, value: string): string | null {
   return tag === undefined ? value : `${tag} ${value}`;
 }
 
-// A marker setting, written as the rail writes it.
+// A marker size, written as the rail writes it.
 //
 // Two decimals rather than one, because the sliders step by five hundredths
 // and by hundredths and a reading that rounds them away denies the control
 // that is right beside it -- the section's rows carry this same text, and a
 // row that says `0.10×` while its slider sits on 0.12 is worse than a
-// character wider. Every one of these is a multiple of something the marker
-// already has -- the species' own radius, a highlighted site's size, a site's
-// own radius -- so all three carry the same unit.
+// character wider.
+//
+// A multiple, and marked as one: both sizes are a multiple of something the
+// marker already has -- the species' own radius, and a highlighted site's
+// size.
 export function markerSizeText(scale: number): string {
   return `${scale.toFixed(2)}×`;
+}
+
+// The width of a highlighted site's outline, written the same way.
+//
+// A length and not a multiple, so it carries a length's unit. That difference
+// is the whole point of it: the outline is drawn at a width of its own rather
+// than at a fraction of whatever it surrounds, so shrinking the markers to see
+// more of a block leaves the highlight exactly as wide as it was. A reading in
+// `×` would say the opposite.
+//
+// Angstroms because that is the scene's own unit -- the same one the hover
+// card gives a site's Cartesian coordinate in.
+export function outlineWidthText(width: number): string {
+  return `${width.toFixed(2)} Å`;
 }
 
 // 2. Markers -- always a value.

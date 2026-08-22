@@ -15,6 +15,7 @@ import {
   backgroundGridValue,
   highlightingValue,
   markersValue,
+  outlineWidthText,
   symmetryValue,
   viewOptionsValue,
 } from "./sectionValues.ts";
@@ -85,6 +86,15 @@ describe("a section that always has a value", () => {
     assert.equal(markersValue(1.0, UNHIGHLIGHTED_SCALE_DEFAULT), "size 1.00×");
     assert.equal(markersValue(1.0, 0.3), "size 1.00×, rest 0.30×");
     assert.equal(markersValue(1.0, 0.0), "size 1.00×, rest 0.00×");
+  });
+
+  it("writes the outline width as a length, not as a multiple", () => {
+    // The difference is the whole point of it: the outline is drawn at a width
+    // of its own rather than at a fraction of what it surrounds, so shrinking
+    // the markers leaves the highlight exactly as wide as it was. A reading in
+    // `×` would say the opposite.
+    assert.equal(outlineWidthText(0.12), "0.12 Å");
+    assert.equal(outlineWidthText(0), "0.00 Å");
   });
 
   it("leaves it off entirely when nothing is highlighted", () => {

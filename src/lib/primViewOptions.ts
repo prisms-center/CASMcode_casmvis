@@ -83,19 +83,31 @@ export const UNHIGHLIGHTED_SCALE_MIN = 0.0;
 export const UNHIGHLIGHTED_SCALE_MAX = 1.0;
 export const UNHIGHLIGHTED_SCALE_DEFAULT = 1.0;
 
-// Range offered for `outlineFraction`, the thickness of a highlighted site's
-// outline as a fraction of that site's radius.
+// Range offered for `outlineWidth`, the thickness of a highlighted site's
+// outline, **in Angstroms** and not as a fraction of the site it surrounds.
 //
-// The outline is a shell around the site rather than a line on the screen, so
-// this is a width in the scene: it grows with the site as the view is zoomed,
-// instead of staying a fixed number of pixels. That is what makes it worth
-// setting at all -- a thickness that reads well on one marker size reads as a
-// hairline or as a halo on another, and the marker size is a slider directly
-// above it.
+// A fraction is what this was, and it was wrong in exactly the case the
+// outline is for. Shrinking the markers is how a dense block is made readable
+// -- it is what lets the sites behind the front ones be seen at all -- and a
+// proportional outline shrinks with them, so the two sliders fight: the moment
+// the highlight most needs to stand out is the moment it thins to nothing. The
+// width a line is drawn at does not depend on the size of what it encloses,
+// and neither should this.
+//
+// Still a width in the scene rather than a number of pixels: the outline is a
+// shell around the site, so it is occluded by whatever is in front of it and
+// it holds still against the crystal as the camera turns. Zooming scales it
+// with everything else, which is the one way it is unlike a pen width -- and
+// making it hold a pixel size instead would mean recomputing every instance
+// every frame, since under perspective the scale differs per site.
 //
 // Zero draws no outline, leaving the darkened fill as the whole of what marks
-// a highlighted site. Half a radius is a band as wide as the site is deep,
-// which is as far as it is useful before neighbours start to merge.
-export const OUTLINE_FRACTION_MIN = 0.0;
-export const OUTLINE_FRACTION_MAX = 0.5;
-export const OUTLINE_FRACTION_DEFAULT = 0.12;
+// a highlighted site. The top of the range is about the radius of a small
+// atom, which is a band no site can hide behind.
+export const OUTLINE_WIDTH_MIN = 0.0;
+export const OUTLINE_WIDTH_MAX = 0.5;
+
+// Near the middle of what the fraction it replaced used to give: 0.12 of a
+// radius, over the site radii these viewers draw, came to between 0.09 and
+// 0.19 Angstroms. So a block at the default marker size looks as it did.
+export const OUTLINE_WIDTH_DEFAULT = 0.12;

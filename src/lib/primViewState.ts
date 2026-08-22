@@ -26,8 +26,8 @@ import type {PrimSitePlacement, SiteCoordinateRepData} from "./primGeometry.ts";
 import {
   MARKER_SCALE_MAX,
   MARKER_SCALE_MIN,
-  OUTLINE_FRACTION_MAX,
-  OUTLINE_FRACTION_MIN,
+  OUTLINE_WIDTH_MAX,
+  OUTLINE_WIDTH_MIN,
   UNHIGHLIGHTED_SCALE_MAX,
   UNHIGHLIGHTED_SCALE_MIN,
 } from "./primViewOptions.ts";
@@ -74,7 +74,7 @@ export interface PrimViewState {
   markers?: {
     scale?: number;
     unhighlighted_scale?: number;
-    outline_fraction?: number;
+    outline_width?: number;
   };
 
   supercell?: {transformation?: number[][]; mult?: number};
@@ -332,11 +332,11 @@ export function parsePrimViewState(text: string): ParsedPrimViewState {
         problems,
         {min: UNHIGHLIGHTED_SCALE_MIN, max: UNHIGHLIGHTED_SCALE_MAX},
       ),
-      outline_fraction: readNumber(
-        markers.outline_fraction,
-        "markers.outline_fraction",
+      outline_width: readNumber(
+        markers.outline_width,
+        "markers.outline_width",
         problems,
-        {min: OUTLINE_FRACTION_MIN, max: OUTLINE_FRACTION_MAX},
+        {min: OUTLINE_WIDTH_MIN, max: OUTLINE_WIDTH_MAX},
       ),
     }));
   }

@@ -24,14 +24,14 @@ import Slider from "@mui/material/Slider";
 
 import SettingsPanel from "./SettingsPanel";
 import {usePrimChrome} from "./primViewChrome";
-import {markerSizeText, markersValue} from "./sectionValues";
+import {markerSizeText, markersValue, outlineWidthText} from "./sectionValues";
 import {
   MARKER_SCALE_DEFAULT,
   MARKER_SCALE_MAX,
   MARKER_SCALE_MIN,
-  OUTLINE_FRACTION_DEFAULT,
-  OUTLINE_FRACTION_MAX,
-  OUTLINE_FRACTION_MIN,
+  OUTLINE_WIDTH_DEFAULT,
+  OUTLINE_WIDTH_MAX,
+  OUTLINE_WIDTH_MIN,
   UNHIGHLIGHTED_SCALE_DEFAULT,
   UNHIGHLIGHTED_SCALE_MAX,
   UNHIGHLIGHTED_SCALE_MIN,
@@ -46,17 +46,18 @@ import {
 // than allowed to wrap.
 const NAME_WIDTH = 108;
 
-// How wide the reading is. Four characters and a multiplication sign, sized so
-// that the number does not move as it changes -- a reading that shifts under
-// the pointer while a slider is dragged is harder to read than a still one.
-const READING_WIDTH = 44;
+// How wide the reading is. Four characters and the longest of the units, sized
+// so that the number does not move as it changes -- a reading that shifts
+// under the pointer while a slider is dragged is harder to read than a still
+// one, and the three of them line up in a column.
+const READING_WIDTH = 52;
 
-// What the two size sliders step by, and what the thinner outline slider does.
+// What the two size sliders step by, and what the finer outline slider does.
 //
 // Not one number for all three: a step has to divide the setting's own default
-// or the first drag jumps off it, and 0.12 of a radius is not a multiple of
-// 0.05. Both are fine enough that a drag reads as continuous and coarse enough
-// that two decimals say the whole of the value.
+// or the first drag jumps off it, and 0.12 Å is not a multiple of 0.05. Both
+// are fine enough that a drag reads as continuous and coarse enough that two
+// decimals say the whole of the value.
 const SIZE_STEP = 0.05;
 const OUTLINE_STEP = 0.01;
 
@@ -69,6 +70,7 @@ function MarkerRow({
   max,
   step,
   mark,
+  format,
   disabled = false,
 }: {
   name: string;
@@ -81,6 +83,12 @@ function MarkerRow({
   // The value worth a tick on the track -- the setting's own default, which is
   // the one place a reader wants to get back to.
   mark: number;
+
+  // How the reading is written, unit and all. Not one format for the section:
+  // two of these rows are multiples and one is a length, and writing a length
+  // with a `×` would claim it scaled with the marker, which is the one thing
+  // it deliberately does not do.
+  format: (value: number) => string;
 
   disabled?: boolean;
 }) {
@@ -124,7 +132,7 @@ function MarkerRow({
           color: disabled ? chrome.chevron : chrome.value,
         }}
       >
-        {markerSizeText(value)}
+        {format(value)}
       </Box>
     </Box>
   );
@@ -137,8 +145,8 @@ export interface MarkersSettingsProps {
   unhighlightedScale: number;
   setUnhighlightedScale: (value: number) => void;
 
-  outlineFraction: number;
-  setOutlineFraction: (value: number) => void;
+  outlineWidth: number;
+  setOutlineWidth: (value: number) => void;
 
   // Whether anything is highlighted at all. Both of the last two settings are
   // about the highlight and do nothing without one, so they are disabled
@@ -152,8 +160,8 @@ export function MarkersSettings({
   setMarkerScale,
   unhighlightedScale,
   setUnhighlightedScale,
-  outlineFraction,
-  setOutlineFraction,
+  outlineWidth,
+  setOutlineWidth,
   highlighting,
 }: MarkersSettingsProps) {
   return (
@@ -178,6 +186,7 @@ export function MarkersSettings({
           max={MARKER_SCALE_MAX}
           step={SIZE_STEP}
           mark={MARKER_SCALE_DEFAULT}
+          format={markerSizeText}
         />
         <MarkerRow
           name="Unhighlighted"
@@ -187,16 +196,18 @@ export function MarkersSettings({
           max={UNHIGHLIGHTED_SCALE_MAX}
           step={SIZE_STEP}
           mark={UNHIGHLIGHTED_SCALE_DEFAULT}
+          format={markerSizeText}
           disabled={!highlighting}
         />
         <MarkerRow
           name="Highlight width"
-          value={outlineFraction}
-          onChange={setOutlineFraction}
-          min={OUTLINE_FRACTION_MIN}
-          max={OUTLINE_FRACTION_MAX}
+          value={outlineWidth}
+          onChange={setOutlineWidth}
+          min={OUTLINE_WIDTH_MIN}
+          max={OUTLINE_WIDTH_MAX}
           step={OUTLINE_STEP}
-          mark={OUTLINE_FRACTION_DEFAULT}
+          mark={OUTLINE_WIDTH_DEFAULT}
+          format={outlineWidthText}
           disabled={!highlighting}
         />
       </Box>

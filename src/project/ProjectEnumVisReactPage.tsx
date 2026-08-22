@@ -116,7 +116,7 @@ import PrimStructureView, {
   LATTICE_VECTORS_LABELS,
   MASTER_GRID_LABELS,
   MARKER_SCALE_DEFAULT,
-  OUTLINE_FRACTION_DEFAULT,
+  OUTLINE_WIDTH_DEFAULT,
   ORIGIN_PLACEMENT_LABELS,
   SITE_PLACEMENT_FOR_CELL_LINES,
   PERIODIC_IMAGES_LABELS,
@@ -362,8 +362,8 @@ function ProjectEnumVisReactPageImpl() {
   const [unhighlightedScale, setUnhighlightedScale] = useState<number>(
     UNHIGHLIGHTED_SCALE_DEFAULT,
   );
-  const [outlineFraction, setOutlineFraction] = useState<number>(
-    OUTLINE_FRACTION_DEFAULT,
+  const [outlineWidth, setOutlineWidth] = useState<number>(
+    OUTLINE_WIDTH_DEFAULT,
   );
   const [viewReset, setViewReset] = useState(0);
   const [counts, setCounts] = useState<PrimDrawnCounts | null>(null);
@@ -1430,8 +1430,8 @@ function ProjectEnumVisReactPageImpl() {
         setMarkerScale={setMarkerScale}
         unhighlightedScale={unhighlightedScale}
         setUnhighlightedScale={setUnhighlightedScale}
-        outlineFraction={outlineFraction}
-        setOutlineFraction={setOutlineFraction}
+        outlineWidth={outlineWidth}
+        setOutlineWidth={setOutlineWidth}
         highlighting={highlight !== null}
       />
 
@@ -2159,7 +2159,7 @@ function ProjectEnumVisReactPageImpl() {
           projection={projection}
           markerScale={markerScale}
           unhighlightedScale={unhighlightedScale}
-          outlineFraction={outlineFraction}
+          outlineWidth={outlineWidth}
           height={620}
           gutter={0}
           viewAxes={viewAxes}

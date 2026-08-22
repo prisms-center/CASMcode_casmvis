@@ -118,7 +118,7 @@ import PrimStructureView, {
   LATTICE_VECTORS_LABELS,
   MASTER_GRID_LABELS,
   MARKER_SCALE_DEFAULT,
-  OUTLINE_FRACTION_DEFAULT,
+  OUTLINE_WIDTH_DEFAULT,
   ORIGIN_PLACEMENT_LABELS,
   SITE_PLACEMENT_FOR_CELL_LINES,
   PrimBackgroundGrid,
@@ -522,8 +522,8 @@ function ProjectPrimVisReactPageImpl() {
   const [unhighlightedScale, setUnhighlightedScale] = useState<number>(
     UNHIGHLIGHTED_SCALE_DEFAULT,
   );
-  const [outlineFraction, setOutlineFraction] = useState<number>(
-    OUTLINE_FRACTION_DEFAULT,
+  const [outlineWidth, setOutlineWidth] = useState<number>(
+    OUTLINE_WIDTH_DEFAULT,
   );
 
   // Snackbar state:
@@ -728,7 +728,7 @@ function ProjectPrimVisReactPageImpl() {
     markers: {
       scale: markerScale,
       unhighlighted_scale: unhighlightedScale,
-      outline_fraction: outlineFraction,
+      outline_width: outlineWidth,
     },
     supercell: {
       transformation: transformation.map((row) => [...row]),
@@ -833,8 +833,8 @@ function ProjectPrimVisReactPageImpl() {
     if (state.markers?.unhighlighted_scale !== undefined) {
       setUnhighlightedScale(state.markers.unhighlighted_scale);
     }
-    if (state.markers?.outline_fraction !== undefined) {
-      setOutlineFraction(state.markers.outline_fraction);
+    if (state.markers?.outline_width !== undefined) {
+      setOutlineWidth(state.markers.outline_width);
     }
     if (state.supercell?.transformation !== undefined) {
       // Through the same door typing a matrix goes through: a different
@@ -1979,8 +1979,8 @@ function ProjectPrimVisReactPageImpl() {
         setMarkerScale={setMarkerScale}
         unhighlightedScale={unhighlightedScale}
         setUnhighlightedScale={setUnhighlightedScale}
-        outlineFraction={outlineFraction}
-        setOutlineFraction={setOutlineFraction}
+        outlineWidth={outlineWidth}
+        setOutlineWidth={setOutlineWidth}
         highlighting={highlight !== null}
       />
 
@@ -2905,7 +2905,7 @@ function ProjectPrimVisReactPageImpl() {
           projection={projection}
           markerScale={markerScale}
           unhighlightedScale={unhighlightedScale}
-          outlineFraction={outlineFraction}
+          outlineWidth={outlineWidth}
           height={620}
           gutter={0}
           viewAxes={viewAxes}

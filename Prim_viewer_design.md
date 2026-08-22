@@ -32,7 +32,8 @@ Rules the wording follows:
 
 - Lower case, except for what is a proper name in the crystal — species, Hermann-Mauguin symbols, lattice vector labels.
 - A comma separates two readings of one section; nothing else is punctuated.
-- A number that has a unit carries it (`1.00×`, `[0 0 1]`); a bare count does not (`3 applied`).
+- A number that has a unit carries it (`1.00×`, `0.12 Å`, `[0 0 1]`); a bare count does not (`3 applied`).
+- **The unit says which kind of number it is.** `×` is a multiple of something the drawing already has; a length carries a length's unit. Writing the highlight width as `0.12×` would say it scaled with the marker, which is the one thing it deliberately does not do.
 - A number written on a header is written to the precision its control can be set to. The marker sliders step by five hundredths and by hundredths, so their readings carry two decimals: a header that says `0.10×` while the slider under it sits on 0.12 denies the control rather than summarising it.
 - **View options** always names both readings, including when the second is that nothing is outlined: `orthographic, no cells`.
 - A section whose default is *nothing chosen* — highlighting, symmetry, background grid, copy and restore — says nothing until something is chosen. A section that always has a value — markers, supercell, view options, projection axes — always says it. Text on a header therefore means a choice has been made, which is the second reason no dot is needed.
@@ -117,7 +118,7 @@ The section holds everything about how a marker is *drawn* and nothing about wha
 |-----|------|-------|
 | Site size | every marker, against its species' nominal radius | `0.00×` – `3.00×` |
 | Unhighlighted | a marker outside the highlight, against one inside it | `0.00×` – `1.00×` |
-| Highlight width | the outline of a highlighted marker, against that marker's own radius | `0.00×` – `0.50×` |
+| Highlight width | the outline of a highlighted marker, as a length | `0.00 Å` – `0.50 Å` |
 
 **A row is name, slider, reading.** The captions used to sit on their own line above each slider, which spent a third of the section on words that fit beside the control — and the rail's height is what the view is competing for. Read down the left edge the three names are a column with their values to the right, which is how the rail's own section headers are read.
 
@@ -125,7 +126,13 @@ The reading at the end of the row is what pays for the rest: with the number alw
 
 **Both sizes go to zero, and zero is a setting rather than a degenerate value.** Site size at zero leaves the cell lines, the grids, the lattice vectors and the symmetry elements with nothing in front of them, which is the only way to read a plane or an axis running through a dense block. Unhighlighted at zero leaves the highlight standing alone in its cell, which is the end of the argument that put the slider there and the thing a dense block wants most. Both are reached by a slider and undone by the same one.
 
-**The highlight width is a fraction of the site's radius, not a pixel width.** The outline is a shell in the scene rather than a line on the screen, so it grows with the site as the view is zoomed — and that is exactly why it is worth setting: a thickness that reads well on one marker size reads as a hairline or as a halo on another, and the marker size is the slider two rows above it. At zero no shell is drawn at all, and that has to be a case rather than a radius: a shell of exactly the site's own radius is two surfaces in one place, and what that looks like is not "no outline" but the site flickering between two colors as the camera moves.
+**The highlight width is a length, not a fraction of the site.** It is set in Ångströms and added to the marker's radius rather than multiplied into it, which is how a line width works everywhere else: the width a line is drawn at does not depend on the size of what it encloses.
+
+*This was got wrong first, and the argument for the fraction was exactly backwards.* It ran: a thickness that reads well on one marker size reads as a hairline or as a halo on another, and the marker size is the slider two rows above it — so tie the two together. What that misses is **why** the marker size is moved. Shrinking the markers is how a crowded block is made readable; it is what lets the sites behind the front ones be seen at all. So the two sliders pulled against each other, and the highlight thinned away at exactly the moment more of the crystal came into view and the highlight was most needed. Reported from use, not from reading the code — "I shrink the site size to see more sites, but then the highlight shrinks too."
+
+Still a width **in the scene** rather than a number of pixels, which is the one way it is unlike a pen width: the outline is a shell, so it is occluded by whatever is in front of it and it holds still against the crystal as the camera turns. Zooming scales it with everything else. Holding a pixel size instead would mean recomputing every instance every frame, since under perspective the world-per-pixel scale differs per site — a real cost on a block of a hundred thousand atoms, for a property that is not what was being asked for.
+
+Two zeros, and both are cases rather than radii. At **zero width** no shell is drawn at all: a shell of exactly the site's own radius is two surfaces in one place, and what that looks like is not "no outline" but the site flickering between two colors as the camera moves. At **zero site size** the outline goes too, even though an absolute width would still give it a radius — `Site size 0.00×` means no markers are drawn, and a shell with nothing inside it is not an outline but a disc of the highlight color where an atom used to be.
 
 **Only the first two readings reach the header.** The site size always, and the unhighlighted size when it has been moved off full size — that is the setting that can empty the drawing of everything but the highlight, and a reader who closed the section deserves to be told. A thicker or thinner ring explains itself on screen where missing atoms do not, so the highlight width is not a third reading; three readings on a header is a list rather than a sentence.
 

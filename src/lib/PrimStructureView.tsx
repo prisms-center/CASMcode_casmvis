@@ -70,15 +70,15 @@ export {
   MARKER_SCALE_DEFAULT,
   MARKER_SCALE_MAX,
   MARKER_SCALE_MIN,
-  OUTLINE_FRACTION_DEFAULT,
-  OUTLINE_FRACTION_MAX,
-  OUTLINE_FRACTION_MIN,
+  OUTLINE_WIDTH_DEFAULT,
+  OUTLINE_WIDTH_MAX,
+  OUTLINE_WIDTH_MIN,
   UNHIGHLIGHTED_SCALE_DEFAULT,
   UNHIGHLIGHTED_SCALE_MAX,
   UNHIGHLIGHTED_SCALE_MIN,
 } from "./primViewOptions";
 import {
-  OUTLINE_FRACTION_DEFAULT,
+  OUTLINE_WIDTH_DEFAULT,
   UNHIGHLIGHTED_SCALE_DEFAULT,
 } from "./primViewOptions";
 import {usePrimChrome} from "./primViewChrome";
@@ -190,10 +190,10 @@ const INVERSION_MARK_SEGMENTS = 64;
 export const HIGHLIGHT_COLOR = "cyan";
 export const SELECTED_COLOR_FACTOR = -0.3;
 
-// Outline thickness, as a fraction of a site's radius. The range offered for
-// it, and why it is a fraction rather than a pixel width, are in
-// `primViewOptions.ts` with the other settable ranges.
-export const OUTLINE_FRACTION = OUTLINE_FRACTION_DEFAULT;
+// Outline thickness, in Angstroms. The range offered for it, and why it is an
+// absolute width rather than a fraction of the site or a number of pixels, are
+// in `primViewOptions.ts` with the other settable ranges.
+export const OUTLINE_WIDTH = OUTLINE_WIDTH_DEFAULT;
 
 // Categorical colors for coloring by asymmetric unit. Category10, the same
 // palette `casm.project.plot` uses for the same purpose.
@@ -2093,14 +2093,14 @@ function HighlightOutlines({
   drawn,
   markerScale,
   highlightColor,
-  outlineFraction,
+  outlineWidth,
   motionRef,
 }: {
   siteDraw: SiteDrawParams[];
   drawn: DrawnSite[];
   markerScale: number;
   highlightColor: string;
-  outlineFraction: number;
+  outlineWidth: number;
   motionRef: MotionRunRef;
 }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
@@ -2110,28 +2110,41 @@ function HighlightOutlines({
     [drawn, siteDraw],
   );
 
+  // The shell's radius: the site it encloses, plus the outline's own width.
+  //
+  // **Added, not multiplied.** The width is an absolute one in Angstroms and
+  // does not depend on the size of what it surrounds, which is how a line
+  // width works everywhere else. A fraction of the radius was the first
+  // version and it failed in the case the outline exists for: shrinking the
+  // markers is how a dense block is made readable, and it shrank the highlight
+  // by exactly the same factor -- so the two sliders pulled against each other
+  // and the highlight thinned away just as more of the crystal came into view.
+  //
+  // A highlighted site is never the one `unhighlightedScale` shrinks, so the
+  // marker's own size here is `radius * markerScale` and nothing else.
   const radii = useMemo(
     () =>
       outlined.map(
-        (item) =>
-          siteDraw[item.drawIndex].radius *
-          markerScale *
-          (1.0 + outlineFraction),
+        (item) => siteDraw[item.drawIndex].radius * markerScale + outlineWidth,
       ),
-    [outlined, siteDraw, markerScale, outlineFraction],
+    [outlined, siteDraw, markerScale, outlineWidth],
   );
 
   useInstancePlacement(meshRef, outlined, radii, motionRef);
 
-  // Nothing to outline, or an outline of no width.
+  // Nothing to outline, an outline of no width, or no markers at all.
   //
-  // The second is a setting and not an edge case: with the thickness at zero
-  // the darkened fill is the whole of what marks a highlighted site. It has to
-  // be caught here rather than drawn, because a shell of exactly the site's
-  // own radius is two surfaces in one place, and what that looks like is not
-  // "no outline" but the site flickering between two colors as the camera
-  // moves.
-  if (outlined.length === 0 || outlineFraction <= 0) {
+  // The last two are settings and not edge cases. With the width at zero the
+  // darkened fill is the whole of what marks a highlighted site, and that has
+  // to be caught here rather than drawn: a shell of exactly the site's own
+  // radius is two surfaces in one place, and what that looks like is not "no
+  // outline" but the site flickering between two colors as the camera moves.
+  //
+  // With the marker size at zero the outline goes too, though an absolute
+  // width would still give it a radius. `Site size 0.00x` means no markers
+  // are drawn, and a shell with no site inside it is not an outline anyway --
+  // it is a disc of the highlight color where an atom used to be.
+  if (outlined.length === 0 || outlineWidth <= 0 || markerScale <= 0) {
     return null;
   }
 
@@ -2636,9 +2649,13 @@ export interface PrimStructureViewProps {
   unhighlightedScale?: number;
 
   // The outline color of a highlighted site, and the thickness of that
-  // outline as a fraction of the site's radius.
+  // outline in Angstroms.
+  //
+  // An absolute width and not a fraction of the site: shrinking the markers is
+  // how a crowded block is made readable, and an outline that shrank with them
+  // gave way exactly when the highlight was needed most.
   highlightColor?: string;
-  outlineFraction?: number;
+  outlineWidth?: number;
 
   // How far a highlighted site's fill is shifted from its usual color:
   // negative darkens, positive lightens. The Bokeh view's "selected color
@@ -2690,7 +2707,7 @@ export function PrimStructureView({
   markerScale = 1.0,
   unhighlightedScale = UNHIGHLIGHTED_SCALE_DEFAULT,
   highlightColor = HIGHLIGHT_COLOR,
-  outlineFraction = OUTLINE_FRACTION,
+  outlineWidth = OUTLINE_WIDTH,
   selectedColorFactor = SELECTED_COLOR_FACTOR,
   height = 460,
   gutter = GUTTER_DEFAULT,
@@ -3272,9 +3289,9 @@ export function PrimStructureView({
   const largestSite = useMemo(
     () =>
       siteDraw.reduce((most, params) => Math.max(most, params.radius), 0.0) *
-      markerScale *
-      (1.0 + outlineFraction),
-    [siteDraw, markerScale, outlineFraction],
+        markerScale +
+      outlineWidth,
+    [siteDraw, markerScale, outlineWidth],
   );
 
   // Hovering is dropped for a large block; see `HOVER_LIMIT`.
@@ -3491,7 +3508,7 @@ export function PrimStructureView({
             drawn={drawn}
             markerScale={markerScale}
             highlightColor={highlightColor}
-            outlineFraction={outlineFraction}
+            outlineWidth={outlineWidth}
             motionRef={motionRef}
           />
 

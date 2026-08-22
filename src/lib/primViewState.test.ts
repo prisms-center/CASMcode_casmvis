@@ -19,7 +19,7 @@ import type {PrimViewState} from "./primViewState.ts";
 const STATE: PrimViewState = {
   project: "FCC_binary_vacancy_o",
   highlighting: {key: "asymmetric_unit", value: "s1"},
-  markers: {scale: 0.75, unhighlighted_scale: 0.4, outline_fraction: 0.2},
+  markers: {scale: 0.75, unhighlighted_scale: 0.4, outline_width: 0.2},
   supercell: {
     transformation: [
       [1, 1, 0],
@@ -174,10 +174,10 @@ describe("the settings text", () => {
 
   it("holds the highlight width to its own range", () => {
     assert.equal(
-      parsePrimViewState('{"markers": {"outline_fraction": 0.5}}').state !== null,
+      parsePrimViewState('{"markers": {"outline_width": 0.5}}').state !== null,
       true,
     );
-    assert.equal(parsePrimViewState('{"markers": {"outline_fraction": 0.6}}').state, null);
+    assert.equal(parsePrimViewState('{"markers": {"outline_width": 0.6}}').state, null);
   });
 
   it("takes no operation as none chosen", () => {
