@@ -12,14 +12,25 @@
 // case except for what is a proper name in the crystal, a comma between two
 // readings of one thing, and a number that has a unit carries it.
 //
-// One rule is this file's own. **A cell that is the same as the one before it
-// is not written again, and neither is the identity that relates them.** The
-// design notes state it for the case that reaches it most often -- prim ->
-// unit is the identity, so the UNIT row, `P->U` and `U->S` all go -- and the
-// same argument covers the other end: with `Mult.` at 1 the supercell *is* the
-// unit cell, and a SUPER row repeating UNIT is worth no more than a UNIT row
-// repeating PRIM. What survives a collapse is the outermost naming of it, so
-// the matrix that is left is `P->S` however the middle disappeared.
+// One rule is this file's own, and it is about height rather than about
+// wording. **Nothing the settings can change may change how tall the block
+// is.** The rail is a column, and the Supercell settings that drive most of
+// this are below the block in it: a row appearing here moves the very spinner
+// that was pressed to make it appear, so a second press lands on whatever slid
+// under the pointer -- another section's header, which opens or closes.
+//
+// So every row the settings can reach is drawn whatever it says. `P->U` is
+// written out as an identity when the unit cell is the prim, and SUPER repeats
+// PRIM when the prim is what is drawn: an identity nobody typed is worth less
+// than a rail that stays still. What varies is only what the *prim* decides --
+// how many lattice parameters there are to write, and whether the lattice has
+// a conventional cell of its own -- and a change of prim reloads the page's
+// answers anyway.
+//
+// The block earns that height back by folding: the three transformations are
+// behind a control of the reader's own. Every row that names a cell stays,
+// shut or open, because what those rows say as a matrix is typed is the
+// reading the block is watched for. See `SummaryBlock.tsx`.
 
 // A 3x3 integer matrix, by its rows, as CASM writes a transformation matrix.
 export type Matrix3 = number[][];
@@ -111,6 +122,18 @@ export interface SummaryCellRow {
   level: string;
   value: string;
   aside: string;
+
+  // What the pointer resting on each reading says, or null where a reading is
+  // not a group -- the lattice parameters, and a column with nothing in it.
+  valueHover: SummaryHover | null;
+  asideHover: SummaryHover | null;
+
+  // Whether the block draws it while it is folded shut. Every row naming a
+  // cell does: the lattices and the prim because they do not move, and the
+  // unit cell and the supercell because watching their symmetry change as a
+  // matrix is typed is what the block is for. Only the transformations fold
+  // away, being three lines each and already written in the settings below.
+  always: boolean;
 }
 
 // One row carrying a transformation: the matrix, and how many cells of the one
@@ -123,11 +146,13 @@ export interface SummaryTransform {
 
 export interface PrimSummary {
   cells: SummaryCellRow[];
+
+  // The three transformations, drawn only while the block is open. Always all
+  // three, whatever they are: see the note at the head of this file.
   transforms: SummaryTransform[];
 
   // What the OPS row says, or null while nothing has said. Always about the
-  // supercell's factor group, including when the supercell is the prim and the
-  // SUPER row itself has collapsed away.
+  // supercell's factor group, including when the supercell is the prim.
   ops: string | null;
 }
 
@@ -212,6 +237,91 @@ export function latticeValue(parameters: LatticeParameters | null): string {
   return readings.join(", ");
 }
 
+// --- What a hover on a symbol says ---
+//
+// A Hermann-Mauguin symbol names a *type*: `Fm-3m` on the PRIM row and
+// `Fm-3m` on the UNIT row are the same four characters about two different
+// groups of the same crystal, and `m-3m` appears on three rows as three
+// different groups. So each symbol carries a hover saying which group of this
+// crystal it is about, in the words CASM uses for that group, and what that
+// group's operations are.
+//
+// The words are CASM's and not this file's: prim factor group, supercell
+// factor group, prim lattice point group, crystal point group. A reader who
+// goes from here to the API or the docs meets the same names there.
+//
+// One line each, and no line anywhere about how a factor group comes to carry
+// a space group symbol: the PRIM row says it as it names its own group -- the
+// representative operations of the infinite space group, modulo the prim's
+// translations -- and a rule stated beside every symbol on the block would be
+// telling a reader something rather than answering what was hovered.
+
+// Which cell a reading is about -- the three the block names, and the three
+// the symmetry routes answer for.
+export type SummaryCell = "prim" | "unit" | "super";
+
+// One hover: what the group is called, and one line about it.
+//
+// The name is the whole reason the hover exists, so it is the first line and
+// the block draws it a step brighter than the line under it.
+export interface SummaryHover {
+  name: string;
+  says: string;
+}
+
+// What each cell's factor group is made of.
+//
+// The prim's is the whole of the crystal's symmetry; the other two are the
+// subgroups of it that leave a lattice invariant, which is the test the
+// `/prim/supercell/symmetry/` route makes and the same test the browser's own
+// count makes while that route is on its way -- see `leavesLatticeInvariant`.
+const FACTOR_GROUP: Record<SummaryCell, SummaryHover> = {
+  prim: {
+    name: "prim factor group",
+    says: "the representative symmetry operations of the infinite space group, modulo primitive cell lattice translations",
+  },
+  unit: {
+    name: "unit cell factor group",
+    says: "the prim factor group operations that leave the unit cell lattice invariant",
+  },
+  super: {
+    name: "supercell factor group",
+    says: "the prim factor group operations that leave the supercell lattice invariant",
+  },
+};
+
+// The point group of each cell's factor group.
+//
+// It is the same size as the factor group beside it, always: an operation's
+// translation is settled by its rotation part once the lattice translations
+// are divided out, so no two of a factor group's operations share one. What
+// the two readings of a row tell apart is therefore the symbol and never the
+// count, which is why the count is what a row falls back to for either.
+const CRYSTAL_POINT_GROUP: Record<SummaryCell, SummaryHover> = {
+  prim: {
+    name: "prim crystal point group",
+    says: "the rotation parts of the prim factor group operations",
+  },
+  unit: {
+    name: "unit cell crystal point group",
+    says: "the rotation parts of the unit cell factor group operations",
+  },
+  super: {
+    name: "supercell crystal point group",
+    says: "the rotation parts of the supercell factor group operations",
+  },
+};
+
+// The point group of the prim *lattice*: the one group on the block that is
+// about no crystal at all, which is why it sits on the PRIM LATTICE row and
+// not beside the crystal point group it is so easily read as. For a basis with
+// the full symmetry of its lattice the two are the same group, and the hover
+// is then the only thing on the block saying they were asked separately.
+export const LATTICE_POINT_GROUP_HOVER: SummaryHover = {
+  name: "prim lattice point group",
+  says: "the symmetry operations that leave the origin and primitive cell lattice invariant, ignoring the basis",
+};
+
 // What a cell row says, from what is known of that cell's symmetry.
 //
 // The two columns are one reading each, and they slide: with the space group
@@ -219,24 +329,48 @@ export function latticeValue(parameters: LatticeParameters | null): string {
 // operations is not -- the group has a name, and its size follows from the
 // name. It is only when there is no name that the count is the most that can
 // be said.
-export function cellSymmetryReadings(symmetry: CellSymmetry | null): {
+//
+// The hovers slide with them, since which group a column is about is what the
+// column happens to be carrying: a value is the factor group where it is a
+// space group symbol or a count and the crystal point group where the space
+// group lookup has failed and the point group has moved left into its place.
+export function cellSymmetryReadings(
+  symmetry: CellSymmetry | null,
+  cell: SummaryCell,
+): {
   value: string;
   aside: string;
+  valueHover: SummaryHover | null;
+  asideHover: SummaryHover | null;
 } {
   if (symmetry === null) {
-    return {value: "", aside: ""};
+    return {value: "", aside: "", valueHover: null, asideHover: null};
   }
   const {spaceGroup, spaceGroupNumber, pointGroup, ops} = symmetry;
   const count = ops === null ? "" : opsCount(ops);
 
+  // A count is a count of the factor group, and hovers as one wherever it has
+  // landed: it is the same group the symbol it stands in for would have named.
+  const counted = count === "" ? null : FACTOR_GROUP[cell];
+
   if (spaceGroup !== null) {
     const number = spaceGroupNumber === null ? "" : ` (${spaceGroupNumber})`;
-    return {value: `${spaceGroup}${number}`, aside: pointGroup ?? count};
+    return {
+      value: `${spaceGroup}${number}`,
+      valueHover: FACTOR_GROUP[cell],
+      aside: pointGroup ?? count,
+      asideHover: pointGroup === null ? counted : CRYSTAL_POINT_GROUP[cell],
+    };
   }
   if (pointGroup !== null) {
-    return {value: pointGroup, aside: count};
+    return {
+      value: pointGroup,
+      valueHover: CRYSTAL_POINT_GROUP[cell],
+      aside: count,
+      asideHover: counted,
+    };
   }
-  return {value: count, aside: ""};
+  return {value: count, valueHover: counted, aside: "", asideHover: null};
 }
 
 // A bare count of operations. The noun is spelled short because it is read
@@ -255,50 +389,69 @@ export function opsValue(symmetry: PrimSymmetry | null): string | null {
 }
 
 // `N x / y` -- "N x per y" -- which names both cells and reads the same on a
-// row, on a closed section, and in a chip.
+// row, on a closed section, in a chip, and beside a matrix in the settings.
+//
+// The count is written by the rule below, so a supercell that is half a unit
+// cell says `1/2 unit / super`. Two slashes in one reading is not ideal and is
+// still the honest one: the first is the ratio's own word and the second is
+// "per", and rounding the count to `0` or `1` would say the supercell holds a
+// number of cells it does not.
 export function volumeRatio(n: number, of: string, per: string): string {
-  return `${n} ${of} / ${per}`;
+  return `${formatEntry(n)} ${of} / ${per}`;
 }
 
-// Which cells the block names, and which transformations it draws.
+// How wide a denominator a fraction is written over. Beyond this the number is
+// written as a decimal instead: the fractions that arise are `k / det(P->U)`,
+// and a unit cell of more than sixty-four prim cells is not one anybody is
+// reading a supercell against.
+const LARGEST_DENOMINATOR = 64;
+
+// How near a whole number counts as being one. See `unitToSuperOf` in
+// `supercellMatrices`: the rational entries this has to tell apart are
+// `k / det(P->U)`, and a determinant is a handful of cells.
+const WHOLE_ENTRY = 1e-9;
+
+// A number as a matrix entry or a count of cells is written.
 //
-// See the rule at the head of this file: a cell equal to the one before it is
-// not named twice, and the identity relating them is not drawn. What is left
-// is labelled by the outermost pair it still spans, so a collapsed chain reads
-// `P->S` and never `U->S`.
-export function summaryChain(
+// A whole number is written plainly; anything else is written as the fraction
+// it is -- `1/2`, `-3/4`. The reader's question about a held `U->S` is how many
+// unit cells the supercell is, and `0.5` answers it in a unit the question was
+// not asked in. A decimal is the last resort, for a number that is no simple
+// fraction at all.
+//
+// Here rather than with the matrices themselves because it is a matter of
+// wording, which is what this file holds -- and because `volumeRatio` above
+// needs it, while `supercellMatrices` already reads its arithmetic from here.
+export function formatEntry(x: number): string {
+  if (!Number.isFinite(x)) {
+    return "—";
+  }
+  if (Math.abs(x - Math.round(x)) < WHOLE_ENTRY) {
+    return `${Math.round(x)}`;
+  }
+  for (let d = 2; d <= LARGEST_DENOMINATOR; d++) {
+    const n = x * d;
+    if (Math.abs(n - Math.round(n)) < 1e-6) {
+      return `${Math.round(n)}/${d}`;
+    }
+  }
+  return x.toFixed(3);
+}
+
+// The three transformations, in the order they are drawn.
+//
+// Always all three. Which of them is an identity, and whether two of them are
+// the same matrix, is exactly what the settings change, and a row that came
+// and went with that would move the rail under the press that changed it.
+export function summaryTransforms(
   primToUnit: Matrix3,
   unitToSuper: Matrix3,
-): {cells: ("unit" | "super")[]; transforms: SummaryTransform[]} {
-  const unitIsPrim = isIdentity(primToUnit);
-  const superIsUnit = isIdentity(unitToSuper);
-  const primToSuper = multiply(primToUnit, unitToSuper);
-
-  // Every cell the same: the prim is what is drawn, and there is nothing
-  // between it and itself to write down.
-  if (unitIsPrim && superIsUnit) {
-    return {cells: [], transforms: []};
-  }
-
-  // Two cells, whichever end collapsed. The one that is left is named SUPER
-  // and reached by `P->S`, because that is the outermost naming of it and the
-  // supercell is what is on screen: a middle cell is worth a row only while it
-  // is genuinely in the middle.
-  if (unitIsPrim || superIsUnit) {
-    return {
-      cells: ["super"],
-      transforms: [transform("P→S", primToSuper, "prim", "super")],
-    };
-  }
-
-  return {
-    cells: ["unit", "super"],
-    transforms: [
-      transform("P→U", primToUnit, "prim", "unit"),
-      transform("U→S", unitToSuper, "unit", "super"),
-      transform("P→S", primToSuper, "prim", "super"),
-    ],
-  };
+): SummaryTransform[] {
+  return [
+    transform("P→U", primToUnit, "prim", "unit"),
+    transform("U→S", unitToSuper, "unit", "super"),
+    transform("P→S", multiply(primToUnit, unitToSuper), "prim", "super"),
+  ];
 }
 
 function transform(
@@ -313,15 +466,20 @@ function transform(
 // The whole block: every row it draws, in the order it draws them.
 export function primSummary(input: PrimSummaryInput): PrimSummary {
   const {latticeVectors, primToUnit, unitToSuper, symmetry} = input;
-  const {cells, transforms} = summaryChain(primToUnit, unitToSuper);
 
-  const rows: SummaryCellRow[] = [
+  const cells: SummaryCellRow[] = [
     {
       level: "PRIM LATTICE",
       value: latticeValue(
         latticeVectors === null ? null : latticeParameters(latticeVectors),
       ),
       aside: symmetry?.latticePointGroup ?? "",
+      // The parameters are not a group and have no hover; the point group
+      // beside them has one, once there is a point group to hover.
+      valueHover: null,
+      asideHover:
+        symmetry?.latticePointGroup == null ? null : LATTICE_POINT_GROUP_HOVER,
+      always: true,
     },
   ];
 
@@ -330,23 +488,41 @@ export function primSummary(input: PrimSummaryInput): PrimSummary {
   // themselves: an `a` quoted for a centred lattice is conventionally the
   // conventional cell's and not the prim's, and a row that carried both would
   // have to say which was which anyway.
+  //
+  // Whether it is drawn is the prim's to decide and not the settings', which
+  // is why it can be one of the rows that stay.
   if (symmetry?.conventional != null) {
-    rows.push({
+    cells.push({
       level: "CONV. LATTICE",
       value: latticeValue(latticeParameters(symmetry.conventional.latticeVectors)),
       aside: "",
+      valueHover: null,
+      asideHover: null,
+      always: true,
     });
   }
 
-  rows.push({level: "PRIM", ...cellSymmetryReadings(symmetry?.prim ?? null)});
-  if (cells.includes("unit")) {
-    rows.push({level: "UNIT", ...cellSymmetryReadings(symmetry?.unit ?? null)});
-  }
-  if (cells.includes("super")) {
-    rows.push({level: "SUPER", ...cellSymmetryReadings(symmetry?.super ?? null)});
-  }
+  cells.push({
+    level: "PRIM",
+    ...cellSymmetryReadings(symmetry?.prim ?? null, "prim"),
+    always: true,
+  });
+  cells.push({
+    level: "UNIT",
+    ...cellSymmetryReadings(symmetry?.unit ?? null, "unit"),
+    always: true,
+  });
+  cells.push({
+    level: "SUPER",
+    ...cellSymmetryReadings(symmetry?.super ?? null, "super"),
+    always: true,
+  });
 
-  return {cells: rows, transforms, ops: opsValue(symmetry)};
+  return {
+    cells,
+    transforms: summaryTransforms(primToUnit, unitToSuper),
+    ops: opsValue(symmetry),
+  };
 }
 
 // --- What the browser can count for itself ---
@@ -446,8 +622,17 @@ export function determinant(m: Matrix3): number {
 
 // How many cells of the smaller one the larger holds. The sign of the
 // determinant is the handedness of the cell, which is not a count of anything.
+//
+// Rounded when it is a whole number to within nothing: `U->S` can be a matrix
+// of exact fractions, and the determinant of one is a whole number reached
+// through three divisions -- "8.000000000000002" cells is a count nobody wants
+// to read. A volume that is genuinely fractional is left as it is, since a
+// supercell smaller than the cell it is read in is exactly what that says.
+const WHOLE = 1e-9;
+
 function volume(m: Matrix3): number {
-  return Math.abs(determinant(m));
+  const size = Math.abs(determinant(m));
+  return Math.abs(size - Math.round(size)) < WHOLE ? Math.round(size) : size;
 }
 
 // The adjugate: the transpose of the matrix of cofactors, which is the inverse

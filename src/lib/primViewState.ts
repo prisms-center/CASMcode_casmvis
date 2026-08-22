@@ -77,7 +77,20 @@ export interface PrimViewState {
     outline_width?: number;
   };
 
-  supercell?: {transformation?: number[][]; mult?: number};
+  // The two matrices the Supercell settings hold: the cell the drawing is read
+  // in, and the supercell drawn. `U->S` is not among them because it follows
+  // from the two, and neither is which box was being typed into -- see
+  // `currentState` in the page for why.
+  //
+  // `transformation` and `mult` are what a state written before `U->S` was a
+  // matrix carries, and are still read: they name the same two cells, the
+  // second being the first repeated `mult` times along each of its vectors.
+  supercell?: {
+    prim_to_unit?: number[][];
+    prim_to_super?: number[][];
+    transformation?: number[][];
+    mult?: number;
+  };
 
   symmetry?: {
     // The operation's own index in the prim factor group, as the view names
@@ -344,6 +357,16 @@ export function parsePrimViewState(text: string): ParsedPrimViewState {
   const supercell = readObject(root.supercell, "supercell", problems);
   if (supercell !== undefined) {
     take("supercell", group({
+      prim_to_unit: readMatrix(
+        supercell.prim_to_unit,
+        "supercell.prim_to_unit",
+        problems,
+      ),
+      prim_to_super: readMatrix(
+        supercell.prim_to_super,
+        "supercell.prim_to_super",
+        problems,
+      ),
       transformation: readMatrix(
         supercell.transformation,
         "supercell.transformation",

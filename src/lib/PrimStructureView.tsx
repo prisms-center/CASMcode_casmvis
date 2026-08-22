@@ -60,7 +60,7 @@ import {
   countDrawnSites,
   makeDrawnSites,
 } from "./drawnSites";
-import {fractionalIn} from "./drawnCells";
+import {cellsHolding, fractionalIn} from "./drawnCells";
 import {applySiteRep, identitySiteRep} from "./siteCoordinateRep";
 import {SiteMotion, siteMotionAffine} from "./siteMotion";
 import {ViewAxes, invert, latticeMatrix} from "./viewAxes";
@@ -524,8 +524,8 @@ export const LATTICE_VECTORS_LABELS: Record<PrimLatticeVectors, string> = {
 //
 // Outlining the primitive cells wants every site in the cell that carries it.
 // Outlining the unit cells or the supercell wants the sites to fill what is
-// outlined -- and those two are the same request, since the `Mult.` cubed unit
-// cells tile the supercell exactly. With nothing outlined the supercell is
+// outlined -- and those two are the same request, since the unit cells `U->S`
+// names tile the supercell exactly. With nothing outlined the supercell is
 // still what the camera frames, so the sites fill that.
 //
 // The two cannot be had at once: the primitive cells tile a staircase region
@@ -649,13 +649,14 @@ function makeSiteDrawParams(
 // The three lattices, and which one each reading is against:
 //
 //     P    the primitive cell. The prim as it was given, and it never
-//          transforms -- not for a supercell, not for `Mult.`, and not for any
-//          operation applied.
-//     U    the unit cell, U = P T, for T the integer matrix in the Supercell
-//          settings. T *does* change as operations are applied: a step lands
-//          on the image supercell and that supercell's matrix becomes T, so U
-//          turns with the crystal.
-//     S    the supercell, S = U m, for m the `Mult.` value.
+//          transforms -- not for a supercell, not for a multiplier, and not
+//          for any operation applied.
+//     U    the unit cell, U = P T, for T the prim -> unit matrix in the
+//          Supercell settings. T *does* change as operations are applied: an
+//          operation turns the cell the drawing is read in along with the
+//          crystal, so U turns with it.
+//     S    the supercell, S = U M, for M the unit -> super matrix. It turns
+//          with the crystal for the same reason, M itself staying put.
 //
 // Each is a column vector matrix -- its columns are the lattice vectors, and a
 // Cartesian coordinate is x = P x_frac -- so a fractional coordinate is that
@@ -663,8 +664,8 @@ function makeSiteDrawParams(
 // `supercell` is S^-1 x. The payloads hold the same vectors as the *rows* of a
 // list, `geometry.lattice_vectors[0]` being a in Cartesian coordinates, and
 // `latticeMatrix` is the transpose that makes P, U or S out of them. The
-// server sends S and the page divides it by m to get U, which is exact: S is
-// asked for as T m, so S = P (T m) and S / m = P T.
+// server sends S; U the page builds itself out of P and T, which is exact and
+// needs no answer to have come back -- see `cellVectorsOf`.
 //
 // *Not wrapped*, and that is the point of it. What was reported before was the
 // basis site's own coordinate from the payload, always inside one cell, which
@@ -735,7 +736,7 @@ function CellEdges({
   primVectors,
   primCells,
   unitCellVectors,
-  unitCellRepeats,
+  unitCells,
   superlatticeVectors,
   cellLines,
   drawnVectors,
@@ -762,8 +763,12 @@ function CellEdges({
 
   unitCellVectors: number[][];
 
-  // How many unit cells the supercell is, along each of its own vectors.
-  unitCellRepeats: number;
+  // Which unit cells the supercell holds, as integer corners in the unit
+  // cell's own lattice.
+  //
+  // A list and not a count of them along each vector: `U->S` is a full matrix,
+  // and the cells a sheared one holds are not a block. See `cellsInSupercell`.
+  unitCells: number[][];
 
   superlatticeVectors: number[][];
   cellLines: PrimCellLines;
@@ -809,24 +814,14 @@ function CellEdges({
       ) as [number, number, number];
 
     // The cells to outline: which origins, and the vectors each is spanned by.
-    // The primitive cells are wherever CASM put them; the unit cells fill the
-    // supercell as a block, since the supercell is the unit cell multiplied;
-    // the supercell is one cell at the origin.
-    const box = (n: number): number[][] => {
-      const out: number[][] = [];
-      for (let i = 0; i < n; i++) {
-        for (let j = 0; j < n; j++) {
-          for (let k = 0; k < n; k++) out.push([i, j, k]);
-        }
-      }
-      return out;
-    };
-
+    // The primitive cells are wherever CASM put them; the unit cells are the
+    // ones the supercell holds, worked out from `U->S`; the supercell is one
+    // cell at the origin.
     const [origins, vectors] =
       cellLines === "primitive"
         ? [primCells, primVectors]
         : cellLines === "unit"
-          ? [box(unitCellRepeats), unitCellVectors]
+          ? [unitCells, unitCellVectors]
           : [[[0, 0, 0]], superlatticeVectors];
 
     // An edge is dropped only if one of the vectors drawn at the Cartesian
@@ -868,7 +863,7 @@ function CellEdges({
     primVectors,
     primCells,
     unitCellVectors,
-    unitCellRepeats,
+    unitCells,
     superlatticeVectors,
     cellLines,
     drawnVectors,
@@ -2528,12 +2523,10 @@ export interface PrimStructureViewProps {
   // the identity before anything has been applied.
   siteRep?: SiteCoordinateRepData;
 
-  // U = P T, the unit cell the transformation matrix names, in Cartesian
-  // coordinates, as rows. The supercell is this cell multiplied
-  // `unitCellRepeats` times along each of its own vectors, so S = U m for m
-  // the multiplier. See the note on `placeOf` for P, U and S.
+  // U = P T, the unit cell the Supercell settings name, in Cartesian
+  // coordinates, as rows. See the note on `placeOf` for P, U and S. Which
+  // cells of it are outlined is not passed: it is asked of the atoms, below.
   unitCellVectors?: number[][];
-  unitCellRepeats?: number;
 
   // Where the labeled primitive lattice vectors a, b, c are shown.
   latticeVectors?: PrimLatticeVectors;
@@ -2682,7 +2675,6 @@ export function PrimStructureView({
   ghosts = null,
   superlatticeVectors,
   unitCellVectors,
-  unitCellRepeats = 1,
   cellLines = "primitive",
   masterGrid = "none",
   backgroundGrid = "none",
@@ -2973,6 +2965,43 @@ export function PrimStructureView({
       (d) => -[0, 1, 2].reduce((sum, i) => sum + cellShift[i] * vectors[i][d], 0),
     );
   }, [geometry, cellShift]);
+
+  // The unit cells to outline: the ones the atoms are actually in.
+  //
+  // Asked of the atoms rather than worked out from `U->S`, and for the reason
+  // `drawnCells` was written for. The cells whose own corner falls inside the
+  // supercell are `det(U->S)` of them and the right volume, but they are not
+  // the region the atoms fill unless `U->S` is diagonal: a sheared supercell
+  // is a slanted parallelepiped, and the cells of a lattice never tile one.
+  // The atoms settle it -- every atom is in the cell it is inside of, so no
+  // atom is outside the cells drawn and no cell is drawn empty -- and for a
+  // repeat count it gives back exactly the block it replaces.
+  //
+  // The sites alone, without the images that close the cells: an image is at
+  // the far face of a cell it does not belong to, and counting one would draw
+  // a shell of cells around the block holding nothing else.
+  //
+  // One point per site rather than one per sphere. A molecular occupant draws
+  // an atom per species, and an atom of it can sit outside the cell its site
+  // is in -- which would outline a cell holding no site at all. `atomIndex 0`
+  // is the site's own coordinate, and that is what decides its cell.
+  //
+  // The shift is taken off first. It is added back by `CellEdges`, which
+  // places every corner it draws, while an atom carries it already.
+  // Before the prim has arrived there is no cell to be in, and this runs all
+  // the same: hooks cannot wait for the early return below.
+  const unitCells = useMemo(
+    () =>
+      unitCell.length === 3
+        ? cellsHolding(
+            unitCell,
+            drawn
+              .filter((site) => site.atomIndex === 0 && !site.isGhost)
+              .map((site) => site.coordinate_cart.map((x, d) => x - shift[d])),
+          )
+        : [],
+    [unitCell, drawn, shift],
+  );
 
   // The motion in progress, which the two meshes of atoms share.
   //
@@ -3440,7 +3469,7 @@ export function PrimStructureView({
             primVectors={primOutlineVectors}
             primCells={siteCells}
             unitCellVectors={unitCell}
-            unitCellRepeats={unitCellRepeats}
+            unitCells={unitCells}
             superlatticeVectors={cellVectors ?? geometry.lattice_vectors}
             cellLines={cellLines}
             drawnVectors={drawnVectors}

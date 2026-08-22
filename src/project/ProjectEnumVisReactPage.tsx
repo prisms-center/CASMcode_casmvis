@@ -2134,7 +2134,6 @@ function ProjectEnumVisReactPageImpl() {
           ghosts={ghosts}
           superlatticeVectors={shownSupercell?.superlattice_vectors}
           unitCellVectors={unitCellVectors}
-          unitCellRepeats={settledRepeat[0][0]}
           unitLatticeVectors={unitLatticeVectors}
           cellLines={cellLines}
           masterGrid={masterGrid}

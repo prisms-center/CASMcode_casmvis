@@ -1,10 +1,10 @@
 // Fixed cases for what the Summary block says.
 //
-// The behaviour these pin down: a cell that is the same as the one before it
-// is named once and not twice, the matrix that survives a collapse is the one
-// spanning the outermost pair, a volume is written as a ratio naming both
-// cells, and the lattice row carries only the parameters the Bravais system
-// leaves free.
+// The behaviour these pin down: every row the settings can reach is drawn
+// whatever it says -- an identity included -- so that the block changes height
+// for nothing but a change of prim, a volume is written as a ratio naming both
+// cells, and a lattice row carries one reading per distinct value and never a
+// right angle.
 //
 // The worked example throughout is the one in `Prim_viewer_design.md`: an FCC
 // prim, its conventional cell, and that cell doubled along one vector.
@@ -14,14 +14,16 @@ import assert from "node:assert/strict";
 
 import {
   cellSymmetryReadings,
+  formatEntry,
+  LATTICE_POINT_GROUP_HOVER,
   countOpsLeavingLattice,
   countedSymmetry,
   latticeParameters,
   latticeValue,
   primSummary,
-  summaryChain,
+  summaryTransforms,
 } from "./primSummary.ts";
-import type {CellSymmetry, PrimSymmetry} from "./primSummary.ts";
+import type {CellSymmetry, PrimSymmetry, SummaryCell} from "./primSummary.ts";
 
 const IDENTITY = [
   [1, 0, 0],
@@ -33,6 +35,15 @@ const CONVENTIONAL = [
   [-1, 1, 1],
   [1, -1, 1],
   [1, 1, -1],
+];
+
+// The prim cell read against the conventional one: `U->S` when the supercell
+// drawn is the prim's own cell and the unit cell holds four of it. Every entry
+// is a half, and the volume is a quarter.
+const PRIM_OF_CONVENTIONAL = [
+  [0.0, 0.5, 0.5],
+  [0.5, 0.0, 0.5],
+  [0.5, 0.5, 0.0],
 ];
 
 const times = (n: number) => [
@@ -52,45 +63,52 @@ const FCC_VECTORS = [
 const levels = (rows: {level: string}[]) => rows.map((row) => row.level);
 
 describe("the chain of cells", () => {
-  it("names one cell when the prim is what is drawn", () => {
-    const summary = primSummary({
+  const rows = (primToUnit: number[][], unitToSuper: number[][]) =>
+    primSummary({
       latticeVectors: null,
-      primToUnit: IDENTITY,
-      unitToSuper: IDENTITY,
+      primToUnit,
+      unitToSuper,
       symmetry: null,
     });
-    assert.deepEqual(levels(summary.cells), ["PRIM LATTICE", "PRIM"]);
-    assert.deepEqual(summary.transforms, []);
+
+  it("names all three cells whatever they are", () => {
+    // The prim drawn as itself: SUPER repeats PRIM and is drawn anyway. A row
+    // that came and went with the settings would move the rail under the very
+    // press that changed it.
+    const summary = rows(IDENTITY, IDENTITY);
+    assert.deepEqual(levels(summary.cells), [
+      "PRIM LATTICE",
+      "PRIM",
+      "UNIT",
+      "SUPER",
+    ]);
+    assert.deepEqual(levels(summary.transforms), ["P→U", "U→S", "P→S"]);
   });
 
-  it("drops the unit cell when it is the prim", () => {
-    // `Mult.` at 2 is the cell twice over along each of its own vectors,
-    // which is eight of them and not two.
-    const {cells, transforms} = summaryChain(IDENTITY, times(2));
-    assert.deepEqual(cells, ["super"]);
-    assert.deepEqual(levels(transforms), ["P→S"]);
-    assert.equal(transforms[0].ratio, "8 prim / super");
+  it("keeps the same rows once there is a supercell", () => {
+    const summary = rows(CONVENTIONAL, times(2));
+    assert.deepEqual(levels(summary.cells), levels(rows(IDENTITY, IDENTITY).cells));
+    assert.deepEqual(levels(summary.transforms), ["P→U", "U→S", "P→S"]);
   });
 
-  it("drops the unit cell when the supercell is it", () => {
-    // A 2x1x1 unit cell with `Mult.` at 1: the cell in the middle is one end
-    // of the chain, so what is left is named for the outermost pair.
-    const T = [
-      [2, 0, 0],
-      [0, 1, 0],
-      [0, 0, 1],
-    ];
-    const {cells, transforms} = summaryChain(T, IDENTITY);
-    assert.deepEqual(cells, ["super"]);
-    assert.deepEqual(levels(transforms), ["P→S"]);
-    assert.deepEqual(transforms[0].matrix, T);
-    assert.equal(transforms[0].ratio, "2 prim / super");
+  it("folds away the transformations and nothing else", () => {
+    // Every row that names a cell stays: what those rows say as a matrix is
+    // typed is the reading the block is watched for.
+    const summary = rows(CONVENTIONAL, times(2));
+    assert.deepEqual(
+      summary.cells.filter((row) => row.always).map((row) => row.level),
+      levels(summary.cells),
+    );
   });
 
-  it("draws all three transformations when the middle is in the middle", () => {
-    const {cells, transforms} = summaryChain(CONVENTIONAL, times(2));
-    assert.deepEqual(cells, ["unit", "super"]);
-    assert.deepEqual(levels(transforms), ["P→U", "U→S", "P→S"]);
+  it("writes an identity out rather than dropping it", () => {
+    const transforms = summaryTransforms(CONVENTIONAL, IDENTITY);
+    assert.deepEqual(transforms[1].matrix, IDENTITY);
+    assert.equal(transforms[1].ratio, "1 unit / super");
+  });
+
+  it("reads the volumes as ratios naming both cells", () => {
+    const {transforms} = rows(CONVENTIONAL, times(2));
     assert.deepEqual(
       transforms.map((transform) => transform.ratio),
       ["4 prim / unit", "8 unit / super", "32 prim / super"],
@@ -102,14 +120,40 @@ describe("the chain of cells", () => {
     ]);
   });
 
+  it("writes a supercell smaller than the cell it is read in as a fraction", () => {
+    // The prim cell drawn against a conventional cell that holds four of it:
+    // a quarter of a unit cell, and rounding it would say the supercell holds
+    // a number of cells it does not.
+    const {transforms} = rows(CONVENTIONAL, PRIM_OF_CONVENTIONAL);
+    assert.equal(transforms[1].ratio, "1/4 unit / super");
+    assert.equal(transforms[2].ratio, "1 prim / super");
+  });
+
   it("counts a left-handed cell by its size, not its sign", () => {
     const T = [
       [-1, 0, 0],
       [0, 1, 0],
       [0, 0, 2],
     ];
-    const {transforms} = summaryChain(T, IDENTITY);
-    assert.equal(transforms[0].ratio, "2 prim / super");
+    assert.equal(summaryTransforms(T, IDENTITY)[2].ratio, "2 prim / super");
+  });
+});
+
+describe("a number in a reading", () => {
+  it("writes a whole number plainly", () => {
+    assert.equal(formatEntry(2), "2");
+    assert.equal(formatEntry(-1), "-1");
+    assert.equal(formatEntry(0), "0");
+  });
+
+  it("writes a fraction as one", () => {
+    assert.equal(formatEntry(0.5), "1/2");
+    assert.equal(formatEntry(-0.75), "-3/4");
+    assert.equal(formatEntry(1 / 3), "1/3");
+  });
+
+  it("falls back to a decimal for no simple fraction at all", () => {
+    assert.equal(formatEntry(Math.PI), "3.142");
   });
 });
 
@@ -121,23 +165,27 @@ describe("what a cell row says", () => {
     ops: 48,
   };
 
+  // The readings alone, which is what these cases are about; the hovers that
+  // come with them have cases of their own below.
+  const said = (symmetry: CellSymmetry | null, cell: SummaryCell = "super") => {
+    const {value, aside} = cellSymmetryReadings(symmetry, cell);
+    return {value, aside};
+  };
+
   it("names the space group, with the point group beside it", () => {
-    assert.deepEqual(cellSymmetryReadings(spaceGroup), {
-      value: "Fm-3m (225)",
-      aside: "m-3m",
-    });
+    assert.deepEqual(said(spaceGroup), {value: "Fm-3m (225)", aside: "m-3m"});
   });
 
   it("falls back to the point group when the lookup fails", () => {
     assert.deepEqual(
-      cellSymmetryReadings({...spaceGroup, spaceGroup: null, spaceGroupNumber: null}),
+      said({...spaceGroup, spaceGroup: null, spaceGroupNumber: null}),
       {value: "m-3m", aside: "48 ops"},
     );
   });
 
   it("falls back to a count when neither group has a name yet", () => {
     assert.deepEqual(
-      cellSymmetryReadings({
+      said({
         spaceGroup: null,
         spaceGroupNumber: null,
         pointGroup: null,
@@ -148,7 +196,117 @@ describe("what a cell row says", () => {
   });
 
   it("says nothing at all before anything has answered", () => {
-    assert.deepEqual(cellSymmetryReadings(null), {value: "", aside: ""});
+    assert.deepEqual(said(null), {value: "", aside: ""});
+  });
+});
+
+// What the hovers pin down: a symbol names a *type*, so which group of this
+// crystal it is about has to be said somewhere, and the readings slide between
+// the two columns -- so the hovers have to slide with them.
+describe("what a hover on a symbol says", () => {
+  const spaceGroup: CellSymmetry = {
+    spaceGroup: "I4/mmm",
+    spaceGroupNumber: 139,
+    pointGroup: "4/mmm",
+    ops: 16,
+  };
+
+  it("names the factor group of the cell the row is about", () => {
+    for (const [cell, name] of [
+      ["prim", "prim factor group"],
+      ["unit", "unit cell factor group"],
+      ["super", "supercell factor group"],
+    ] as const) {
+      const readings = cellSymmetryReadings(spaceGroup, cell);
+      assert.equal(readings.valueHover?.name, name);
+      assert.equal(
+        readings.asideHover?.name,
+        name.replace("factor group", "crystal point group"),
+      );
+    }
+  });
+
+  // The PRIM row is the one that says what a factor group is, as it names its
+  // own -- which is where the space group a symbol belongs to is accounted for,
+  // and why no row carries a second line about the symbol.
+  it("says what a factor group is where it says it at all", () => {
+    const {valueHover} = cellSymmetryReadings(spaceGroup, "prim");
+    assert.match(valueHover?.says ?? "", /infinite space group/);
+    for (const cell of ["unit", "super"] as const) {
+      assert.doesNotMatch(
+        cellSymmetryReadings(spaceGroup, cell).valueHover?.says ?? "",
+        /space group/,
+      );
+    }
+  });
+
+  it("hovers a count as the factor group it counts", () => {
+    const counted = cellSymmetryReadings(
+      {spaceGroup: null, spaceGroupNumber: null, pointGroup: null, ops: 16},
+      "unit",
+    );
+    assert.equal(counted.value, "16 ops");
+    assert.equal(counted.valueHover?.name, "unit cell factor group");
+    assert.equal(counted.asideHover, null);
+  });
+
+  it("follows the point group when it moves into the value column", () => {
+    const readings = cellSymmetryReadings(
+      {...spaceGroup, spaceGroup: null, spaceGroupNumber: null},
+      "super",
+    );
+    assert.equal(readings.valueHover?.name, "supercell crystal point group");
+    // The count has taken the second column, and it counts the factor group.
+    assert.equal(readings.aside, "16 ops");
+    assert.equal(readings.asideHover?.name, "supercell factor group");
+  });
+
+  it("hovers nothing before anything has answered", () => {
+    const readings = cellSymmetryReadings(null, "prim");
+    assert.equal(readings.valueHover, null);
+    assert.equal(readings.asideHover, null);
+  });
+
+  it("tells the lattice point group from the crystal point group", () => {
+    const summary = primSummary({
+      latticeVectors: FCC_VECTORS,
+      primToUnit: IDENTITY,
+      unitToSuper: IDENTITY,
+      symmetry: {
+        latticePointGroup: "m-3m",
+        conventional: null,
+        prim: {
+          spaceGroup: "Fm-3m",
+          spaceGroupNumber: 225,
+          pointGroup: "m-3m",
+          ops: 48,
+        },
+        unit: null,
+        super: null,
+      },
+    });
+    const [lattice, prim] = summary.cells;
+
+    // The same three characters on two rows, about two different groups --
+    // which is the whole reason these hovers are here.
+    assert.equal(lattice.aside, "m-3m");
+    assert.equal(prim.aside, "m-3m");
+    assert.equal(lattice.asideHover, LATTICE_POINT_GROUP_HOVER);
+    assert.equal(prim.asideHover?.name, "prim crystal point group");
+
+    // The parameters beside it are not a group.
+    assert.equal(lattice.valueHover, null);
+  });
+
+  it("hovers no point group the lattice has not named", () => {
+    const summary = primSummary({
+      latticeVectors: FCC_VECTORS,
+      primToUnit: IDENTITY,
+      unitToSuper: IDENTITY,
+      symmetry: null,
+    });
+    assert.equal(summary.cells[0].aside, "");
+    assert.equal(summary.cells[0].asideHover, null);
   });
 });
 
@@ -171,14 +329,13 @@ describe("the OPS row", () => {
     assert.equal(summary.ops, "16 in the supercell factor group");
   });
 
-  it("still counts it when the supercell row has collapsed away", () => {
+  it("counts it when the prim itself is what is drawn", () => {
     const summary = primSummary({
       latticeVectors: FCC_VECTORS,
       primToUnit: IDENTITY,
       unitToSuper: IDENTITY,
       symmetry,
     });
-    assert.deepEqual(levels(summary.cells), ["PRIM LATTICE", "PRIM"]);
     assert.equal(summary.ops, "16 in the supercell factor group");
   });
 
@@ -322,7 +479,7 @@ describe("the conventional cell", () => {
       unitToSuper: IDENTITY,
       symmetry,
     });
-    assert.deepEqual(levels(summary.cells), [
+    assert.deepEqual(levels(summary.cells).slice(0, 3), [
       "PRIM LATTICE",
       "CONV. LATTICE",
       "PRIM",
@@ -342,7 +499,8 @@ describe("the conventional cell", () => {
       unitToSuper: IDENTITY,
       symmetry: {...symmetry, conventional: null},
     });
-    assert.deepEqual(levels(summary.cells), ["PRIM LATTICE", "PRIM"]);
+    assert.deepEqual(levels(summary.cells).slice(0, 2), ["PRIM LATTICE", "PRIM"]);
+    assert.ok(!levels(summary.cells).includes("CONV. LATTICE"));
   });
 });
 
@@ -473,15 +631,15 @@ describe("what the counts alone say", () => {
       unitToSuper: times(2),
       symmetry: countedSymmetry(operations, IDENTITY, times(2)),
     });
-    assert.deepEqual(summary.cells, [
-      {
-        level: "PRIM LATTICE",
-        value: latticeValue(latticeParameters(FCC_VECTORS)),
-        aside: "",
-      },
-      {level: "PRIM", value: "48 ops", aside: ""},
-      {level: "SUPER", value: "48 ops", aside: ""},
-    ]);
+    assert.deepEqual(
+      summary.cells.map((row) => [row.level, row.value]),
+      [
+        ["PRIM LATTICE", latticeValue(latticeParameters(FCC_VECTORS))],
+        ["PRIM", "48 ops"],
+        ["UNIT", "48 ops"],
+        ["SUPER", "48 ops"],
+      ],
+    );
     assert.equal(summary.ops, "48 in the supercell factor group");
   });
 });

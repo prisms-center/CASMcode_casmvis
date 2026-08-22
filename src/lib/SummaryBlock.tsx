@@ -2,10 +2,25 @@
 //
 // Titled like the rail's own `SETTINGS` and drawn on the same raised ground
 // its sections are, so the rail reads as two regions of one column rather than
-// as a card floating at the top of a list. It never closes: what it holds
-// follows from the settings rather than being one of them, and a reader who
-// has to open something to learn what cell is on screen is a reader who will
-// not open it.
+// as a card floating at the top of a list.
+//
+// It folds, and what folding is for is the rail below it. The settings that
+// drive this block sit under it in the column, so a row that appeared as a
+// matrix was typed would move the very spinner that was pressed -- and a
+// second press then lands on a section header that has slid under the pointer
+// and opens it. So the block changes height for nothing but a change of prim:
+// the rows the settings move are behind the fold, and the rest are drawn
+// whatever they say.
+//
+// Folded, it still names every cell -- what the reader watches while a matrix
+// is typed is the symmetry those rows carry. What folds away is the three
+// transformations, which are three lines each and are already in the Supercell
+// settings below.
+//
+// Every symbol on it carries a hover naming the group it is about. The block
+// is a column of Hermann-Mauguin symbols, and a symbol names a type: `m-3m`
+// stands on three rows here as three different groups of one crystal. What the
+// hovers say is `primSummary.ts`, with the readings they belong to.
 //
 // Every row is the same three columns -- what it is about, what it is, and a
 // second reading of the same row -- so that a column of them can be read down.
@@ -15,12 +30,17 @@
 // say, and which of them there are, is `primSummary.ts`; where they sit is
 // here.
 
-import {Fragment} from "react";
+import {Fragment, useState} from "react";
+import type {ReactNode} from "react";
 
 import Box from "@mui/material/Box";
+import Tooltip from "@mui/material/Tooltip";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 
 import {usePrimChrome} from "./primViewChrome";
-import type {PrimSummary} from "./primSummary";
+import {formatEntry} from "./primSummary";
+import type {PrimSummary, SummaryHover} from "./primSummary";
 
 // How wide the column of row names is. Fixed, as the rail's own title column
 // is, so that every value in the block starts at the same place. 86px is
@@ -75,12 +95,57 @@ function Readings({text}: {text: string}) {
   );
 }
 
+// A symbol, with the name of the group it is about behind a hover.
+//
+// The target is the symbol and not the column it sits in: the two columns of a
+// row are two different groups, and a hover that answered from anywhere on the
+// row would answer for whichever of them the pointer was not on. `cursor:
+// help` is the only mark a symbol carries -- an underline or a tint would be
+// read as saying something about the symmetry rather than about the page.
+//
+// Placed to the left because the rail is the right-hand column of the page:
+// there is nothing to the right of a row but the window's edge.
+function Named({hover, children}: {hover: SummaryHover | null; children: ReactNode}) {
+  if (hover === null) {
+    return <>{children}</>;
+  }
+  return (
+    <Tooltip
+      placement="left"
+      title={
+        <>
+          <Box component="span" sx={{display: "block", fontWeight: 700}}>
+            {hover.name}
+          </Box>
+          <Box
+            component="span"
+            sx={{display: "block", marginTop: "5px", opacity: 0.85}}
+          >
+            {hover.says}
+          </Box>
+        </>
+      }
+    >
+      <Box component="span" sx={{cursor: "help"}}>
+        {children}
+      </Box>
+    </Tooltip>
+  );
+}
+
 export interface SummaryBlockProps {
   summary: PrimSummary;
 }
 
 export function SummaryBlock({summary}: SummaryBlockProps) {
   const chrome = usePrimChrome();
+
+  // Folded to start with. What it hides is the middle of the chain and the
+  // matrices, which are the reader's to ask for; what it shows is what the
+  // prim is and what is drawn.
+  const [open, setOpen] = useState(false);
+
+  const cells = summary.cells.filter((row) => open || row.always);
 
   // Between one row and the next, and never above the first: the block's own
   // top edge is the rail's divider under the title. The first row is always
@@ -98,17 +163,46 @@ export function SummaryBlock({summary}: SummaryBlockProps) {
 
   return (
     <>
+      {/* The head, and the only thing that opens the block. A button rather
+          than a heading with a control beside it: the whole row is the target,
+          which is what the section headers below it are, and a bare `<button>`
+          needs `fontFamily: inherit` or the user agent draws it in its own
+          face. */}
       <Box
-        component="span"
+        component="button"
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((shown) => !shown)}
         sx={{
-          display: "block",
-          fontSize: 10,
-          letterSpacing: "1.8px",
-          color: chrome.value,
+          display: "flex",
+          alignItems: "center",
+          gap: 1.25,
+          width: "100%",
+          fontFamily: "inherit",
+          backgroundColor: "transparent",
+          border: "none",
+          cursor: "pointer",
+          textAlign: "left",
           padding: "16px 16px 10px",
         }}
       >
-        SUMMARY
+        <Box
+          component="span"
+          sx={{fontSize: 10, letterSpacing: "1.8px", color: chrome.value}}
+        >
+          SUMMARY
+        </Box>
+        <Box sx={{flexGrow: 1}}/>
+        {/* The chevron is the whole of what the head says besides its title.
+            A reading here would be a third place to say the size of what is
+            drawn -- the `P->S` row has it as a ratio, and the settings below
+            have the matrix itself -- and it would be the one reading on the
+            rail that named nothing under it. */}
+        {open ? (
+          <ExpandLessIcon sx={{fontSize: 18, color: "primary.main"}}/>
+        ) : (
+          <ChevronRightIcon sx={{fontSize: 18, color: chrome.chevron}}/>
+        )}
       </Box>
       <Box sx={{borderTop: `1px solid ${chrome.railBorder}`}}/>
 
@@ -119,7 +213,7 @@ export function SummaryBlock({summary}: SummaryBlockProps) {
           padding: "2px 16px 8px",
         }}
       >
-        {summary.cells.map((row, index) => (
+        {cells.map((row, index) => (
           <Box
             key={row.level}
             sx={{
@@ -141,7 +235,9 @@ export function SummaryBlock({summary}: SummaryBlockProps) {
               component="span"
               sx={{flexGrow: 1, minWidth: 0, fontSize: VALUE_FONT_SIZE}}
             >
-              <Readings text={row.value}/>
+              <Named hover={row.valueHover}>
+                <Readings text={row.value}/>
+              </Named>
             </Box>
             <Box
               component="span"
@@ -151,57 +247,60 @@ export function SummaryBlock({summary}: SummaryBlockProps) {
                 whiteSpace: "nowrap",
               }}
             >
-              {row.aside}
+              <Named hover={row.asideHover}>{row.aside}</Named>
             </Box>
           </Box>
         ))}
 
-        {summary.transforms.map((transform) => (
-          <Box
-            key={transform.level}
-            sx={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 1.25,
-              padding: "8px 0",
-              ...rule,
-            }}
-          >
-            {/* The name and the ratio are set against the *first* row of the
-                matrix rather than its middle: a label centred on three lines
-                of numbers reads as belonging to the middle line of them. */}
-            <Box component="span" sx={{...level, paddingTop: "3px"}}>
-              {transform.level}
-            </Box>
+        {open &&
+          summary.transforms.map((transform) => (
             <Box
+              key={transform.level}
               sx={{
-                display: "grid",
-                gridTemplateColumns: `repeat(3, ${ENTRY_WIDTH}px)`,
-                columnGap: 0.75,
-                fontSize: MATRIX_FONT_SIZE,
-                lineHeight: MATRIX_LINE_HEIGHT,
-                textAlign: "right",
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 1.25,
+                padding: "8px 0",
+                ...rule,
               }}
             >
-              {transform.matrix.map((row, i) =>
-                row.map((entry, j) => <span key={`${i}${j}`}>{entry}</span>),
-              )}
+              {/* The name and the ratio are set against the *first* row of the
+                  matrix rather than its middle: a label centred on three lines
+                  of numbers reads as belonging to the middle line of them. */}
+              <Box component="span" sx={{...level, paddingTop: "3px"}}>
+                {transform.level}
+              </Box>
+              <Box
+                sx={{
+                  display: "grid",
+                  gridTemplateColumns: `repeat(3, ${ENTRY_WIDTH}px)`,
+                  columnGap: 0.75,
+                  fontSize: MATRIX_FONT_SIZE,
+                  lineHeight: MATRIX_LINE_HEIGHT,
+                  textAlign: "right",
+                }}
+              >
+                {transform.matrix.map((row, i) =>
+                  row.map((entry, j) => (
+                    <span key={`${i}${j}`}>{formatEntry(entry)}</span>
+                  )),
+                )}
+              </Box>
+              <Box
+                component="span"
+                sx={{
+                  flexGrow: 1,
+                  fontSize: MATRIX_FONT_SIZE,
+                  color: chrome.summaryAside,
+                  textAlign: "right",
+                  paddingTop: "3px",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {transform.ratio}
+              </Box>
             </Box>
-            <Box
-              component="span"
-              sx={{
-                flexGrow: 1,
-                fontSize: MATRIX_FONT_SIZE,
-                color: chrome.summaryAside,
-                textAlign: "right",
-                paddingTop: "3px",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {transform.ratio}
-            </Box>
-          </Box>
-        ))}
+          ))}
 
         {summary.ops !== null && (
           <Box

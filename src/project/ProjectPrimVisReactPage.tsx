@@ -7,6 +7,7 @@
 // it, and leaves only the controls here.
 
 import {useEffect, useMemo, useRef, useState} from "react";
+import type {ReactNode} from "react";
 import {useNavigate, useParams} from "react-router-dom";
 
 import Alert, {AlertColor} from "@mui/material/Alert";
@@ -77,10 +78,39 @@ import {
   invertSiteRep,
 } from "../lib/siteCoordinateRep";
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
+import MatrixField from "../lib/MatrixField";
+import SegmentedCaps from "../lib/SegmentedCaps";
 import SettingsPanel from "../lib/SettingsPanel";
 import SummaryBlock from "../lib/SummaryBlock";
-import {countedSymmetry, primSummary} from "../lib/primSummary";
+import {
+  countedSymmetry,
+  determinant,
+  primSummary,
+  volumeRatio,
+} from "../lib/primSummary";
 import type {CellSymmetry} from "../lib/primSummary";
+import {
+  SUPER_EDIT_CAPS,
+  SUPER_MODE_CAPS,
+  UNIT_CELL_TYPE_LABELS,
+  cellVectorsOf,
+  equalMatrix,
+  isIntegerMatrix,
+  modeOf,
+  narrowedTo,
+  primToSuperOf,
+  roundMatrix,
+  turnedBy,
+  unitCellTypeOf,
+  unitToSuperOf,
+  widenedTo,
+  withEntry,
+} from "../lib/supercellMatrices";
+import type {
+  SuperEdit,
+  SuperMode,
+  UnitCellType,
+} from "../lib/supercellMatrices";
 import {usePrimChrome} from "../lib/primViewChrome";
 import {
   backgroundGridValue,
@@ -150,12 +180,6 @@ const NO_HIGHLIGHT = "none";
 // the color of that occupant's chemical name.
 const COLOR_BY: PrimColorBy = "default_chemical_name";
 
-// Smallest number of unit cells to draw along a lattice vector, and smallest
-// multiplier. There is no largest: the Bokeh view's own spinners are
-// `low=1, high=None`, and a block big enough to be slow is the caller's to
-// judge -- the view reports how many sites it is drawing.
-const MIN_REPEAT = 1;
-
 // How long to wait before asking the server which unit cells a supercell
 // holds. Typing "12" passes through "1", and the supercell that names is not
 // worth a request of its own.
@@ -213,10 +237,15 @@ const AT_HOME: CarriedOffsets = {
   siteRep: null,
 };
 
-// How wide one entry of the transformation matrix is. Three of them and the
-// multiplier beside them have to fit the rail, and each keeps its spinner
-// arrows, which is most of what the width is for.
-const ENTRY_WIDTH = 72;
+// What `U->S` reads as when there is no answer to be had: a unit cell with no
+// volume cannot be divided into, and a matrix of zeros says the supercell is
+// no number of it at all. The settings allow such a cell to be typed on the
+// way to one that has volume, and the message under the view names it.
+const NO_CELL = [
+  [0, 0, 0],
+  [0, 0, 0],
+  [0, 0, 0],
+];
 
 // How wide the settings rail is. Enough for four Miller-Bravais indices
 // across, which is the widest thing in it.
@@ -260,15 +289,43 @@ const EYEBROW_LETTER_SPACING = "1.8px";
 const TITLE_FONT_SIZE = 20;
 const TITLE_WEIGHT = 700;
 
-// What the two projections are called on the toggle in the bar.
+// What the two projections are called on the toggle in the bar, and what the
+// pointer resting on each says.
 //
 // Not `PROJECTION_LABELS`, which names a choice in a list ("Single point"): a
 // cap has room for one word, and the pair is read as one control rather than
 // as two entries of a menu.
-const PROJECTION_CAPS: {key: PrimProjection; label: string}[] = [
-  {key: "single-point", label: "PERSP"},
-  {key: "orthographic", label: "ORTHO"},
+//
+// A cap is five small capitals, which is room for what it is called and none
+// for what it does -- so each carries a hover, as the chips beside them do.
+// The two here say what the choice does to the drawing rather than naming the
+// projection again, since the label is the name already.
+const PROJECTION_CAPS: {key: PrimProjection; label: string; hover: string}[] = [
+  {
+    key: "single-point",
+    label: "PERSP",
+    hover: "draw in perspective, so a cell shrinks with distance",
+  },
+  {
+    key: "orthographic",
+    label: "ORTHO",
+    hover: "draw without perspective, so equal lengths stay equal",
+  },
 ];
+
+// What the three presses beside the toggle say.
+//
+// `RESET` names the camera, because that is the whole of what it moves and the
+// rail's own settings are what a reader would fear for. The default position
+// is worked out rather than stored -- `FrameCamera` aims along
+// `INITIAL_VIEW_DIRECTION` and backs off far enough to hold whatever is drawn
+// -- so a supercell comes back further out than a prim does.
+//
+// The other two name the state, which their group already names above them --
+// so what the hover adds is where the state goes and where it comes from.
+const RESET_HOVER = "reset to the default camera position";
+const COPY_STATE_HOVER = "copy viewer state to the clipboard";
+const PASTE_STATE_HOVER = "paste viewer state";
 
 // How wide a setting's select is. Only one fits across the rail, so they share
 // a width and read as a column rather than as a ragged stack. What decides the
@@ -276,6 +333,28 @@ const PROJECTION_CAPS: {key: PrimProjection; label: string}[] = [
 // lattice vectors" over "With the Cartesian axes" -- neither of which is to be
 // ellipsized. The operation select is deliberately narrower; see it for why.
 const SELECT_WIDTH = 300;
+
+// A matrix from a payload, or from the arithmetic, as the three-by-three the
+// settings hold. The rows are copied rather than adopted: what comes back from
+// a request is the response's, and what is typed next must not write into it.
+function asMatrix(m: number[][]): TransformationMatrix {
+  return [
+    [m[0][0], m[0][1], m[0][2]],
+    [m[1][0], m[1][1], m[1][2]],
+    [m[2][0], m[2][1], m[2][2]],
+  ];
+}
+
+// The named symmetry of the two drawn cells, as the last answer gave it.
+//
+// Kept as a pair rather than as a map of every matrix ever asked about: two
+// cells is all a drawing has. Which matrices the pair answers is deliberately
+// not kept -- see the merge below, where a row holds what it has whether or
+// not the answer is still the current cell's.
+interface NamedCells {
+  unit: CellSymmetryData;
+  super: CellSymmetryData;
+}
 
 // One cell's symmetry as the Summary block reads it.
 //
@@ -295,27 +374,28 @@ function asCellSymmetry(
       };
 }
 
-function ProjectPrimVisReactPageImpl() {
+// A state pasted from another project, waiting for that project's page.
+//
+// Module scope, and not a ref, because the page it is waiting for is not this
+// page: a state naming another prim sends the view to that project, and a
+// change of project builds the page again from nothing -- which is the whole
+// of the rule and is what the `key` at the foot of this file does. This is the
+// one thing that crosses that boundary, and it crosses because the reader
+// asked for it: they pressed PASTE on a state naming another prim, and the
+// answer to that press cannot die with the page it was pressed on.
+//
+// The text is carried with it so the box on the other side can be filled with
+// what was pasted: an answer has to be readable beside what caused it.
+//
+// Read once and cleared, so a change of project that nobody asked a question
+// with -- or a reload -- starts with nothing pending.
+let pendingRestore: {state: PrimViewState; text: string} | null = null;
+
+function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
   useColorScheme();
   const chrome = usePrimChrome();
   const navigate = useNavigate();
-  const {proj_id} = useParams<{ proj_id: string }>();
   const toolbar_height = 80;
-
-  // KNOWN HAZARD: this returns before the thirty-odd hooks below it, which
-  // breaks the rule that every render calls the same hooks in the same order.
-  // It does not fire today -- the only route that renders this page is
-  // `/project/:proj_id/prim/react/vis`, which cannot match without a
-  // `proj_id` -- but a render where it did would be followed by one where it
-  // did not, and react would throw on the count. That throw now reaches the
-  // error boundary rather than blanking the page, which is the same failure a
-  // change of project used to cause; see the commit that added it.
-  //
-  // The fix is to lift the guard into the wrapper below, where it can decide
-  // between `NotFound` and the implementation before either mounts.
-  if (!proj_id) {
-    return <NotFound/>;
-  }
 
   // -- Context from ProjectProvider --
   const {fetchProjects} = useProject();
@@ -330,15 +410,32 @@ function ProjectPrimVisReactPageImpl() {
   const [loading, setLoading] = useState<boolean>(false);
 
   // -- View state --
-  // The supercell drawn, as CASM names one: an integer transformation matrix
-  // `T` with the superlattice `S = P T`. A plain block of cells is its
-  // diagonal, `diag(a, b, c)`; everything off the diagonal is a supercell that
-  // no count of cells along the lattice vectors could describe.
-  const [transformation, setTransformation] = useState<TransformationMatrix>(
+  // The three lattices the drawing is built from are carried as two integer
+  // matrices, and the third follows from them. See `supercellMatrices.ts`.
+  //
+  // The unit cell -- `P->U`, the cell the drawing is read and outlined in.
+  // Which kind was asked for is held apart from the matrix, because an
+  // operation turns the matrix without changing what kind of cell it is: the
+  // image of a primitive cell is a primitive cell, written in turned
+  // coordinates.
+  // `unitMode` is how much of the matrix the boxes offer, as it is for the
+  // supercell below: a cell of the reader's own is typed under the same
+  // constraints, and a unit cell is a supercell of the prim like any other.
+  const [unitCellType, setUnitCellType] = useState<UnitCellType>("primitive");
+  const [unitMode, setUnitMode] = useState<SuperMode>("scale");
+  const [primToUnit, setPrimToUnit] = useState<TransformationMatrix>(
     IDENTITY_TRANSFORMATION,
   );
-  // Multiplies the whole matrix, as the Bokeh view's "Mult." does.
-  const [mult, setMult] = useState<number>(1);
+
+  // The supercell. `superMatrix` is whichever of `U->S` and `P->S` the SET
+  // toggle is on -- the one being typed into -- and the other is worked out
+  // from it and the unit cell. `superMode` is how much of it the boxes offer:
+  // one repeat count, a diagonal, or every entry.
+  const [superEdit, setSuperEdit] = useState<SuperEdit>("unit_to_super");
+  const [superMode, setSuperMode] = useState<SuperMode>("scale");
+  const [superMatrix, setSuperMatrix] = useState<TransformationMatrix>(
+    IDENTITY_TRANSFORMATION,
+  );
 
   // Which unit cells the supercell holds, from the server.
   const [supercell, setSupercell] = useState<SupercellData | null>(null);
@@ -351,9 +448,14 @@ function ProjectPrimVisReactPageImpl() {
   // the unit cell and the supercell -- and the pair is replaced rather than
   // added to, so nothing accumulates over a session.
   const [primSymmetry, setPrimSymmetry] = useState<PrimSymmetryData | null>(null);
-  const [cellSymmetry, setCellSymmetry] = useState<Record<string, CellSymmetryData>>(
-    {},
-  );
+
+  // The conventional cell of the prim lattice, as the matrix `C = P T`, or null
+  // for a lattice that is not centred -- whose conventional cell is the prim
+  // cell, and where the choice would do nothing. It arrives with the prim's
+  // symmetry, one request per project.
+  const conventionalCell =
+    primSymmetry?.conventional?.transformation_matrix_to_conventional ?? null;
+  const [namedCells, setNamedCells] = useState<NamedCells | null>(null);
 
   // The block the atoms are carried from, frozen at the first operation
   // applied since the last time the structure was put back. Null while nothing
@@ -550,44 +652,21 @@ function ProjectPrimVisReactPageImpl() {
     fetchData();
   }, []);
 
-  // Follow the route: the page component is reused when only `proj_id`
-  // changes, so the select would otherwise keep showing the project it was
-  // first mounted with.
-  useEffect(() => {
-    setSelectedProject(proj_id);
-  }, [proj_id]);
-
-  // Fetch the prim geometry
+  // Fetch the prim geometry.
+  //
+  // Nothing is dropped first, and nothing needs to be: this page belongs to
+  // one project for as long as it is mounted -- see the `key` on it at the
+  // foot of this file -- so there is no previous prim's answers to clear, and
+  // no moment at which they could be read against this prim's basis.
   useEffect(() => {
     let isActive = true;
     const run = async () => {
       setLoading(true);
       setError("");
-      // Drop everything the *previous* prim's answers built, before the new
-      // prim's arrives rather than after. These are all described against a
-      // basis: the supercell's site translations are cell-major and
-      // basis-minor, and its images name a sublattice each. Left standing,
-      // they are read against whichever basis is in `geometry` at the time --
-      // and a prim with fewer sites than the last one has no sublattice for
-      // an image of it to be of, which is a crash and not a wrong picture.
-      //
-      // Cleared here and not in the success branch so that the pair is never
-      // mismatched in either order, whichever response arrives first.
-      setSupercell(null);
-      setEquivalents(null);
-      setFrozenBase(null);
-      setPrimSymmetry(null);
-      setCellSymmetry({});
       try {
         const data = await fetchPrimGeometry(proj_id);
         if (isActive) {
           setGeometry(data);
-          // The attribute values change with the prim, so start over rather
-          // than keeping a value the new prim may not have.
-          setHighlightKey(NO_HIGHLIGHT);
-          setHighlightValue("");
-          setCarried({settled: AT_HOME, requested: AT_HOME});
-          setFrozenBase(null);
         }
       } catch (e: any) {
         if (isActive) {
@@ -651,9 +730,6 @@ function ProjectPrimVisReactPageImpl() {
     setHighlightValue(defaultAttributeValue(geometry.sites, attribute));
   };
 
-  const asCount = (value: number): number | null =>
-    Number.isFinite(value) ? Math.max(Math.round(value), MIN_REPEAT) : null;
-
   // The running translation is an account of what the applied operations have
   // done to *these* atoms, so anything that draws a different set of them ends
   // it: a supercell typed by hand, a jump to another equivalent, a new
@@ -703,15 +779,6 @@ function ProjectPrimVisReactPageImpl() {
     forgetTranslation();
   };
 
-  const editTransformation = (
-    edit: (next: TransformationMatrix) => void,
-  ): void => {
-    const next = transformation.map((row) => [...row]) as TransformationMatrix;
-    edit(next);
-    setTransformation(next);
-    forgetTranslation();
-  };
-
   // -- The settings as text --
   //
   // Everything the rail is set to, and where the camera is looking, as one
@@ -730,9 +797,14 @@ function ProjectPrimVisReactPageImpl() {
       unhighlighted_scale: unhighlightedScale,
       outline_width: outlineWidth,
     },
+    // The two matrices that are set, and nothing about how they were being
+    // typed. Which box the SET toggle was on and how much of it the mode
+    // offered are not part of the picture, and a mode read back from text
+    // could contradict the matrix under it; both are worked out afresh from
+    // the matrices when a state is put on, as they are when the page opens.
     supercell: {
-      transformation: transformation.map((row) => [...row]),
-      mult,
+      prim_to_unit: primToUnit.map((row) => [...row]),
+      prim_to_super: primToSuper.map((row) => [...row]),
     },
     symmetry: {
       operation: operationIndex,
@@ -836,19 +908,32 @@ function ProjectPrimVisReactPageImpl() {
     if (state.markers?.outline_width !== undefined) {
       setOutlineWidth(state.markers.outline_width);
     }
-    if (state.supercell?.transformation !== undefined) {
+    if (state.supercell !== undefined) {
       // Through the same door typing a matrix goes through: a different
       // supercell is a different block, and what has been carried belongs to
       // the one being left.
-      setTransformation(
-        state.supercell.transformation.map((row) => [...row]) as
-          TransformationMatrix,
-      );
-      forgetTranslation();
-    }
-    if (state.supercell?.mult !== undefined) {
-      setMult(state.supercell.mult);
-      forgetTranslation();
+      //
+      // A state written before `U->S` was a matrix carries `transformation`
+      // and a scalar `mult` instead, which name the same two cells: the unit
+      // cell, and that cell repeated along each of its own vectors.
+      const primToUnitRead =
+        state.supercell.prim_to_unit ?? state.supercell.transformation;
+      const primToSuperRead =
+        state.supercell.prim_to_super ??
+        (primToUnitRead === undefined || state.supercell.mult === undefined
+          ? undefined
+          : primToUnitRead.map((row) =>
+              row.map((x) => x * state.supercell!.mult!),
+            ));
+      if (primToUnitRead !== undefined || primToSuperRead !== undefined) {
+        restoreMatrices(
+          primToUnitRead === undefined
+            ? IDENTITY_TRANSFORMATION
+            : asMatrix(primToUnitRead),
+          primToSuperRead === undefined ? undefined : asMatrix(primToSuperRead),
+        );
+        forgetTranslation();
+      }
     }
     if (state.symmetry?.operation !== undefined) {
       setOperationIndex(state.symmetry.operation);
@@ -953,12 +1038,6 @@ function ProjectPrimVisReactPageImpl() {
 
   };
 
-  // A state pasted from another project waits here for that project's prim to
-  // arrive. Held in a ref because nothing renders from it: it is read once, by
-  // the effect below, and it must not be applied before the fetch that starts
-  // the view over for a new prim has had its say.
-  const pendingStateRef = useRef<PrimViewState | null>(null);
-
   const restoreState = () => {
     // Whatever comes of this is written into the strip, so the strip opens
     // first. An empty box is the ordinary first press -- there has to be
@@ -968,7 +1047,7 @@ function ProjectPrimVisReactPageImpl() {
     setStateOpen(true);
     if (stateText.trim() === "") {
       setStateProblems([]);
-      setStateNote("Paste a state above, then Restore.");
+      setStateNote("Paste a state above, then press PASTE again.");
       return;
     }
 
@@ -997,7 +1076,7 @@ function ProjectPrimVisReactPageImpl() {
         setStateNote("");
         return;
       }
-      pendingStateRef.current = state;
+      pendingRestore = {state, text: stateText};
       setSelectedProject(state.project);
       navigate(`/project/${state.project}/prim/react/vis`);
       setStateNote(`Opening ${state.project}...`);
@@ -1008,19 +1087,28 @@ function ProjectPrimVisReactPageImpl() {
     setStateNote("Restored.");
   };
 
+  // The other half of a restore that changed project. This page is a fresh
+  // one, so it opens the strip and fills it in as well as applying the state:
+  // what was pressed happened on the page before this, and nothing of it would
+  // otherwise be on screen to answer.
   useEffect(() => {
-    const pending = pendingStateRef.current;
+    const pending = pendingRestore;
     if (pending === null) {
       return;
     }
-    if (geometry !== null && geometry.proj_id === pending.project) {
-      pendingStateRef.current = null;
-      applyState(pending);
-      setStateNote(`Restored, in ${pending.project}.`);
+    if (geometry !== null && geometry.proj_id === pending.state.project) {
+      pendingRestore = null;
+      applyState(pending.state);
+      setStateOpen(true);
+      setStateText(pending.text);
+      setStateProblems([]);
+      setStateNote(`Restored, in ${pending.state.project}.`);
     } else if (error !== "") {
-      pendingStateRef.current = null;
+      pendingRestore = null;
+      setStateOpen(true);
+      setStateText(pending.text);
       setStateProblems([
-        `project: ${pending.project} could not be opened: ${error}`,
+        `project: ${pending.state.project} could not be opened: ${error}`,
       ]);
       setStateNote("");
     }
@@ -1041,12 +1129,9 @@ function ProjectPrimVisReactPageImpl() {
     // stepping forward lands on the first.
     const from = equivalents.index < 0 ? -1 : equivalents.index;
     const next = (((from + by) % matrices.length) + matrices.length) % matrices.length;
-    const T = matrices[next];
-    setTransformation([
-      [T[0][0], T[0][1], T[0][2]],
-      [T[1][0], T[1][1], T[1][2]],
-      [T[2][0], T[2][1], T[2][2]],
-    ]);
+    // The unit cell stays where it is: stepping is a different supercell of the
+    // same crystal, and nothing has been carried anywhere.
+    drawSupercell(asMatrix(matrices[next]));
     forgetTranslation();
   };
 
@@ -1209,7 +1294,7 @@ function ProjectPrimVisReactPageImpl() {
     // and the angle is read off `matrix`.
     const path = makeSiteMotion(matrix, translation, applied.axis);
     if (path === null) {
-      setTransformation(next);
+      turnMatrices(siteRep.matrix_frac, next);
       return;
     }
     pendingRef.current = {
@@ -1228,6 +1313,30 @@ function ProjectPrimVisReactPageImpl() {
     // application starts and false again only when one has finished.
     applyInFlightRef.current = true;
     setMotion(path);
+  };
+
+  // What an applied operation does to the two matrices.
+  //
+  // Both turn, because the operation turns the crystal and the cells the
+  // drawing is read in go with it: `U' = R U` keeps the unit cell outline
+  // around the atoms it held, and `S' = R S` is the image supercell the answer
+  // already names. How many unit cells the supercell is does not move at all --
+  // `S' = R U M = U' M` -- so `U->S` is left alone, and with it the shape of
+  // the settings under the toggle.
+  //
+  // `matrix_frac` is the operation in the prim's own fractional coordinates,
+  // which is the same product the server takes to name the image supercell.
+  const turnMatrices = (
+    matrixFrac: number[][],
+    image: TransformationMatrix,
+  ) => {
+    const turned = turnedBy(matrixFrac, primToUnit);
+    setPrimToUnit(asMatrix(turned));
+    setUnitMode((mode) => widenedTo(mode, turned));
+    if (superEdit === "prim_to_super") {
+      setSuperMatrix(image);
+      setSuperMode((mode) => widenedTo(mode, image));
+    }
   };
 
   // The atoms have arrived. Drawing the supercell they landed on is a request,
@@ -1249,7 +1358,7 @@ function ProjectPrimVisReactPageImpl() {
       // operations that belong to those cells.
       supercellDelayRef.current = 0;
       equivalentsDelayRef.current = 0;
-      setTransformation(pending.transformation);
+      turnMatrices(pending.siteRep.matrix_frac, pending.transformation);
       // What is in effect stays in effect until the supercell it belongs to is
       // replaced; its image waits alongside it. Both the centering and the
       // travelling are turned by the operation, because the operation turned
@@ -1288,18 +1397,17 @@ function ProjectPrimVisReactPageImpl() {
   // it is a request rather than a calculation here. Building a supercell to
   // answer is more work than drawing one, which is why this is asked only when
   // the button is pressed rather than kept up to date as the matrix is typed.
+  //
+  // Asked about `P->S`, because that is the matrix CASM defines a canonical
+  // form for, and answered into whichever box is being set: `drawSupercell`
+  // rewrites `U->S` so the pair still agrees with the unit cell.
   const makeCanonical = () => {
     if (!proj_id) {
       return;
     }
-    fetchCanonicalSupercell(proj_id, transformation)
+    fetchCanonicalSupercell(proj_id, primToSuper)
       .then((data) => {
-        const T = data.canonical_transformation_matrix_to_super;
-        setTransformation([
-          [T[0][0], T[0][1], T[0][2]],
-          [T[1][0], T[1][1], T[1][2]],
-          [T[2][0], T[2][1], T[2][2]],
-        ]);
+        drawSupercell(asMatrix(data.canonical_transformation_matrix_to_super));
         forgetTranslation();
         setSupercellError("");
       })
@@ -1308,35 +1416,235 @@ function ProjectPrimVisReactPageImpl() {
       });
   };
 
-  // Negate every entry, which negates all three unit cell vectors and so
-  // flips the sign of the determinant -- what `xtal::Lattice::make_right_handed`
-  // does to a left-handed lattice. The cell is the reflection of the one it
-  // replaces, holding the same number of primitive cells.
-  const makeRightHanded = () => {
-    editTransformation((next) => {
-      for (const row of [0, 1, 2]) {
-        for (const column of [0, 1, 2]) {
-          next[row][column] = -next[row][column];
-        }
-      }
-    });
+  // The same, for a unit cell of the reader's own. The unit cell is a supercell
+  // of the prim like any other, so it has a canonical form on the same terms;
+  // what multiplies it is left alone, and the supercell follows.
+  const makeUnitCellCanonical = () => {
+    if (!proj_id) {
+      return;
+    }
+    fetchCanonicalSupercell(proj_id, primToUnit)
+      .then((data) => {
+        const T = data.canonical_transformation_matrix_to_super;
+        setPrimToUnit(asMatrix(T));
+        setUnitMode((mode) => widenedTo(mode, T));
+        forgetTranslation();
+        setSupercellError("");
+      })
+      .catch((e) => {
+        setSupercellError(e?.response?.data?.detail ?? String(e));
+      });
   };
 
-  const setEntry = (row: number, column: number, value: number) => {
-    if (Number.isFinite(value)) {
-      editTransformation((next) => {
-        next[row][column] = Math.round(value);
-      });
+  // Negate every entry of the matrix being set, which negates all three
+  // supercell vectors and so flips the sign of its determinant -- what
+  // `xtal::Lattice::make_right_handed` does to a left-handed lattice. The cell
+  // is the reflection of the one it replaces, holding the same number of prim
+  // cells.
+  //
+  // Either box does it: `P->S` is `P->U` times `U->S`, so negating whichever of
+  // the two is being typed negates the product.
+  const makeRightHanded = () => {
+    setSuperMatrix(
+      superMatrix.map((row) => row.map((x) => -x)) as TransformationMatrix,
+    );
+    forgetTranslation();
+  };
+
+  // -- Setting the three matrices --
+
+  const setUnitCellEntry = (row: number, column: number, value: number) => {
+    if (!Number.isFinite(value)) {
+      return;
+    }
+    setPrimToUnit(
+      withEntry(unitMode, primToUnit, row, column, Math.round(value)) as
+        TransformationMatrix,
+    );
+    forgetTranslation();
+  };
+
+  const setSuperEntry = (row: number, column: number, value: number) => {
+    if (!Number.isFinite(value)) {
+      return;
+    }
+    setSuperMatrix(
+      withEntry(superMode, superMatrix, row, column, Math.round(value)) as
+        TransformationMatrix,
+    );
+    forgetTranslation();
+  };
+
+  // Which cell the drawing is read in. `General` is the matrix as it stands,
+  // handed over to be typed on; the other two are matrices the page has.
+  const chooseUnitCellType = (type: UnitCellType) => {
+    setUnitCellType(type);
+    if (type === "primitive") {
+      setPrimToUnit(IDENTITY_TRANSFORMATION);
+      forgetTranslation();
+    } else if (type === "conventional" && conventionalCell !== null) {
+      setPrimToUnit(asMatrix(conventionalCell));
+      setUnitMode((mode) => widenedTo(mode, conventionalCell));
+      forgetTranslation();
     }
   };
 
-  // What is actually drawn: the transformation, multiplied.
-  const drawnTransformation = useMemo(
+  // The unit cell's own mode, on the same terms as the supercell's below.
+  //
+  // It only ever widens on its own: a matrix the page decided -- the
+  // conventional cell, a canonical form, the image an operation lands on -- has
+  // to be writable by the mode it is met in, or the boxes would show entries
+  // the mode says are zero. Narrowing is a press, and takes the matrix with it.
+  const chooseUnitMode = (mode: SuperMode) => {
+    setUnitMode(mode);
+    const next = narrowedTo(mode, primToUnit) as TransformationMatrix;
+    if (!equalMatrix(next, primToUnit)) {
+      setPrimToUnit(next);
+      forgetTranslation();
+    }
+  };
+
+  const liveUnitEntry = (row: number, column: number): boolean =>
+    unitMode === "full" || row === column;
+
+  // How much of the matrix the boxes offer. Narrowing takes the entries the
+  // narrower mode cannot write with it, on the press: a zero on screen that the
+  // drawing is not using would be the settings saying something untrue.
+  const chooseSuperMode = (mode: SuperMode) => {
+    setSuperMode(mode);
+    const next = narrowedTo(mode, superMatrix) as TransformationMatrix;
+    if (!equalMatrix(next, superMatrix)) {
+      setSuperMatrix(next);
+      forgetTranslation();
+    }
+  };
+
+  // Which of the two supercell matrices is typed into. What is drawn carries
+  // over: the toggle says which box is live, not which supercell is on screen.
+  //
+  // The one exception is a `U->S` that is no whole number of unit cells, which
+  // only `P->S` can hold. Taking the toggle off it rounds, and rounding is a
+  // different supercell, so the atoms are put back with it.
+  const chooseSuperEdit = (edit: SuperEdit) => {
+    if (edit === superEdit) {
+      return;
+    }
+    const next = (
+      edit === "prim_to_super" ? primToSuper : roundMatrix(unitToSuper)
+    ) as TransformationMatrix;
+    setSuperEdit(edit);
+    setSuperMatrix(next);
+    setSuperMode(widenedTo(superMode, next));
+    if (edit === "unit_to_super" && !isIntegerMatrix(unitToSuper)) {
+      forgetTranslation();
+    }
+  };
+
+  // Put both matrices on at once, from a state that was pasted.
+  //
+  // Which box is being set and how much of it is offered are worked out from
+  // the matrices rather than read: the toggle goes to `U->S` when the supercell
+  // is a whole number of unit cells -- the ordinary case, and the one a fresh
+  // page opens on -- and to `P->S` when it is not, since only `P->S` can hold
+  // such a supercell. The mode is the narrowest one that writes what it holds.
+  //
+  // The unit cell type follows the matrix for the same reason. A matrix that
+  // is the identity is the prim's own cell however it was arrived at, and one
+  // that is the conventional cell is that; anything else is the reader's own.
+  //
+  // A conventional cell pasted before the prim's symmetry has named one is met
+  // as the reader's own, and stays that way. It costs a box that is typed into
+  // rather than held, and nothing else: the matrix is what the state said, and
+  // "a matrix of the reader's own" is a true description of one that arrived
+  // in pasted text. The alternative -- settling the type when the answer lands
+  // -- would take the boxes away from anyone who had typed that same matrix by
+  // hand in the meantime.
+  const restoreMatrices = (
+    unitMatrix: TransformationMatrix,
+    superMatrixRead: TransformationMatrix | undefined,
+  ) => {
+    const drawn = superMatrixRead ?? primToSuperOf(unitMatrix, superMatrix);
+    const inUnits = unitToSuperOf(unitMatrix, drawn);
+    const held = (
+      inUnits !== null && isIntegerMatrix(inUnits)
+        ? roundMatrix(inUnits)
+        : drawn
+    ) as TransformationMatrix;
+    setPrimToUnit(unitMatrix);
+    setUnitMode(modeOf(unitMatrix));
+    setUnitCellType(unitCellTypeOf(unitMatrix, conventionalCell));
+    setSuperEdit(
+      inUnits !== null && isIntegerMatrix(inUnits)
+        ? "unit_to_super"
+        : "prim_to_super",
+    );
+    setSuperMatrix(held);
+    setSuperMode(modeOf(held));
+  };
+
+  // Which entries of the matrix being set are typed into.
+  //
+  // The diagonal in both of the narrower modes -- "x n" writes all three from
+  // whichever is typed, which `withEntry` does, and both leave the
+  // off-diagonals at zero, which `narrowedTo` did on the press that chose the
+  // mode. What a mode does not offer is read rather than greyed out; see
+  // `MatrixField`.
+  const liveSuperEntry = (row: number, column: number): boolean =>
+    superMode === "full" || row === column;
+
+  // Draw a supercell the page was handed rather than typed: a step to an
+  // equivalent, a canonical form, the image an operation lands on.
+  //
+  // It lands in whichever box is being set, so that the toggle still says where
+  // the supercell can be edited. A supercell that is no whole number of unit
+  // cells can be held only by `P->S`, and moves the toggle there rather than
+  // rounding itself into a cell nobody asked for.
+  const drawSupercell = (next: TransformationMatrix) => {
+    const inUnits = unitToSuperOf(primToUnit, next);
+    if (superEdit === "unit_to_super" && inUnits !== null && isIntegerMatrix(inUnits)) {
+      const asUnits = roundMatrix(inUnits) as TransformationMatrix;
+      setSuperMatrix(asUnits);
+      setSuperMode(widenedTo(superMode, asUnits));
+      return;
+    }
+    setSuperEdit("prim_to_super");
+    setSuperMatrix(next);
+    setSuperMode(widenedTo(superMode, next));
+  };
+
+  // The two matrices that are not set, worked out from the two that are.
+  //
+  // `P->S` is what is drawn and the only one the server is asked about, and it
+  // is exact whichever matrix was typed: it is either typed itself or a product
+  // of two integer matrices. `U->S` is the one that can come out a fraction --
+  // a supercell typed straight into `P->S` need be no whole number of the unit
+  // cells it is being read in -- and it is only ever read, never asked about.
+  const primToSuper = useMemo(
     () =>
-      transformation.map((row) => row.map((x) => x * mult)) as TransformationMatrix,
-    [transformation, mult],
+      (superEdit === "prim_to_super"
+        ? superMatrix
+        : primToSuperOf(primToUnit, superMatrix)) as TransformationMatrix,
+    [superEdit, superMatrix, primToUnit],
   );
-  const determinant = transformationDeterminant(transformation);
+  const unitToSuper = useMemo(
+    () =>
+      superEdit === "unit_to_super"
+        ? (superMatrix as number[][])
+        : (unitToSuperOf(primToUnit, superMatrix) ?? NO_CELL),
+    [superEdit, superMatrix, primToUnit],
+  );
+  const unitVolume = transformationDeterminant(primToUnit);
+  const superVolume = transformationDeterminant(primToSuper);
+
+  // Whether the supercell is a whole number of unit cells, which is what makes
+  // the unit cell a frame the drawing can be outlined in at all.
+  //
+  // A `U->S` of fractions says the supercell is not built of these cells --
+  // half of one along a vector is not a cell the drawing is made of -- and an
+  // outline of them would be a grid laid over the atoms rather than the cells
+  // they fill. Better to say there is nothing there to draw: the choice is
+  // disabled below, and a view already set to it is moved on.
+  const unitCellsTile = isIntegerMatrix(unitToSuper);
 
   // Whether what is drawn is the supercell now asked for, rather than the one
   // before it: the response echoes back the matrix it answers, so this is what
@@ -1346,10 +1654,8 @@ function ProjectPrimVisReactPageImpl() {
       return false;
     }
     const T = supercell.transformation_matrix_to_super;
-    return drawnTransformation.every((row, i) =>
-      row.every((x, j) => x === T[i][j]),
-    );
-  }, [supercell, drawnTransformation]);
+    return primToSuper.every((row, i) => row.every((x, j) => x === T[i][j]));
+  }, [supercell, primToSuper]);
 
   // Whether the operations on offer describe the supercell now named.
   //
@@ -1365,8 +1671,8 @@ function ProjectPrimVisReactPageImpl() {
       return false;
     }
     const T = equivalents.transformation_matrix_to_super;
-    return transformation.every((row, i) => row.every((x, j) => x === T[i][j]));
-  }, [equivalents, transformation]);
+    return primToSuper.every((row, i) => row.every((x, j) => x === T[i][j]));
+  }, [equivalents, primToSuper]);
 
   // Whether an operation can be applied now: one at a time, and not until the
   // last is on screen whole.
@@ -1509,21 +1815,22 @@ function ProjectPrimVisReactPageImpl() {
   // server, not just a different way of drawing the same answer.
   const sitePlacement = SITE_PLACEMENT_FOR_CELL_LINES[cellLines];
 
-  // The unit cell the matrix names, which is the supercell divided back down
-  // by the multiplier: the supercell is `T * mult`, so its vectors are `mult`
-  // times the unit cell's, and no second request is needed to find them.
+  // The unit cell the drawing is read and outlined in, built here rather than
+  // divided out of the supercell the server sent.
   //
   // In the naming the readout uses -- see `placeOf` in `PrimStructureView` --
-  // this is U = P T, for P the prim's own vectors and T the matrix in the
-  // boxes, and what the server sent is S = U m. T is the matrix as it stands
-  // now, which an applied operation replaces with the image supercell's, so U
-  // and S turn with the crystal where P does not.
+  // this is U = P T, for P the prim's own vectors and T the prim -> unit
+  // matrix. Built from the two it is exact whatever `U->S` is, including a
+  // `U->S` that is no whole number of cells, and it needs no answer to have
+  // come back; dividing the supercell by a scalar was only ever exact because
+  // the multiplier was one.
+  //
+  // T is the matrix as it stands now, which an applied operation turns along
+  // with the crystal, so U turns where P does not.
   const unitCellVectors = useMemo(
     () =>
-      supercell
-        ? supercell.superlattice_vectors.map((v) => v.map((x) => x / mult))
-        : undefined,
-    [supercell, mult],
+      geometry ? cellVectorsOf(geometry.lattice_vectors, primToUnit) : undefined,
+    [geometry, primToUnit],
   );
 
   // What the prim's symmetry is called. One request per project: none of it
@@ -1554,38 +1861,38 @@ function ProjectPrimVisReactPageImpl() {
 
   // What the two drawn cells' factor groups are called.
   //
-  // Debounced with the rest: a matrix being typed in passes through cells
-  // nobody asked to see. The two are asked for together and land together, so
-  // the UNIT and SUPER rows never disagree about which matrices they describe,
-  // and one request serves both when the cells are the same -- which they are
-  // whenever `Mult.` is 1.
+  // Debounced: a matrix being typed in passes through cells nobody asked to
+  // see, and a spinner held down passes through one per press. The two cells
+  // are asked for together and land together, so the UNIT and SUPER rows never
+  // disagree about which matrices they describe, and one request serves both
+  // when the cells are the same -- which they are whenever `U->S` is 1.
+  //
+  // A failure clears what was named rather than leaving it: it is what tells
+  // the rows to fall back to counting, and a server without the route fails
+  // every time.
   useEffect(() => {
-    if (!proj_id || transformationDeterminant(transformation) === 0) {
+    if (!proj_id || unitVolume === 0) {
       return;
     }
     const cells: TransformationMatrix[] =
-      transformationParam(transformation) === transformationParam(drawnTransformation)
-        ? [transformation]
-        : [transformation, drawnTransformation];
+      transformationParam(primToUnit) === transformationParam(primToSuper)
+        ? [primToUnit]
+        : [primToUnit, primToSuper];
 
     let cancelled = false;
     const timer = setTimeout(() => {
       Promise.all(cells.map((T) => fetchSupercellSymmetry(proj_id, T)))
         .then((answers) => {
           if (!cancelled) {
-            setCellSymmetry(
-              Object.fromEntries(
-                answers.map((answer, index) => [
-                  transformationParam(cells[index]),
-                  answer.symmetry,
-                ]),
-              ),
-            );
+            setNamedCells({
+              unit: answers[0].symmetry,
+              super: answers[answers.length - 1].symmetry,
+            });
           }
         })
         .catch(() => {
           if (!cancelled) {
-            setCellSymmetry({});
+            setNamedCells(null);
           }
         });
     }, SUPERCELL_DEBOUNCE_MS);
@@ -1594,13 +1901,17 @@ function ProjectPrimVisReactPageImpl() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [proj_id, transformation, drawnTransformation]);
+  }, [proj_id, primToUnit, primToSuper, unitVolume]);
 
-  // The equivalents of the unit cell itself, not of the block that `Mult.`
-  // makes of it: multiplying a cell does not change which orientations of it
-  // the prim's symmetry allows.
+  // The equivalents of the supercell drawn, which is what the tour steps
+  // through and what an operation carries onto its image.
+  //
+  // Of `P->S` and not of the unit cell: the two orbits correspond only while
+  // `U->S` is a multiple of the identity, and a supercell built by shearing
+  // `U->S` would otherwise be toured by the orientations of a cell nobody is
+  // looking at -- one, for the prim's own.
   useEffect(() => {
-    if (!proj_id || transformationDeterminant(transformation) === 0) {
+    if (!proj_id || superVolume === 0) {
       return;
     }
     const delay = equivalentsDelayRef.current;
@@ -1608,7 +1919,7 @@ function ProjectPrimVisReactPageImpl() {
 
     let cancelled = false;
     const timer = setTimeout(() => {
-      fetchEquivalentSupercells(proj_id, transformation)
+      fetchEquivalentSupercells(proj_id, primToSuper)
         .then((data) => {
           if (!cancelled) {
             setEquivalents(data);
@@ -1625,7 +1936,7 @@ function ProjectPrimVisReactPageImpl() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [proj_id, transformation]);
+  }, [proj_id, primToSuper, superVolume]);
 
   // The tour. Each step sets the matrix, which sends the fetches above after
   // it; the interval is long enough for those to land, and after one lap every
@@ -1708,7 +2019,7 @@ function ProjectPrimVisReactPageImpl() {
     if (!proj_id) {
       return;
     }
-    if (transformationDeterminant(drawnTransformation) === 0) {
+    if (superVolume === 0) {
       setSupercellError("A singular transformation matrix is not a supercell.");
       return;
     }
@@ -1720,7 +2031,7 @@ function ProjectPrimVisReactPageImpl() {
 
     let cancelled = false;
     const timer = setTimeout(() => {
-      fetchSupercell(proj_id, drawnTransformation, sitePlacement)
+      fetchSupercell(proj_id, primToSuper, sitePlacement)
         .then((data) => {
           if (!cancelled) {
             setSupercell(data);
@@ -1738,7 +2049,22 @@ function ProjectPrimVisReactPageImpl() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [proj_id, drawnTransformation, sitePlacement]);
+  }, [proj_id, primToSuper, sitePlacement, superVolume]);
+
+  // A supercell that stops being a whole number of unit cells takes the unit
+  // cell outline with it. Moved to the supercell rather than to nothing drawn,
+  // since the block itself is still a cell and is what the atoms fill; the
+  // choice comes back the moment the matrix does.
+  //
+  // Nothing is forgotten with it, unlike a change of cell lines made by hand.
+  // Both of these outline what the atoms fill, so both ask the server to bring
+  // the sites inside the supercell -- the same question, the same atoms -- and
+  // a state pasted with operations already applied would lose them.
+  useEffect(() => {
+    if (cellLines === "unit" && !unitCellsTile) {
+      setCellLines("supercell");
+    }
+  }, [cellLines, unitCellsTile]);
 
   // What the settings have to say about what is drawn, gathered in one place
   // and shown under the view rather than beside the control that raises it.
@@ -1753,9 +2079,9 @@ function ProjectPrimVisReactPageImpl() {
   if (supercellError !== "") {
     messages.push({text: supercellError, color: "error"});
   }
-  if (determinant < 0) {
+  if (superVolume < 0) {
     messages.push({
-      text: "A left-handed unit cell: the determinant is negative.",
+      text: "A left-handed supercell: the determinant is negative.",
       color: "warning.main",
     });
   }
@@ -1811,20 +2137,6 @@ function ProjectPrimVisReactPageImpl() {
     }
   }, [geometry, axesMode, unitCellVectors, supercell]);
 
-  // `Mult.` is a scalar today, so unit -> super is a multiple of the identity.
-  // The Summary block takes it as a matrix all the same: the redesigned
-  // Supercell settings are to set a full one, and the block's own rule -- a
-  // cell equal to the one before it is not written twice -- is about what the
-  // matrix is and not about how it was typed.
-  const unitToSuper = useMemo(
-    () => [
-      [mult, 0, 0],
-      [0, mult, 0],
-      [0, 0, mult],
-    ],
-    [mult],
-  );
-
   // How many operations each cell's factor group has, counted here rather than
   // asked for.
   //
@@ -1844,44 +2156,58 @@ function ProjectPrimVisReactPageImpl() {
         ? null
         : countedSymmetry(
             equivalents.operations.map((operation) => operation.site_rep.matrix_frac),
-            transformation,
+            primToUnit,
             unitToSuper,
           ),
-    [equivalents, transformation, unitToSuper],
+    [equivalents, primToUnit, unitToSuper],
   );
 
-  // The two sources put together: a group that has been named is named, and
-  // one that has not is counted.
+  // The two sources put together: what has been named, and what has been
+  // counted.
   //
-  // A named answer is used only for the matrix it answers -- `cellSymmetry` is
-  // keyed by that matrix -- so while a newly typed cell's answer is on its
-  // way, its row reads the count, which is current, rather than the symbol of
-  // the cell before it, which is not.
-  const symmetry = useMemo(() => {
-    const named = (T: TransformationMatrix) =>
-      asCellSymmetry(cellSymmetry[transformationParam(T)]);
-    return {
+  // A row that has ever been named keeps its reading until the next answer
+  // replaces it. It does not check whether the answer is still this matrix's,
+  // and that is the point: pressing a spinner steps the matrix once per press
+  // and starts the quarter-second wait over, and a row that dropped to its
+  // count in between would churn between two shapes of reading for as long as
+  // the pressing lasted. Held, it is a cell or two behind while a spinner is
+  // going and settles a quarter of a second after it stops.
+  //
+  // It is safe to hold because an answer is always followed by another: every
+  // change of either matrix sends a request, and a request that fails clears
+  // what was named. So the count is what a row says when nothing has named it
+  // -- a server without the route, or the moment before the first answer --
+  // and not something it passes through on the way.
+  //
+  // The check that this replaced was a flag set in an effect, which react runs
+  // *after* the browser has painted: the first frame of every press was drawn
+  // with the flag still down and the count in the row, which is the flicker
+  // this is written to prevent. Nothing here is state; it is all decided while
+  // the row is being rendered.
+  const symmetry = useMemo(
+    () => ({
       latticePointGroup: primSymmetry?.lattice_point_group ?? null,
       conventional:
         primSymmetry?.conventional == null
           ? null
           : {latticeVectors: primSymmetry.conventional.lattice_vectors},
       prim: asCellSymmetry(primSymmetry?.prim) ?? counted?.prim ?? null,
-      unit: named(transformation) ?? counted?.unit ?? null,
-      super: named(drawnTransformation) ?? counted?.super ?? null,
-    };
-  }, [primSymmetry, cellSymmetry, counted, transformation, drawnTransformation]);
+      unit: asCellSymmetry(namedCells?.unit) ?? counted?.unit ?? null,
+      super: asCellSymmetry(namedCells?.super) ?? counted?.super ?? null,
+    }),
+    [primSymmetry, namedCells, counted],
+  );
 
   // What the Summary block at the head of the rail reads.
   const summary = useMemo(
     () =>
       primSummary({
         latticeVectors: geometry?.lattice_vectors ?? null,
-        primToUnit: transformation,
+        primToUnit,
         unitToSuper,
         symmetry,
       }),
-    [geometry, transformation, unitToSuper, symmetry],
+    [geometry, primToUnit, unitToSuper, symmetry],
   );
 
   const rail = (
@@ -1984,77 +2310,147 @@ function ProjectPrimVisReactPageImpl() {
         highlighting={highlight !== null}
       />
 
-      {/* The supercell drawn: the transformation matrix `T`, multiplied.
+      {/* The supercell drawn, and the cell it is read in.
           The header carries no value, alone among the sections: every reading
-          it could take -- the shape of the cell, the volume, the matrix
-          itself -- is in the Summary block at the head of the rail, and a
+          it could take -- the shape of the cell, the volume, the matrices
+          themselves -- is in the Summary block at the head of the rail, and a
           reading written twice on one column is one to reconcile rather than
           to take in. */}
       <SettingsPanel title="Supercell">
-        <Box sx={{display: "flex", flexDirection: "column", gap: 1}}>
-          <Box sx={{display: "flex", justifyContent: "space-between"}}>
-            <Typography variant="caption" color="text.secondary">
-              Unit cell
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              {`Unit vol. = ${determinant}`}
-            </Typography>
-          </Box>
-
-          <Box sx={{display: "flex", gap: 1, alignItems: "center"}}>
-            {/* Every entry of the matrix. A plain block of cells is the
-                diagonal; everything else is a cell that no count of cells
-                along the primitive vectors could describe. */}
-            <Box
-              sx={{
-                display: "grid",
-                gridTemplateColumns: `repeat(3, ${ENTRY_WIDTH}px)`,
-                gap: 0.75,
-              }}
+        <Box sx={{display: "flex", flexDirection: "column", gap: 2}}>
+          {/* Which cell the drawing is read and outlined in. This is what
+              resetting the matrix by hand used to be: the prim's own cell is
+              the identity, and General hands the matrix over to be typed on.
+              Conventional is offered only where there is a conventional cell
+              to tell from the prim's -- a centred lattice -- since anywhere
+              else the choice would do nothing. */}
+          <FormControl sx={{width: SELECT_WIDTH}} size="small">
+            <InputLabel id="prim-unit-cell-label">Unit cell</InputLabel>
+            <Select
+              labelId="prim-unit-cell-label"
+              label="Unit cell"
+              value={unitCellType}
+              onChange={(event: SelectChangeEvent<string>) =>
+                chooseUnitCellType(event.target.value as UnitCellType)
+              }
             >
-              {[0, 1, 2].map((row) =>
-                [0, 1, 2].map((column) => (
-                  <TextField
-                    key={`${row}${column}`}
-                    type="number"
-                    size="small"
-                    value={transformation[row][column]}
-                    onChange={(event) =>
-                      setEntry(row, column, Number(event.target.value))
-                    }
-                    inputProps={{
-                      step: 1,
-                      "aria-label": `T ${row + 1} ${column + 1}`,
-                    }}
-                  />
-                )),
+              {(Object.keys(UNIT_CELL_TYPE_LABELS) as UnitCellType[]).map((key) => (
+                <MenuItem
+                  key={key}
+                  value={key}
+                  disabled={key === "conventional" && conventionalCell === null}
+                >
+                  {UNIT_CELL_TYPE_LABELS[key]}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          {/* Drawn for a cell that is not the prim's own, and typed into only
+              for one that is the reader's. Not drawn at all for Primitive:
+              nine boxes reading as the identity say nothing the select above
+              them has not said already.
+
+              A unit cell is a supercell of the prim like any other, so it is
+              typed under the same control the supercell is: how much of the
+              matrix is offered, and its own MAKE CANONICAL. The toggle is
+              drawn only where there is something to type. */}
+          {unitCellType !== "primitive" && (
+            <Box sx={{display: "flex", flexDirection: "column", gap: 1}}>
+              {unitCellType === "general" && (
+                <SegmentedCaps
+                  label="ENTRIES"
+                  caps={SUPER_MODE_CAPS}
+                  value={unitMode}
+                  onChoose={chooseUnitMode}
+                  said={{
+                    scale: "one repeat count",
+                    diag: "the diagonal",
+                    full: "every entry",
+                  }}
+                />
+              )}
+              <MatrixField
+                label="PRIM → UNIT"
+                said="prim to unit"
+                matrix={primToUnit}
+                live={unitCellType === "general" ? liveUnitEntry : undefined}
+                onEntry={setUnitCellEntry}
+                aside={volumeRatio(Math.abs(unitVolume), "prim", "unit")}
+              />
+              {unitCellType === "general" && (
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={makeUnitCellCanonical}
+                  sx={{alignSelf: "flex-start"}}
+                >
+                  Make canonical
+                </Button>
               )}
             </Box>
+          )}
 
-            {/* The supercell drawn is the unit cell this many times over along
-                each of its own vectors. */}
-            <Typography variant="body2" color="text.secondary">
-              ×
-            </Typography>
+          {/* The section sets two things -- which cell the drawing is read in,
+              and the supercell drawn in it -- and this is where one ends and
+              the other begins. A rule rather than a heading: the two halves
+              name themselves, in the select above and the matrix labels below,
+              and a section this tall wants somewhere for the eye to stop more
+              than it wants two more words. Drawn whatever the unit cell is, so
+              the half above it is a block of one row or of four and the half
+              below it never moves. */}
+          <Box sx={{borderTop: `1px solid ${chrome.railBorder}`}}/>
 
-            <TextField
-              label="Mult."
-              type="number"
-              size="small"
-              value={mult}
-              onChange={(event) => {
-                const count = asCount(Number(event.target.value));
-                if (count !== null) {
-                  setMult(count);
-                  forgetTranslation();
-                }
+          {/* Which of the two supercell matrices is being typed into, and how
+              much of it is offered. Both matrices are drawn below whichever is
+              chosen: the one being set and the one that follows from it. */}
+          <Box sx={{display: "flex", gap: 2, flexWrap: "wrap"}}>
+            <SegmentedCaps
+              label="SET"
+              caps={SUPER_EDIT_CAPS}
+              value={superEdit}
+              onChoose={chooseSuperEdit}
+              said={{
+                unit_to_super: "set unit to super",
+                prim_to_super: "set prim to super",
               }}
-              inputProps={{min: MIN_REPEAT, step: 1}}
-              sx={{width: ENTRY_WIDTH}}
+            />
+            <SegmentedCaps
+              label="ENTRIES"
+              caps={SUPER_MODE_CAPS}
+              value={superMode}
+              onChoose={chooseSuperMode}
+              said={{
+                scale: "one repeat count",
+                diag: "the diagonal",
+                full: "every entry",
+              }}
             />
           </Box>
 
-          {/* The same unit cell in each of the orientations the prim's
+          <MatrixField
+            label="UNIT → SUPER"
+            said="unit to super"
+            matrix={unitToSuper}
+            live={superEdit === "unit_to_super" ? liveSuperEntry : undefined}
+            onEntry={setSuperEntry}
+            aside={volumeRatio(
+              Math.abs(determinant(unitToSuper)),
+              "unit",
+              "super",
+            )}
+          />
+
+          <MatrixField
+            label="PRIM → SUPER"
+            said="prim to super"
+            matrix={primToSuper}
+            live={superEdit === "prim_to_super" ? liveSuperEntry : undefined}
+            onEntry={setSuperEntry}
+            aside={volumeRatio(Math.abs(superVolume), "prim", "super")}
+          />
+
+          {/* The same supercell in each of the orientations the prim's
               symmetry allows, to step through or watch. They are ordered by
               the cyclic subgroups relating them, so stepping turns the cell in
               place rather than jumping between unrelated orientations. */}
@@ -2091,16 +2487,18 @@ function ProjectPrimVisReactPageImpl() {
             </Box>
           )}
 
-          {/* Two one-press changes to the cell, drawn as the view's own Reset
-              buttons are, being the same kind of thing.
+          {/* Two one-press changes to the supercell, drawn as the view's own
+              Reset buttons are, being the same kind of thing. Both act on
+              `P->S`, which is the matrix CASM defines a canonical form for and
+              the cell whose handedness is the drawing's.
               "Make canonical" gives CASM's canonical form, which is
               right-handed, so it settles the handedness too; it is offered
               whatever the matrix is, since pressing it on a cell that is
               already canonical leaves it alone. Nothing is wrong with a
               left-handed cell and CASM takes one, so "Make right-handed" is
               live only when there is one to turn over -- disabled rather than
-              absent, so that editing the matrix does not move the controls
-              under it. */}
+              absent, so that editing a matrix does not move the controls under
+              it. */}
           <Box sx={{display: "flex", alignItems: "center", gap: 1.5}}>
             <Button variant="outlined" size="small" onClick={makeCanonical}>
               Make canonical
@@ -2109,7 +2507,7 @@ function ProjectPrimVisReactPageImpl() {
               variant="outlined"
               size="small"
               onClick={makeRightHanded}
-              disabled={determinant >= 0}
+              disabled={superVolume >= 0}
             >
               Make right-handed
             </Button>
@@ -2266,7 +2664,11 @@ function ProjectPrimVisReactPageImpl() {
               }}
             >
               {(Object.keys(CELL_LINES_LABELS) as PrimCellLines[]).map((key) => (
-                <MenuItem key={key} value={key}>
+                <MenuItem
+                  key={key}
+                  value={key}
+                  disabled={key === "unit" && !unitCellsTile}
+                >
                   {CELL_LINES_LABELS[key]}
                 </MenuItem>
               ))}
@@ -2633,31 +3035,67 @@ function ProjectPrimVisReactPageImpl() {
       }}
     >
       {PROJECTION_CAPS.map((cap, index) => (
-        <Box
-          key={cap.key}
-          component="button"
-          type="button"
-          aria-pressed={projection === cap.key}
-          onClick={() => setProjection(cap.key)}
-          sx={{
-            ...capSx,
-            border: "none",
-            borderRadius: 0,
-            borderLeft:
-              index === 0 ? "none" : `1px solid ${chrome.capBorder}`,
-            backgroundColor:
-              projection === cap.key ? chrome.segmentOn : "transparent",
-            color: projection === cap.key ? "primary.main" : chrome.capInk,
-            fontWeight: projection === cap.key ? TITLE_WEIGHT : 400,
-            "&:hover": {
+        <Tooltip key={cap.key} title={cap.hover} placement="bottom">
+          <Box
+            component="button"
+            type="button"
+            aria-pressed={projection === cap.key}
+            onClick={() => setProjection(cap.key)}
+            sx={{
+              ...capSx,
+              border: "none",
+              borderRadius: 0,
+              borderLeft:
+                index === 0 ? "none" : `1px solid ${chrome.capBorder}`,
               backgroundColor:
-                projection === cap.key ? chrome.segmentOn : chrome.capHover,
-            },
+                projection === cap.key ? chrome.segmentOn : "transparent",
+              color: projection === cap.key ? "primary.main" : chrome.capInk,
+              fontWeight: projection === cap.key ? TITLE_WEIGHT : 400,
+              "&:hover": {
+                backgroundColor:
+                  projection === cap.key ? chrome.segmentOn : chrome.capHover,
+              },
+            }}
+          >
+            {cap.label}
+          </Box>
+        </Tooltip>
+      ))}
+    </Box>
+  );
+
+  // A named cluster of presses in the bar.
+  //
+  // The label is the noun the caps under it used to carry one each: `RESET
+  // VIEW` and `COPY STATE` said their noun twice between them, and a cap has
+  // room for one word. So the noun goes up into an eyebrow -- the same one the
+  // prim's name wears at the other end of the bar -- and the caps keep the
+  // verb, which is what a reader looking for one of them is looking for.
+  //
+  // The rule runs from the label out to the width of what is under it, and
+  // that is the whole of the grouping: a box drawn around the presses would be
+  // a second outline around buttons that already have one, and this bar is
+  // read at a glance. What separates one group from the next is the gap, which
+  // is twice the gap inside either.
+  const capGroup = (label: string, presses: ReactNode) => (
+    <Box sx={{display: "flex", flexDirection: "column", gap: "6px"}}>
+      <Box sx={{display: "flex", alignItems: "center", gap: 0.75}}>
+        <Box
+          component="span"
+          sx={{
+            fontSize: EYEBROW_FONT_SIZE,
+            letterSpacing: EYEBROW_LETTER_SPACING,
+            lineHeight: 1,
+            color: chrome.value,
           }}
         >
-          {cap.label}
+          {label}
         </Box>
-      ))}
+        <Box
+          sx={{flexGrow: 1, height: "1px", backgroundColor: chrome.capBorder}}
+        />
+      </Box>
+      <Box sx={{display: "flex", gap: 1}}>{presses}</Box>
     </Box>
   );
 
@@ -2736,35 +3174,58 @@ function ProjectPrimVisReactPageImpl() {
       {/* Everything after this is right-aligned. */}
       <Box sx={{flexGrow: 1}}/>
 
-      <Box sx={{display: "flex", alignItems: "flex-end", gap: 1}}>
-        {projectionToggle}
-        {/* Bumping the token changes the view's fit key, which is what starts
-            the camera over rather than restoring it. */}
-        <Box
-          component="button"
-          type="button"
-          sx={capSx}
-          onClick={() => setViewReset((token) => token + 1)}
-        >
-          RESET VIEW
-        </Box>
-        <Box component="button" type="button" sx={capSx} onClick={copyState}>
-          COPY STATE
-        </Box>
-        <Box component="button" type="button" sx={capSx} onClick={restoreState}>
-          RESTORE
-        </Box>
+      <Box sx={{display: "flex", alignItems: "flex-end", gap: 2}}>
+        {capGroup(
+          "VIEW",
+          <>
+            {projectionToggle}
+            {/* Bumping the token changes the view's fit key, which is what
+                starts the camera over rather than restoring it. */}
+            <Tooltip title={RESET_HOVER} placement="bottom">
+              <Box
+                component="button"
+                type="button"
+                sx={capSx}
+                onClick={() => setViewReset((token) => token + 1)}
+              >
+                RESET
+              </Box>
+            </Tooltip>
+          </>,
+        )}
+        {capGroup(
+          "STATE",
+          <>
+            <Tooltip title={COPY_STATE_HOVER} placement="bottom">
+              <Box component="button" type="button" sx={capSx} onClick={copyState}>
+                COPY
+              </Box>
+            </Tooltip>
+            <Tooltip title={PASTE_STATE_HOVER} placement="bottom">
+              <Box
+                component="button"
+                type="button"
+                sx={capSx}
+                onClick={restoreState}
+              >
+                PASTE
+              </Box>
+            </Tooltip>
+          </>,
+        )}
       </Box>
     </Box>
   );
 
-  // The whole view as text: what COPY STATE writes and what RESTORE reads.
+  // The whole view as text: what COPY writes and what PASTE reads.
   //
-  // Not a rail section any more, and not the clipboard either. Restoring needs
-  // somewhere a state can be *pasted*, and reading the clipboard back is a
-  // permission the page is often not granted -- a RESTORE that could not read
-  // it would be a button that silently did nothing. So the box follows its two
-  // buttons and opens directly under them: it costs the view no height until
+  // Not a rail section any more, and not the clipboard either. Putting a state
+  // back needs somewhere it can be *pasted*, and reading the clipboard back is
+  // a permission the page is often not granted -- a PASTE that could not read
+  // it would be a button that silently did nothing, which is also why the cap
+  // opens the box rather than reaching for the clipboard itself. So the box
+  // follows its two buttons and opens directly under them: it costs no height
+  // until
   // one of them is pressed, and while it is open it is the width of the
   // drawing rather than the width of the rail, which is what a line of JSON
   // wants.
@@ -2815,7 +3276,7 @@ function ProjectPrimVisReactPageImpl() {
         rows={STATE_BOX_ROWS}
         value={stateText}
         onChange={(event) => setStateText(event.target.value)}
-        placeholder="Paste a state here, then Restore"
+        placeholder="Paste a state here, then press PASTE again"
         spellCheck={false}
         sx={{
           // Monospace and a step down, as the readouts are: this is a block
@@ -2885,7 +3346,6 @@ function ProjectPrimVisReactPageImpl() {
           ghosts={ghosts}
           superlatticeVectors={supercell?.superlattice_vectors}
           unitCellVectors={unitCellVectors}
-          unitCellRepeats={mult}
           unitLatticeVectors={unitLatticeVectors}
           cellLines={cellLines}
           masterGrid={masterGrid}
@@ -3002,9 +3462,33 @@ function ProjectPrimVisReactPageImpl() {
 }
 
 export default function ProjectPrimVisReactPage() {
+  const {proj_id} = useParams<{proj_id: string}>();
+  if (!proj_id) {
+    return <NotFound/>;
+  }
+
+  // Keyed by the project, which is the whole of the rule for changing one:
+  // **opening another prim leaves the page in the state a reload of it would.**
+  // React drops this subtree and builds it again when the key changes, so
+  // every setting, every answer from the server and every open section go back
+  // to what a fresh page has, without a list of them to keep up to date -- and
+  // it was such a list, quietly out of date, that once carried a supercell
+  // matrix onto a prim that had never been asked for one.
+  //
+  // It also settles an older hazard for good. The previous prim's answers are
+  // all described against a basis -- a supercell's site translations are
+  // cell-major and basis-minor, and its periodic images name a sublattice
+  // each -- and reading one against the next prim's basis threw inside a
+  // `useMemo` and took the page down with it. There is no longer a moment at
+  // which the two could meet: a prim's answers live and die with the page that
+  // asked for them.
+  //
+  // The provider stays outside the key: the list of projects is the same list
+  // whichever of them is open, and refetching it would be the one thing a
+  // reload does that nobody asked for.
   return (
     <ProjectProvider>
-      <ProjectPrimVisReactPageImpl/>
+      <ProjectPrimVisReactPageImpl key={proj_id} proj_id={proj_id}/>
     </ProjectProvider>
   );
 }

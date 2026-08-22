@@ -80,7 +80,7 @@ and never has to name a shape at all.*
 
 The exact matrix is never more than one click away, since opening the section shows it, and the drawing shows it too. What the closed header is for is the size of what is on screen, and the number of primitive cells is that size whether or not the matrix is diagonal.
 
-The same rule applies to `T_scel` once `Mult.` can be a diagonal or a full matrix: the header reads the product, not the two factors.
+The same rule applies to `prim → super`, which is now a matrix of its own and no longer a cell multiplied by a number: were the header ever to speak again, it would read the product and not the two factors.
 
 
 ## Decisions
@@ -210,6 +210,28 @@ reading it could carry — the shape of the cell, the volume, the matrix itself 
 and a reading written twice on one column is one to reconcile rather than to
 take in. It is the one section that always has a value and says none of it.
 
+**Opening another prim leaves the page as a reload of it would.** That is the
+whole of the rule for changing project, and it is the second one written: the
+first sorted the settings into those that belong to the crystal and those that
+belong to the view, kept the second sort, and was wrong in the way such lists
+are always wrong — it was already out of date when it was written, and a
+setting added later would not have been in it. This one needs no list. The page
+is keyed by the project, so react drops it and builds it again, and every
+setting, every answer from the server and every open section are at their
+defaults because they have never been anything else.
+
+What it costs is the sections a reader had open and the fold on the Summary
+block: those go too, since a reload closes them. What it settles, besides the
+supercell matrix that was carrying across, is the older crash this document
+already records — the previous prim's answers being read against the next
+prim's basis. There is no longer a moment at which the two exist together.
+
+**One thing crosses, because it was asked for.** A state pasted from another
+project sends the view to that project and is restored there; it is handed over
+outside the page, with the text that was pasted, and the box opens on the other
+side with the text back in it and what came of it written underneath. A reader
+who pressed RESTORE is owed an answer, and the page they pressed it on is gone.
+
 **A cell is named the same everywhere.** `prim`, `unit`, `super` — the legend's
 short forms — on the Projection axes header as well. Cartesian is `cart`, and
 without an "of": it is the one mode that reads against no lattice, so there is
@@ -233,6 +255,106 @@ while watching the drawing, which is what the choice is for. It has left View
 options, whose header now names only the cells that are outlined: a header that
 reads out a setting its section does not hold sends the reader to the wrong
 place to change it.
+
+**Every symbol on the Summary block says which group it is.** A Hermann-Mauguin
+symbol names a *type*, and the block is a column of them: in the FCC worked
+example `m-3m` stands on four rows and `Fm-3m (225)` on three, as seven
+different groups of one crystal. So each symbol carries a hover naming its
+group in CASM's own words, over a line saying what that group's operations are.
+
+| Row | The value | The reading beside it |
+|-----|-----------|-----------------------|
+| `PRIM LATTICE` | the parameters — no hover, being no group | prim lattice point group, *ignoring the basis* |
+| `CONV. LATTICE` | the parameters — no hover | (nothing) |
+| `PRIM` | prim factor group | prim crystal point group |
+| `UNIT` | unit cell factor group | unit cell crystal point group |
+| `SUPER` | supercell factor group | supercell crystal point group |
+
+The hovers follow the readings and not the columns, since the readings slide:
+where spglib has declined the space group and the point group has moved left
+into the value, the value hovers as the crystal point group and the count that
+has taken the column beside it hovers as the factor group it counts.
+
+The target is the symbol and not the row — the two columns of a row are two
+different groups, and a hover answering from anywhere on the row would answer
+for whichever of them the pointer was not on. `cursor: help` is the only mark a
+symbol carries: an underline or a tint would be read as saying something about
+the symmetry rather than about the page.
+
+**Factor group and space group are one symmetry counted two ways, and the
+`PRIM` row says so as it names its own group.** This was the open question, and
+the answer is not a rule written beside every symbol: it is the wording of the
+one hover where it belongs. `PRIM` reads *the representative symmetry operations
+of the infinite space group, modulo primitive cell lattice translations*, which
+names the infinite group, says what has been divided out of it, and thereby
+accounts for the space group symbol on the row — `Fm-3m (225)` — without
+stopping to say that a symbol is what it is.
+
+Nothing repeats it. `UNIT` and `SUPER` say only which operations of the prim's
+group they keep, which is what is theirs to say; a fact about what a factor
+group *is* is a fact about all three, and a reader who meets it three times down
+one column is being told something rather than answered. Every hover on the
+block is one line under a name, and that is the whole shape of them.
+
+The point group hovers need no such line either. The crystal point group is the
+same size as the factor group beside it — an operation's translation is settled
+by its rotation part once the lattice translations are divided out, so no two
+operations of a factor group share one — which is why what the two readings of
+a row tell apart is the symbol and never the count, and why either of them
+falls back to the same count when it has no name yet.
+
+The names are CASM's throughout, so that a reader who goes from here to the API
+or the docs meets the same words: prim factor group, supercell factor group,
+prim lattice point group, crystal point group. The unit cell has no name of its
+own in CASM, being a supercell of the prim like any other, and takes the one the
+block gives it.
+
+**The presses in the bar are grouped, and the group carries the noun.** The
+right of the bar is two named clusters, each an eyebrow with a rule running out
+to the width of the presses beneath it — the same eyebrow the prim's name wears
+at the other end of the bar:
+
+```
+VIEW ─────────────────────    STATE ──────────
+[ PERSP | ORTHO ] [ RESET ]   [ COPY ] [ PASTE ]
+```
+
+This renames the three caps the entries above call `RESET VIEW`, `COPY STATE`
+and `RESTORE`. They said their noun twice between them and a cap has room for
+one word, so the noun goes up into the label and each press keeps its verb,
+which is what a reader looking for one of them is looking for. What separates
+one group from the next is the gap, at twice the gap inside either; no box is
+drawn around a group, since the presses already have outlines and a second one
+around them would be the loudest thing over the drawing.
+
+`PASTE` is what `RESTORE` was, and it still opens the box rather than reaching
+for the clipboard — that is the decision above about the permission the page
+does not have, and the strip's own placeholder and note say what to do next:
+*paste a state here, then press PASTE again*.
+
+**Each press says what it does.** A cap is one word, which is room for what it
+is called and none for what it does, so each carries a hover as the chips
+beside them do.
+
+| Cap | Hover |
+|-----|-------|
+| `PERSP` | draw in perspective, so a cell shrinks with distance |
+| `ORTHO` | draw without perspective, so equal lengths stay equal |
+| `RESET` | reset to the default camera position |
+| `COPY` | copy viewer state to the clipboard |
+| `PASTE` | paste viewer state |
+
+The two halves of the toggle say what the choice does to the drawing rather
+than naming the projection again, the label being the name already.
+
+`RESET` names the camera, because that is the whole of what it moves and the
+rail's own settings are what a reader would fear for. The default position it
+returns to is worked out and not stored — the view aims along its initial
+direction and backs off far enough to hold whatever is drawn — so a 4×4×4
+supercell comes back further out than a prim does.
+
+The two under `STATE` do not name the state again, their group having just
+named it.
 
 
 ## To design
@@ -272,38 +394,76 @@ Open: whether the row shares the translation line rather than sitting above it, 
 *Built on 2026-08-21. What follows is what it does, with the reasoning that
 settled each part; where a question was open, the answer is marked **Decided**.*
 
-A block at the head of the rail, above `Settings`, titled **Summary**. It never closes, and it holds the lattices the drawing is built from and the transformations between them:
+A block at the head of the rail, above `Settings`, titled **Summary**. It holds the lattices the drawing is built from and the transformations between them, and it folds — the third column below says which rows are behind the fold:
 
-| Row | Carries |
-|-----|---------|
-| `PRIM LATTICE` | the parameters of the primitive cell, and the lattice point group |
-| `CONV. LATTICE` | the parameters of the conventional cell, for a centred lattice |
-| `PRIM` | the space group, and the crystal point group |
-| `UNIT` | the space group of the unit cell's factor group, and its crystal point group |
-| `SUPER` | the space group of the supercell factor group, and its crystal point group |
-| `P→U` | the prim → unit cell matrix, and `4 prim / unit` |
-| `U→S` | the unit cell → supercell matrix, and `2 unit / super` |
-| `P→S` | the prim → supercell matrix, and `8 prim / super` |
-| `OPS` | how many operations are in the supercell factor group |
+| Row | Carries | Shut |
+|-----|---------|------|
+| `PRIM LATTICE` | the parameters of the primitive cell, and the lattice point group | shown |
+| `CONV. LATTICE` | the parameters of the conventional cell, for a centred lattice | shown |
+| `PRIM` | the space group, and the crystal point group | shown |
+| `UNIT` | the space group of the unit cell's factor group, and its crystal point group | shown |
+| `SUPER` | the space group of the supercell factor group, and its crystal point group | shown |
+| `P→U` | the prim → unit cell matrix, and `4 prim / unit` | folded |
+| `U→S` | the unit cell → supercell matrix, and `2 unit / super` | folded |
+| `P→S` | the prim → supercell matrix, and `8 prim / super` | folded |
+| `OPS` | how many operations are in the supercell factor group | shown |
 
-Volumes are written as a ratio — `N x / y`, "N x per y" — which names both cells and reads the same on a row, on a closed section, and in a chip.
+Volumes are written as a ratio — `N x / y`, "N x per y" — which names both cells and reads the same on a row of the block as in a chip above the drawing.
 
 It is drawn full-bleed on the rail rather than as the card the board shows: the
 rail is one column with two titled regions, `SUMMARY` and `SETTINGS`, each an
 eyebrow over rows raised off the rail's ground. A card at the head of a list of
 full-width sections reads as something that arrived from elsewhere.
 
-**A cell that is the same as the one before it is not written again, and neither
-is the identity that relates them.** The design notes stated this for the case
-that reaches it most often — prim → unit is the identity, so the `UNIT` row,
-`P→U` and `U→S` all go, since each would only repeat something already on the
-board and about 90 px of rail comes back. The same argument covers the other
-end: with `Mult.` at 1 the supercell *is* the unit cell, and a `SUPER` row
-repeating `UNIT` is worth no more than a `UNIT` row repeating `PRIM`. What
-survives a collapse is the outermost naming of it, so the row that is left is
-`SUPER` and the matrix that is left is `P→S`, however the middle disappeared.
-With both identities — the default view — the block is `PRIM LATTICE`, `PRIM`
-and `OPS`, and no matrix at all.
+**Decided — nothing the settings can change may change how tall the block is.**
+
+This replaces the collapse rule the notes carried, which dropped a cell equal to
+the one before it and the identity relating them — the `UNIT` row and two
+matrices went whenever prim → unit was the identity, and about 90 px of rail
+came back. It was right about the rail and wrong about the column. The Supercell
+settings that drive most of this block are *below* it: a row appearing as a
+matrix is typed moves the very spinner that was pressed, and a second press
+lands on whatever slid under the pointer — a section header, which opens or
+closes. Repeated presses are the ordinary way to use a spinner, so this was the
+ordinary case and not a corner.
+
+So every row the settings can reach is drawn whatever it says. `P→U` is written
+out as an identity when the unit cell is the prim, and `SUPER` repeats `PRIM`
+when the prim is what is drawn: an identity nobody typed is worth less than a
+rail that stays still. What is left to vary is what the *prim* decides — how
+many lattice parameters there are to write, and whether the lattice has a
+conventional cell of its own — and a change of prim reloads every answer on the
+page anyway.
+
+**The block earns that height back by folding, and the reader works the fold.**
+What folds is the three transformations, and nothing else. Every row that names
+a cell stays: watching a space group change as a matrix is typed is what the
+block is watched for, and the transformations are the rows worth the trade —
+three lines each, and the matrix itself is in the settings a few inches below.
+
+The head is the whole control, as a section's header is, and carries the same
+chevron: pointing along the rail while shut, up and in the accent while open. It
+carries no reading. One was tried — the volume of what is drawn, `8 prim /
+super` — and taken off: the size is on the `P→S` row and in the settings under
+it, and a head that reads out something none of its own rows carry is a third
+place to keep the same number.
+
+**A row that has ever been named keeps its reading until the next answer
+replaces it.** Pressing a spinner steps the matrix once per press, and each
+press starts the quarter-second wait over. A row that dropped to its count
+(`12 ops`) in between would churn between two shapes of reading for as long as
+the pressing lasted, so instead it holds: a cell or two behind while a spinner
+is going, and settled a quarter of a second after it stops. Holding is safe
+because an answer is always followed by another — every change of either matrix
+sends a request, and a request that fails clears what was named — so the count
+is what a row says when *nothing* has named it, and not something it passes
+through on the way.
+
+The first attempt at this kept a flag that said an answer was coming, and set it
+in an effect. React runs those after the browser has painted, so the first frame
+of every press was drawn with the flag still down and the count in the row —
+which is the flicker the rule above is written to prevent. Nothing about the
+holding is state now; it is all decided while the row is rendered.
 
 **Decided — what a lattice row carries: one reading per distinct value, and never a right angle.**
 This replaces the table of Bravais systems the notes carried. A length repeated
@@ -349,7 +509,8 @@ written.
 
 **Where the values come from.** Three sources, in the order a row prefers them:
 
-1. **The named symmetry**, from the two routes added on 2026-08-21:
+1. **The named symmetry**, from the two routes added on 2026-08-21, held through
+   a burst of presses as above:
    `/prim/symmetry/` for the lattice point group, the prim's space group and the
    conventional cell — asked once per project, since none of it moves — and
    `/prim/supercell/symmetry/?T=` for one cell's factor group, asked for the unit
@@ -362,10 +523,8 @@ written.
    operation and no request, so it follows the matrix as it is typed.
 3. **Nothing**, before either has answered.
 
-A named answer is used only for the matrix it answers — the responses are held
-by that matrix — so while a newly typed cell's answer is on its way the row
-reads the count, which is current, rather than the symbol of the cell before it,
-which is not.
+The two cells are asked for together and land together, so the `UNIT` and
+`SUPER` rows never disagree about which matrices they describe.
 
 Checked against the worked example on 2026-08-20, and again against the running
 server on 2026-08-21:
@@ -406,24 +565,24 @@ Still open:
 - **The rail scrolls, and the block does not follow it.** "Two inches above it" is
   true at the top of the rail and not at the bottom of a long one. If the silent
   Supercell header reads as a hole once the rail is long, the block is what
-  should move — sticky at the head — rather than the header speaking again.
+  should move — sticky at the head — rather than the header speaking again. The
+  fold makes this less pressing: shut, the block is short enough that the
+  Supercell section is rarely far from it.
 
 ### The Supercell settings
 
-**Unit cell type** — a select: `Primitive`, `Conventional`, `General`. This replaces resetting the matrix by hand: primitive is the identity, and general is the user's own matrix.
+**Built.** The scalar `Mult.` is gone and the section sets two integer matrices, `prim → unit` and one of the two supercell transformations. The third follows from them, and the arithmetic between the three is in `supercellMatrices.ts`.
 
-> **The conventional cell is now served.** `/prim/symmetry/` carries it for a
+**Unit cell type** — a select: `Primitive`, `Conventional`, `General`. This replaces resetting the matrix by hand: primitive is the identity, and general is the user's own matrix. `Conventional` is disabled for a prim whose lattice is not centred, where the conventional cell is the prim cell and the choice would do nothing.
+
+> **The conventional cell is served.** `/prim/symmetry/` carries it for a
 > centred lattice, as the integer matrix `T` with `C = P T` and as lattice
 > vectors in the prim's own orientation, and it is lattice-only as required —
-> spglib's dataset for the prim lattice alone, which builds no `Supercell`. The
-> Summary block already reads it. What is left for this select is to set the
-> matrix from it, and to disable the option for a prim whose lattice is not
-> centred, where the conventional cell is the prim cell and the choice would do
-> nothing.
+> spglib's dataset for the prim lattice alone, which builds no `Supercell`.
 
-**Prim → unit** is drawn under it. It is editable only for `General`, and only then does it carry a `MAKE CANONICAL` of its own. For `Primitive` it is not drawn at all; for `Conventional` it is drawn but held.
+**Prim → unit** is drawn under it. It is editable only for `General`, and only then does it carry an `ENTRIES` toggle and a `MAKE CANONICAL` of its own. For `Primitive` it is not drawn at all; for `Conventional` it is drawn but held. A unit cell is a supercell of the prim like any other, so it is typed under the same control and the same constraints the supercell is, and there are two `ENTRIES` toggles in the section — each directly over the matrix it governs, and neither reaching the other.
 
-**Both supercell transformations are always drawn.** A `SET` toggle chooses which one is being edited — `unit → super` or `prim → super`; the other greys and reads as a result that follows. Beside it, a mode toggle in the shape of `PERSP | ORTHO`:
+**Both supercell transformations are always drawn.** A `SET` toggle chooses which one is being edited — `unit → super` or `prim → super`; the other reads as a result that follows. Beside it, a mode toggle in the shape of `PERSP | ORTHO`:
 
 | Mode | What is editable |
 |------|------------------|
@@ -431,11 +590,72 @@ Still open:
 | `diag` | the diagonal; the off-diagonals are held at zero |
 | `3×3` | every entry |
 
-The block is held at the height of the tallest mode, so switching never moves what is under it.
+Choosing a narrower mode narrows the matrix on the press rather than waiting to be typed into: a zero on screen that the drawing is not using is the settings saying something untrue. Widening changes nothing.
 
-**`MAKE CANONICAL`** acts on `prim → super`, because that is the matrix CASM defines a canonical form for. It canonicalises `prim → super` and then rewrites `unit → super` so the pair still agrees with `prim → unit`.
+**The labels are read, not just found.** `PRIM → UNIT`, `SET`, `ENTRIES` and the Copy beside each label are one step up in size and one step darker than the rail's own `SETTINGS` eyebrow: that eyebrow names the rail once and is not meant to be read again, while these name which of three matrices is under the pointer and are read every time one is typed. A rule divides the two halves of the section — the cell the drawing is read in, above; the supercell drawn in it, below — because a section this tall wants somewhere for the eye to stop more than it wants two more headings, and both halves already name themselves.
 
-**Copy** sits beside every 3×3 label and returns the matrix as JSON in CASM's row order — `[[-2, 1, 1], [2, -1, 1], [2, 1, -1]]` — ready to paste into a CASM input file.
+**An entry is either typed into or read, never both.** What is read — the matrix the toggle is not on, the entries a mode does not offer, every entry of a cell the page decided — is drawn as the Summary block draws one, plain and quiet, and not as a greyed-out box: a box says something could be typed there. That is also what lets a matrix of fractions be shown at all. The whole block is nine entries tall whichever mode is in force, so switching never moves what is under it.
+
+**`MAKE CANONICAL`** acts on `prim → super`, because that is the matrix CASM defines a canonical form for, and the answer lands in whichever box is being set — so `unit → super` is rewritten and the pair still agrees with `prim → unit`. **`MAKE RIGHT-HANDED`** acts on the same cell, and does it by negating whichever matrix is being typed: `P→S` is `P→U` times `U→S`, so negating either factor negates the product.
+
+**Copy** sits beside every 3×3 label and returns the matrix as JSON in CASM's row order — `[[-2, 1, 1], [2, -1, 1], [2, 1, -1]]` — ready to paste into a CASM input file. That example is the worked one: the conventional cell of an FCC prim, doubled along its first vector.
+
+**What each matrix comes to is written beside its label** — `4 prim / unit` — in the same words the Summary block uses on the rows these fields set. The two do say it twice, and deliberately: the block is a reading of the whole drawing, and this is the answer to the entry just typed, at the place it was typed, where a reader watching the volume change should not have to look up the rail for it.
+
+A count that is not whole is written as a fraction, in the settings and on the block alike: a supercell smaller than the cell it is read in says `1/4 unit / super`. Two slashes in one reading is not ideal and is still the honest one — the first is the ratio's own word and the second is "per" — while rounding the count would say the supercell holds a number of cells it does not.
+
+### What the two matrices decide
+
+> **Decided — the equivalents and the applied operations are the supercell's.**
+> Both were asked about `prim → unit`, which was right while `unit → super` was
+> a scalar: the orbits of `T` and of `T m` correspond, so touring one toured
+> the other. They part company the moment `unit → super` can be sheared, and
+> the tour would then walk the orientations of a cell nobody is looking at —
+> one of them, for a primitive unit cell. Both now ask about `prim → super`.
+
+An applied operation turns **both** matrices and leaves `unit → super` alone. The operation turns the crystal and the cells the drawing is read in go with it — `U' = R U` is what keeps the unit cell outline around the atoms it held, and `S' = R S` is the image supercell the answer already names — while how many unit cells the supercell is does not move at all, since `S' = R U M = U' M`. So the settings under the toggle keep their shape through a step, and the unit cell type still reads true: the image of a primitive cell is a primitive cell, written in turned coordinates.
+
+Stepping to an equivalent is the other way round: it is a different supercell of the same crystal, nothing has been carried anywhere, and the unit cell stays where it is.
+
+> **Decided — `unit → super` may read as a fraction.**
+> It is `prim → unit` inverted against `prim → super`, and a supercell typed
+> straight into `prim → super` need be no whole number of the unit cells it is
+> being read in. Half a cell along one vector is a true reading of what was
+> typed, and it is written as a fraction — `1/2`, `-3/4` — rather than rounded
+> into a lie or refused as it was typed. Everything the drawing is made from
+> stays exact: `prim → super` is what the server is asked about, and it is
+> either typed itself or a product of two integer matrices.
+>
+> Only `prim → super` can hold such a supercell, so a supercell the page was
+> *handed* — a step to an equivalent, a canonical form — moves the toggle there
+> rather than rounding itself into a cell nobody asked for.
+
+> **Decided — a fractional `unit → super` takes the unit cell outline away.**
+> `Cell lines` offers `Unit cells` only while the supercell is a whole number
+> of them, and a view already set that way is moved to `Supercell only` when
+> the matrix stops being one. Half a cell along a vector is not a cell the
+> drawing is made of, and an outline of them would be a grid laid over the
+> atoms rather than the cells they fill. The choice comes back, undisabled, the
+> moment the matrix does. Nothing is forgotten in the move: both settings ask
+> the server to bring the sites inside the supercell, so it is the same
+> question and the same atoms, and a state pasted with operations applied keeps
+> them.
+
+> **Decided — the unit cells outlined are the ones the atoms are in.**
+> `box(n)` cannot describe them once `unit → super` is a full matrix, and the
+> obvious replacement — the cells whose own corner falls inside the supercell —
+> is `det(U→S)` of them and the right volume, but it is not the region the
+> atoms fill unless `U→S` is diagonal: a sheared supercell is a slanted
+> parallelepiped, and the cells of a lattice never tile one. The atoms settle
+> it, through the `cellsHolding` that `drawnCells.ts` was written for and that
+> the primitive-cell outline already argues for: every atom is in the cell it
+> is inside of, so no atom is outside the cells drawn and no cell is drawn
+> empty, and for a repeat count it gives back exactly the block it replaces.
+> The periodic images are left out of the question — an image sits at the far
+> face of a cell it does not belong to, and counting one would draw a shell of
+> empty cells around the block.
+
+**The state text carries the two matrices and nothing about how they were typed.** `supercell` is `prim_to_unit` and `prim_to_super`; `unit → super` follows from them, and which box the `SET` toggle was on, how much of it the mode offered, and which kind of unit cell was chosen are all worked out afresh when a state is put on — as they are when the page opens. A mode read back from text could contradict the matrix under it, and this cannot. A state written before `unit → super` was a matrix carries `transformation` and a scalar `mult`; both are still read, and they name the same two cells.
 
 ## Notation
 
