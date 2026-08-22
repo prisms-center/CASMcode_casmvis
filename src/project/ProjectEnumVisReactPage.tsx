@@ -23,6 +23,7 @@
 //     `PrimStructureView`.
 
 import {useEffect, useMemo, useRef, useState} from "react";
+import type {ReactNode} from "react";
 import {useNavigate, useParams, useSearchParams} from "react-router-dom";
 
 import Alert, {AlertColor} from "@mui/material/Alert";
@@ -70,6 +71,7 @@ import {
   ENUM_SOURCE_PHRASES,
   asTransformationMatrix,
   configurationName,
+  configurationParts,
   fetchConfigurationSymmetry,
   fetchEnumConfigurations,
   fetchEnumSupercells,
@@ -128,15 +130,27 @@ import PrimStructureView, {
   PrimPeriodicImages,
   PrimProjection,
   UNHIGHLIGHTED_SCALE_DEFAULT,
+  VIEW_RADIUS,
   CameraStand,
   makeCameraOrientationLink,
+  viewAxesFromCamera,
 } from "../lib/PrimStructureView";
+import {formatEnumViewState, parseEnumViewState} from "../lib/enumViewState";
+import type {EnumViewState} from "../lib/enumViewState";
+import {modeOf} from "../lib/supercellMatrices";
 import MarkersSettings from "../lib/MarkersSettings";
 
 const VIEW_CAPTION =
   "Each site is drawn as the occupant the configuration puts on it.";
 
 // The "no highlight" option, which is the default.
+// How tall the state box is, and how much room is kept under it for what came
+// of the last press. Both fixed: what is under the strip is the drawing, and a
+// box that grew with what was pasted into it would push the view down the page
+// while it was being read.
+const STATE_BOX_ROWS = 6;
+const STATE_MESSAGE_HEIGHT = 40;
+
 const NO_HIGHLIGHT = "none";
 
 // The two highlight rules a configuration adds to the prim's site attributes.
@@ -187,10 +201,30 @@ const EYEBROW_LETTER_SPACING = "1.8px";
 const TITLE_FONT_SIZE = 20;
 const TITLE_WEIGHT = 700;
 
-const PROJECTION_CAPS: {key: PrimProjection; label: string}[] = [
-  {key: "single-point", label: "PERSP"},
-  {key: "orthographic", label: "ORTHO"},
+// The same caps the prim viewer's bar carries, with the same hovers: the
+// toggle is about the drawing and not about what is drawn, so a reader who
+// learns it on one viewer has learned it on the other.
+const PROJECTION_CAPS: {key: PrimProjection; label: string; hover: string}[] = [
+  {
+    key: "single-point",
+    label: "PERSP",
+    hover: "draw in perspective, so a cell shrinks with distance",
+  },
+  {
+    key: "orthographic",
+    label: "ORTHO",
+    hover: "draw without perspective, so equal lengths stay equal",
+  },
 ];
+
+// What the presses in the bar say. `RESET` names the camera, because that is
+// the whole of what it moves -- not the configuration on screen and not the
+// rail beside it. The other two name the state, which their group already
+// names above them, so what their hovers add is where the state goes and where
+// it comes from.
+const RESET_HOVER = "reset to the default camera position";
+const COPY_STATE_HOVER = "copy viewer state to the clipboard";
+const PASTE_STATE_HOVER = "paste viewer state";
 
 // How a repetition is typed. The same three modes the redesigned Supercell
 // settings are to carry, and for the same reason -- most repetitions are a
@@ -371,8 +405,53 @@ function ProjectEnumVisReactPageImpl() {
   const [axesOpen, setAxesOpen] = useState(false);
   const [viewAxes, setViewAxes] = useState<ViewAxes | null>(null);
   const orientationLink = useMemo(makeCameraOrientationLink, []);
-  const [viewStand] = useState<CameraStand | null>(null);
+  // Where the camera is to stand, when a pasted state has said: a new object
+  // is what asks the view to take it, as `viewAxes` is.
+  const [viewStand, setViewStand] = useState<CameraStand | null>(null);
+  // The projection axes panel keeps its own settings; these are what it last
+  // reported, for the state text to carry, and what it is to be given back
+  // when a state text is applied. A new object is what asks it to take them,
+  // so `axesSettingsToApply` is only ever replaced, never edited.
   const [axesSettings, setAxesSettings] = useState<ProjectionAxesSettings>({});
+  const [axesSettingsToApply, setAxesSettingsToApply] =
+    useState<ProjectionAxesSettings | undefined>(undefined);
+
+  // The state as text, in the strip under the bar above the view: what was
+  // last copied out or pasted in, what was wrong with it, and what became of
+  // it. `stateOpen` is whether the strip is drawn at all -- see it for why it
+  // is not always.
+  const [stateText, setStateText] = useState("");
+  const [stateProblems, setStateProblems] = useState<string[]>([]);
+  const [stateNote, setStateNote] = useState("");
+  const [stateOpen, setStateOpen] = useState(false);
+
+  // The configuration a pasted state asked for, until the listing that can
+  // find it arrives.
+  //
+  // A state names one by enumeration, source and full name, and none of that
+  // can be put on at once: the enumerations arrive, then the supercells of
+  // one, then a window of its configurations, and only the last of those can
+  // say where a name sits in the listing. So the request is held here and the
+  // two effects that read the route's own `?supercell_name=` and
+  // `?configuration_id=` consult it first -- it is the same question, asked by
+  // a press instead of by a URL.
+  //
+  // A ref and not state: nothing renders differently for it, and what reads it
+  // is an effect that must not re-run when it is cleared.
+  const wantedRef = useRef<{
+    supercell_name: string;
+    configuration_id: string;
+    name: string;
+  } | null>(null);
+
+  // Bumped when a pasted state names a configuration, and watched by the
+  // supercells effect below.
+  //
+  // Without it a state naming the enumeration already open would set nothing
+  // that effect depends on, and the chain that ends in a configuration being
+  // found would never start. A press is not a state to hold, so what is held
+  // is a number that has gone up -- the same thing `viewReset` is.
+  const [restoreToken, setRestoreToken] = useState(0);
 
   const [snackbarOpen, setSnackbarOpen] = useState(false);
   const [snackbarMessage, setSnackbarMessage] = useState("");
@@ -484,11 +563,24 @@ function ProjectEnumVisReactPageImpl() {
         }
         setSupercells(data);
         const names = data.supercells.map((s) => s.supercell_name);
-        const asked = searchParams.get("supercell_name");
-        setSupercellName(
-          asked && names.includes(asked) ? asked : (names[0] ?? ""),
-        );
+        // A pasted state's supercell first, then the route's. Both are asking
+        // the same thing and only one of them can be in flight at a time.
+        const wanted = wantedRef.current;
+        const asked = wanted?.supercell_name ?? searchParams.get("supercell_name");
+        const chosen = asked && names.includes(asked) ? asked : (names[0] ?? "");
+        setSupercellName(chosen);
         setConfigIndex(0);
+        // A state naming a supercell this enumeration does not have is a state
+        // that cannot be finished. Said here rather than left to look like a
+        // configuration that would not load, and the request is dropped: what
+        // is on screen is the first supercell, not the one asked for.
+        if (wanted !== null && asked !== chosen) {
+          wantedRef.current = null;
+          setStateNote(
+            `Restored, but ${wanted.name} is not in this enumeration: ` +
+              `showing ${chosen || "nothing"}.`,
+          );
+        }
       })
       .catch(() => {
         if (active) {
@@ -500,7 +592,11 @@ function ProjectEnumVisReactPageImpl() {
     return () => {
       active = false;
     };
-  }, [proj_id, enumId, source]);
+    // `restoreToken` is here so that a state naming the enumeration already
+    // open still starts the chain that finds its configuration. It costs one
+    // listing refetch per paste, which is the same request the page makes when
+    // the enumeration is changed by hand.
+  }, [proj_id, enumId, source, restoreToken]);
 
   // What the listing is of: one supercell for a set, and the whole collection
   // in its own order for a list.
@@ -563,13 +659,27 @@ function ProjectEnumVisReactPageImpl() {
           return;
         }
         setConfigurations(data);
-        const asked = searchParams.get("configuration_id");
+        const wanted = wantedRef.current;
+        const asked =
+          wanted?.configuration_id ?? searchParams.get("configuration_id");
         const found =
-          asked === null
+          asked === null || asked === undefined
             ? -1
             : data.configurations.findIndex((c) => c.configuration_id === asked);
         if (found >= 0) {
           setConfigIndex(data.offset + found);
+        }
+        // The request is answered either way, and the answer is said. A
+        // configuration outside the window held is not found -- which is the
+        // route's own limit as well, and is why this says so rather than
+        // leaving the view on whatever it was showing without a word.
+        if (wanted !== null) {
+          wantedRef.current = null;
+          setStateNote(
+            found >= 0
+              ? "Restored."
+              : `Restored, but ${wanted.name} was not found in this listing.`,
+          );
         }
       })
       .catch(() => {
@@ -1286,6 +1396,259 @@ function ProjectEnumVisReactPageImpl() {
     [source],
   );
 
+  // -- The view as text --
+  //
+  // Everything the rail is set to, which configuration is on screen, and where
+  // the camera is looking, as one JSON object: enough to put the view back
+  // later, to hand to someone else, or to read. See `enumViewState.ts` for
+  // what is in it and what is not.
+
+  const currentState = (): EnumViewState => ({
+    project: proj_id,
+    prim:
+      geometry === null
+        ? undefined
+        : {lattice_vectors: geometry.lattice_vectors.map((row) => [...row])},
+    // Nothing at all while there is no configuration: an enumeration and a
+    // source with no name under them would restore a view of whatever that
+    // listing happens to open on, which is not what was on screen.
+    configuration:
+      configuration === null
+        ? undefined
+        : {enum_id: enumId, source, name: shownName},
+    highlighting: {
+      key: highlightKey,
+      value: highlightValue,
+      show_vacancies: showVacancies,
+    },
+    markers: {
+      scale: markerScale,
+      unhighlighted_scale: unhighlightedScale,
+      outline_width: outlineWidth,
+    },
+    // The matrix that is set, and nothing about how it was being typed. Which
+    // mode the toggle was on is worked out afresh from the matrix when a state
+    // is put on, as it is when the page opens.
+    repetition: {matrix: repeat.map((row) => [...row])},
+    view_options: {
+      projection,
+      cell_lines: cellLines,
+      master_grid: masterGrid,
+      origin: originPlacement,
+      primitive_lattice_vectors: latticeVectors,
+      unit_cell_lattice_vectors: unitLatticeVectors,
+      periodic_images: periodicImages,
+    },
+    background_grid: {
+      lattice: backgroundGrid,
+      cell: backgroundGridCell,
+      chosen: backgroundGridChosen.map((row) => [...row]),
+      vectors: backgroundGridVectors,
+    },
+    projection_axes: axesSettings,
+    // Where the camera is *now*, which after a drag is not the axes last asked
+    // for: `viewAxes` is the request and this is the answer.
+    view: {
+      axes: viewAxesFromCamera(orientationLink.quaternion),
+      target: [
+        orientationLink.target.x,
+        orientationLink.target.y,
+        orientationLink.target.z,
+      ],
+      // Zero until the camera has been placed for the first time, which is not
+      // a height to put the view back to.
+      height:
+        orientationLink.viewHeight > 0 ? orientationLink.viewHeight : undefined,
+    },
+  });
+
+  const copyState = () => {
+    const text = formatEnumViewState(currentState());
+    setStateText(text);
+    setStateProblems([]);
+    // Shown, not just written: the clipboard may refuse, and a press whose
+    // whole result is hidden behind a closed strip is a press that did nothing
+    // as far as the page shows.
+    setStateOpen(true);
+    // Written into the box either way: the clipboard needs the page to be
+    // trusted with it, and a state that can be selected by hand is still a
+    // state.
+    setStateNote("Written below.");
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => setStateNote("Copied to clipboard, and written above."))
+      .catch(() =>
+        setStateNote("Written below: the browser would not copy it."),
+      );
+  };
+
+  // Put a state on, once it is known to belong to the project now loaded.
+  // What reads it and what applies it are apart because the two can be a
+  // project change and a prim fetch away from each other; see `restoreState`.
+  const applyState = (state: EnumViewState) => {
+    // The configuration first: it is the one thing here that cannot be set in
+    // a single go, and the settings below apply to whatever is on screen when
+    // it arrives just as well as they do now.
+    if (state.configuration !== undefined) {
+      const name = state.configuration.name;
+      const parts = name === undefined ? null : configurationParts(name);
+      if (parts !== null && name !== undefined) {
+        wantedRef.current = {...parts, name};
+      }
+      if (state.configuration.enum_id !== undefined) {
+        setEnumId(state.configuration.enum_id);
+      }
+      if (state.configuration.source !== undefined) {
+        setSource(state.configuration.source);
+      }
+      // The window is the one the wanted configuration is looked for in, so it
+      // starts at the top of the listing rather than wherever the last one was
+      // being read.
+      setWindowOffset(0);
+      setRestoreToken((token) => token + 1);
+    }
+
+    if (state.highlighting?.key !== undefined) {
+      setHighlightKey(state.highlighting.key);
+    }
+    if (state.highlighting?.value !== undefined) {
+      setHighlightValue(state.highlighting.value);
+    }
+    if (state.highlighting?.show_vacancies !== undefined) {
+      setShowVacancies(state.highlighting.show_vacancies);
+    }
+    if (state.markers?.scale !== undefined) {
+      setMarkerScale(state.markers.scale);
+    }
+    if (state.markers?.unhighlighted_scale !== undefined) {
+      setUnhighlightedScale(state.markers.unhighlighted_scale);
+    }
+    if (state.markers?.outline_width !== undefined) {
+      setOutlineWidth(state.markers.outline_width);
+    }
+    if (state.repetition?.matrix !== undefined) {
+      const matrix = state.repetition.matrix.map((row) => [...row]);
+      setRepeat(matrix);
+      // The narrowest mode that writes it, so the toggle cannot contradict the
+      // boxes under it. `scale` is what this page calls `xn`.
+      const mode = modeOf(asTransformationMatrix(matrix));
+      setRepeatMode(mode === "scale" ? "xn" : mode);
+    }
+    if (state.view_options?.projection !== undefined) {
+      setProjection(state.view_options.projection);
+    }
+    if (state.view_options?.cell_lines !== undefined) {
+      setCellLines(state.view_options.cell_lines);
+    }
+    if (state.view_options?.master_grid !== undefined) {
+      setMasterGrid(state.view_options.master_grid);
+    }
+    if (state.view_options?.origin !== undefined) {
+      setOriginPlacement(state.view_options.origin);
+    }
+    if (state.view_options?.primitive_lattice_vectors !== undefined) {
+      setLatticeVectors(state.view_options.primitive_lattice_vectors);
+    }
+    if (state.view_options?.unit_cell_lattice_vectors !== undefined) {
+      setUnitLatticeVectors(state.view_options.unit_cell_lattice_vectors);
+    }
+    if (state.view_options?.periodic_images !== undefined) {
+      setPeriodicImages(state.view_options.periodic_images);
+    }
+    if (state.background_grid?.lattice !== undefined) {
+      setBackgroundGrid(state.background_grid.lattice);
+    }
+    if (state.background_grid?.cell !== undefined) {
+      setBackgroundGridCell(state.background_grid.cell);
+    }
+    if (state.background_grid?.chosen !== undefined) {
+      setBackgroundGridChosen(state.background_grid.chosen.map((row) => [...row]));
+    }
+    if (state.background_grid?.vectors !== undefined) {
+      setBackgroundGridVectors(state.background_grid.vectors);
+    }
+    if (state.projection_axes !== undefined) {
+      setAxesSettingsToApply({...state.projection_axes});
+    }
+
+    // Last, and new objects: the view goes where the settings say, over
+    // anything above that would have aimed it somewhere else.
+    if (state.view?.axes !== undefined) {
+      setViewAxes({...state.view.axes});
+    }
+    if (state.view?.target !== undefined || state.view?.height !== undefined) {
+      // Either alone is enough to ask with; what is not named is where the
+      // camera stands now.
+      setViewStand({
+        target: state.view.target ?? [
+          orientationLink.target.x,
+          orientationLink.target.y,
+          orientationLink.target.z,
+        ],
+        height: state.view.height ?? orientationLink.viewHeight,
+      });
+    }
+  };
+
+  const restoreState = () => {
+    // Whatever comes of this is written into the strip, so the strip opens
+    // first. An empty box is the ordinary first press -- there has to be
+    // somewhere to paste a state before there is a state to restore -- and it
+    // is answered by the box appearing with its own placeholder rather than by
+    // a fault.
+    setStateOpen(true);
+    if (stateText.trim() === "") {
+      setStateProblems([]);
+      setStateNote("Paste a state above, then press PASTE again.");
+      return;
+    }
+
+    const {state, problems} = parseEnumViewState(stateText);
+    setStateProblems(problems);
+    if (state === null) {
+      setStateNote("");
+      return;
+    }
+
+    // A state names the project it was taken from, and its enumeration, its
+    // configuration and its highlight mean something else in another one. So
+    // the view goes to that project rather than putting another project's
+    // names on this one.
+    //
+    // Unlike the prim viewer, this page is not built again by the change: its
+    // route changes under it and its own effects fetch what the new project
+    // has. So there is nothing to carry across and nothing to pick up on the
+    // other side -- the request in `wantedRef` outlives the navigation, and
+    // the listings that arrive answer it.
+    if (state.project !== undefined && state.project !== proj_id) {
+      // Only where the list has arrived: not knowing the projects is not the
+      // same as knowing there is no such project.
+      const known =
+        projects.length === 0 ||
+        projects.some((project) => project.id === state.project);
+      if (!known) {
+        // The alert the problems are shown in says nothing was applied.
+        setStateProblems([
+          `project: there is no project named "${state.project}" here.`,
+        ]);
+        setStateNote("");
+        return;
+      }
+      setSelectedProject(state.project);
+      navigate(`/project/${state.project}/enum/react/vis`);
+      applyState(state);
+      setStateNote(`Opening ${state.project}...`);
+      return;
+    }
+
+    applyState(state);
+    // A state naming a configuration is not restored until the listing that
+    // holds it has arrived, and the effect that finds it says so then.
+    setStateNote(
+      state.configuration === undefined ? "Restored." : "Restoring...",
+    );
+  };
+
   // -- Typing a repetition --
 
   const setRepeatEntry = (row: number, column: number, value: number) => {
@@ -1822,6 +2185,7 @@ function ProjectEnumVisReactPageImpl() {
           visible={axesOpen}
           link={orientationLink}
           onApply={setViewAxes}
+          settings={axesSettingsToApply}
           onSettingsChange={setAxesSettings}
         />
       </SettingsPanel>
@@ -1873,30 +2237,58 @@ function ProjectEnumVisReactPageImpl() {
       }}
     >
       {PROJECTION_CAPS.map((cap, index) => (
-        <Box
-          key={cap.key}
-          component="button"
-          type="button"
-          aria-pressed={projection === cap.key}
-          onClick={() => setProjection(cap.key)}
-          sx={{
-            ...capSx,
-            border: "none",
-            borderRadius: 0,
-            borderLeft: index === 0 ? "none" : `1px solid ${chrome.capBorder}`,
-            backgroundColor:
-              projection === cap.key ? chrome.segmentOn : "transparent",
-            color: projection === cap.key ? "primary.main" : chrome.capInk,
-            fontWeight: projection === cap.key ? TITLE_WEIGHT : 400,
-            "&:hover": {
+        <Tooltip key={cap.key} title={cap.hover} placement="bottom">
+          <Box
+            component="button"
+            type="button"
+            aria-pressed={projection === cap.key}
+            onClick={() => setProjection(cap.key)}
+            sx={{
+              ...capSx,
+              border: "none",
+              borderRadius: 0,
+              borderLeft:
+                index === 0 ? "none" : `1px solid ${chrome.capBorder}`,
               backgroundColor:
-                projection === cap.key ? chrome.segmentOn : chrome.capHover,
-            },
+                projection === cap.key ? chrome.segmentOn : "transparent",
+              color: projection === cap.key ? "primary.main" : chrome.capInk,
+              fontWeight: projection === cap.key ? TITLE_WEIGHT : 400,
+              "&:hover": {
+                backgroundColor:
+                  projection === cap.key ? chrome.segmentOn : chrome.capHover,
+              },
+            }}
+          >
+            {cap.label}
+          </Box>
+        </Tooltip>
+      ))}
+    </Box>
+  );
+
+  // A named cluster of presses in the bar. The prim viewer's, unchanged: an
+  // eyebrow carrying the noun with a rule running out to the width of the
+  // presses under it, and each press left holding its verb. See the entry in
+  // `Prim_viewer_design.md` for why the noun goes up.
+  const capGroup = (label: string, presses: ReactNode) => (
+    <Box sx={{display: "flex", flexDirection: "column", gap: "6px"}}>
+      <Box sx={{display: "flex", alignItems: "center", gap: 0.75}}>
+        <Box
+          component="span"
+          sx={{
+            fontSize: EYEBROW_FONT_SIZE,
+            letterSpacing: EYEBROW_LETTER_SPACING,
+            lineHeight: 1,
+            color: chrome.value,
           }}
         >
-          {cap.label}
+          {label}
         </Box>
-      ))}
+        <Box
+          sx={{flexGrow: 1, height: "1px", backgroundColor: chrome.capBorder}}
+        />
+      </Box>
+      <Box sx={{display: "flex", gap: 1}}>{presses}</Box>
     </Box>
   );
 
@@ -1950,24 +2342,164 @@ function ProjectEnumVisReactPageImpl() {
         </Box>
       </Box>
 
-      <Box sx={{flex: 1}} />
+      {/* Beside the name, not across the bar from it. The chips count what is
+          drawn *of this configuration*, so they read as a second line of the
+          subject rather than as another group of presses -- which is what
+          being flush against the caps at the far edge made them look like.
+          The prim viewer's bar reads the same way. */}
+      {configuration !== null &&
+        chips.map((chip, index) => (
+          <Tooltip key={chip} title={CHIP_HOVER} placement="bottom">
+            <Box
+              component="span"
+              sx={{
+                ...(index === 0 ? chipSx : highlightChipSx),
+                marginBottom: "2px",
+              }}
+            >
+              {chip}
+            </Box>
+          </Tooltip>
+        ))}
 
-      {chips.map((chip, index) => (
-        <Tooltip key={chip} title={CHIP_HOVER}>
-          <Box sx={index === 1 ? highlightChipSx : chipSx}>{chip}</Box>
-        </Tooltip>
-      ))}
+      {/* Everything after this is right-aligned. */}
+      <Box sx={{flexGrow: 1}} />
 
-      <Box
-        component="button"
-        type="button"
-        sx={capSx}
-        onClick={() => setViewReset((n) => n + 1)}
-      >
-        RESET VIEW
+      <Box sx={{display: "flex", alignItems: "flex-end", gap: 2}}>
+        {capGroup(
+          "VIEW",
+          <>
+            {projectionToggle}
+            <Tooltip title={RESET_HOVER} placement="bottom">
+              <Box
+                component="button"
+                type="button"
+                sx={capSx}
+                onClick={() => setViewReset((n) => n + 1)}
+              >
+                RESET
+              </Box>
+            </Tooltip>
+          </>,
+        )}
+        {capGroup(
+          "STATE",
+          <>
+            <Tooltip title={COPY_STATE_HOVER} placement="bottom">
+              <Box
+                component="button"
+                type="button"
+                sx={capSx}
+                onClick={copyState}
+              >
+                COPY
+              </Box>
+            </Tooltip>
+            <Tooltip title={PASTE_STATE_HOVER} placement="bottom">
+              <Box
+                component="button"
+                type="button"
+                sx={capSx}
+                onClick={restoreState}
+              >
+                PASTE
+              </Box>
+            </Tooltip>
+          </>,
+        )}
+      </Box>
+    </Box>
+  );
+
+  // The whole view as text: what COPY writes and what PASTE reads.
+  //
+  // The prim viewer's strip, and it opens in the same place for the same
+  // reasons: putting a state back needs somewhere it can be *pasted*, and
+  // reading the clipboard back is a permission the page is often not granted
+  // -- so PASTE opens the box rather than reaching for the clipboard itself.
+  // It costs no height until one of the two caps is pressed, and while it is
+  // open it is the width of the drawing rather than the width of the rail,
+  // which is what a line of JSON wants.
+  //
+  // Above the row that chooses a configuration, not below it: the state names
+  // which configuration is on screen, so it belongs on the side of the rule
+  // that says what is being looked at.
+  const stateStrip = stateOpen && (
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 1,
+        marginBottom: 1.25,
+        padding: 1.5,
+        backgroundColor: chrome.viewGround,
+        border: `1px solid ${chrome.viewBorder}`,
+        borderRadius: `${VIEW_RADIUS}px`,
+      }}
+    >
+      <Box sx={{display: "flex", alignItems: "center", gap: 1}}>
+        <Box
+          component="span"
+          sx={{
+            fontSize: EYEBROW_FONT_SIZE,
+            letterSpacing: EYEBROW_LETTER_SPACING,
+            color: chrome.value,
+          }}
+        >
+          VIEW STATE
+        </Box>
+        <Box sx={{flexGrow: 1}} />
+        <Box
+          component="button"
+          type="button"
+          sx={capSx}
+          onClick={() => setStateOpen(false)}
+        >
+          CLOSE
+        </Box>
       </Box>
 
-      {projectionToggle}
+      <TextField
+        multiline={true}
+        rows={STATE_BOX_ROWS}
+        value={stateText}
+        onChange={(event) => setStateText(event.target.value)}
+        placeholder="Paste a state here, then press PASTE again"
+        spellCheck={false}
+        sx={{
+          // Monospace and a step down, as the readouts are: this is a block of
+          // numbers to be read, and its lines are long.
+          "& .MuiInputBase-input": {
+            fontFamily: "monospace",
+            fontSize: 11,
+            lineHeight: 1.4,
+          },
+        }}
+      />
+
+      {/* Room for what came of the last press, kept whether or not there is
+          anything to say, and scrolled rather than grown when there is a lot:
+          a message that appeared and disappeared would move the drawing. */}
+      <Box sx={{height: STATE_MESSAGE_HEIGHT, overflowY: "auto"}}>
+        <Typography
+          variant="caption"
+          color={stateProblems.length > 0 ? "warning.main" : "text.secondary"}
+          sx={{display: "block", whiteSpace: "pre-line"}}
+        >
+          {stateProblems.length > 0
+            ? `Nothing was applied.\n${stateProblems.join("\n")}`
+            : stateNote}
+        </Typography>
+      </Box>
+
+      <Typography variant="caption" color="text.secondary">
+        The copied state can be used to restore the complete state of the
+        viewer at a later time, including which configuration is on screen.
+        Paste the entire state back in to put the view where it was, or paste
+        in only the part to change: settings not included will not be changed.
+        Using the state from a different project will cause the viewer to
+        change projects and then restore the state.
+      </Typography>
     </Box>
   );
 
@@ -2102,6 +2634,7 @@ function ProjectEnumVisReactPageImpl() {
         )}
 
         {header}
+        {stateStrip}
         {navigation}
 
         {/* A project with no enumerations is an ordinary state and not a
