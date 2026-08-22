@@ -19,6 +19,18 @@
 // `parsePrimViewState`.
 
 import {
+  formatViewStateText,
+  group,
+  members,
+  readBoolean,
+  readChoice,
+  readMatrix,
+  readNumber,
+  readObject,
+  readString,
+  readVector,
+} from "./viewStateText.ts";
+import {
   ROTATION_ANGLE_MAX,
   ROTATION_ANGLE_MIN,
   VIEW_AXES_MODE_LABELS,
@@ -196,15 +208,9 @@ export interface AppliedOperations {
 // against the day a field has to change its meaning rather than its name.
 export const PRIM_VIEW_STATE_VERSION = 1;
 
-// Every value a choice may take, kept as a record of its type rather than a
-// list: adding a choice to one of these unions without adding it here does not
-// compile. Type-only imports above, so none of this reaches for the view
-// itself -- which would bring three.js along and put this module out of reach
-// of a test.
-function members<T extends string>(all: Record<T, null>): T[] {
-  return Object.keys(all) as T[];
-}
-
+// Every value a choice may take. Type-only imports above, so none of this
+// reaches for the view itself -- which would bring three.js along and put this
+// module out of reach of a test. See `members` in `viewStateText.ts`.
 const PROJECTIONS = members<PrimProjection>({
   "single-point": null,
   orthographic: null,
@@ -235,64 +241,10 @@ const AXES_ORDERS = Object.keys(VIEW_AXES_ORDERS) as ViewAxesOrder[];
 
 // -- Writing --
 
-// The state as text: JSON, laid out to be read.
+// The state as text: JSON, laid out to be read. See `viewStateText.ts` for the
+// layout, which the enumerations viewer's state is written in as well.
 export function formatPrimViewState(state: PrimViewState): string {
-  return stringify(rounded({version: PRIM_VIEW_STATE_VERSION, ...state}), "");
-}
-
-// How many decimals a number is written to.
-//
-// The camera's axes are the reason there is a limit at all: a view that has
-// been dragged into place carries a tail of floating point with it, and
-// "4.440892098500626e-16" is zero to anyone reading -- and to the view, which
-// squares the axes up again when it takes them back. Six decimals is far finer
-// than the tolerance any of this is worked out to.
-const DECIMALS = 6;
-
-function rounded(value: unknown): unknown {
-  if (typeof value === "number") {
-    return Number(value.toFixed(DECIMALS));
-  }
-  if (Array.isArray(value)) {
-    return value.map(rounded);
-  }
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, rounded(item)]),
-    );
-  }
-  return value;
-}
-
-// JSON.stringify's own layout puts every number of a matrix on a line of its
-// own, which turns a three by three into fifteen lines and hides the shape of
-// it. Here a row of numbers stays on one line and nothing else does.
-function stringify(value: unknown, indent: string): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value) ?? "null";
-  }
-
-  const inner = `${indent}  `;
-
-  if (Array.isArray(value)) {
-    if (value.length === 0) {
-      return "[]";
-    }
-    if (value.every((item) => item === null || typeof item !== "object")) {
-      return `[${value.map((item) => JSON.stringify(item)).join(", ")}]`;
-    }
-    const items = value.map((item) => `${inner}${stringify(item, inner)}`);
-    return `[\n${items.join(",\n")}\n${indent}]`;
-  }
-
-  const entries = Object.entries(value).filter(([, item]) => item !== undefined);
-  if (entries.length === 0) {
-    return "{}";
-  }
-  const lines = entries.map(
-    ([key, item]) => `${inner}${JSON.stringify(key)}: ${stringify(item, inner)}`,
-  );
-  return `{\n${lines.join(",\n")}\n${indent}}`;
+  return formatViewStateText(PRIM_VIEW_STATE_VERSION, state);
 }
 
 // -- Reading --
@@ -688,157 +640,4 @@ function readSiteRep(
     matrix_frac: matrix,
     tau_frac: taus as number[][],
   };
-}
-
-// A group with nothing read out of it is not a group: `{"markers": {}}` says
-// nothing about the markers, and a field left undefined is one the state does
-// not name. Neither belongs in what comes back, which is read field by field by
-// whoever applies it.
-function group<T extends object>(fields: T): T | undefined {
-  const named = Object.entries(fields).filter(([, value]) => value !== undefined);
-  return named.length === 0 ? undefined : (Object.fromEntries(named) as T);
-}
-
-function readObject(
-  value: unknown,
-  where: string,
-  problems: string[],
-): Record<string, unknown> | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    problems.push(`${where}: expected a group of settings, in braces.`);
-    return undefined;
-  }
-  return value as Record<string, unknown>;
-}
-
-function readString(
-  value: unknown,
-  where: string,
-  problems: string[],
-): string | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (typeof value !== "string") {
-    problems.push(`${where}: expected text.`);
-    return undefined;
-  }
-  return value;
-}
-
-function readBoolean(
-  value: unknown,
-  where: string,
-  problems: string[],
-): boolean | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (typeof value !== "boolean") {
-    problems.push(`${where}: expected true or false.`);
-    return undefined;
-  }
-  return value;
-}
-
-function readChoice<T extends string>(
-  value: unknown,
-  allowed: T[],
-  where: string,
-  problems: string[],
-): T | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (typeof value !== "string" || !allowed.includes(value as T)) {
-    problems.push(`${where}: expected one of ${allowed.join(", ")}.`);
-    return undefined;
-  }
-  return value as T;
-}
-
-function readNumber(
-  value: unknown,
-  where: string,
-  problems: string[],
-  bounds: {min?: number; max?: number; integer?: boolean},
-): number | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    problems.push(`${where}: expected a number.`);
-    return undefined;
-  }
-  if (bounds.integer && !Number.isInteger(value)) {
-    problems.push(`${where}: expected a whole number.`);
-    return undefined;
-  }
-  if (
-    (bounds.min !== undefined && value < bounds.min) ||
-    (bounds.max !== undefined && value > bounds.max)
-  ) {
-    const range =
-      bounds.max === undefined
-        ? `${bounds.min} or more`
-        : `between ${bounds.min} and ${bounds.max}`;
-    problems.push(`${where}: expected ${range}.`);
-    return undefined;
-  }
-  return value;
-}
-
-function readVector(
-  value: unknown,
-  where: string,
-  problems: string[],
-  options: {integer?: boolean} = {},
-): number[] | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (!Array.isArray(value) || value.length !== 3) {
-    problems.push(`${where}: expected three numbers.`);
-    return undefined;
-  }
-  const read = value.map((entry, i) =>
-    readNumber(entry, `${where}[${i}]`, problems, {integer: options.integer}),
-  );
-  return read.every((entry) => entry !== undefined)
-    ? (read as number[])
-    : undefined;
-}
-
-// Rows of three, whole numbers unless said otherwise: the matrices the
-// settings name are a transformation to a supercell, the two vectors of a
-// chosen grid cell, and a site coordinate rep, all of them integer -- and a
-// Cartesian rotation, which is not.
-function readMatrix(
-  value: unknown,
-  where: string,
-  problems: string[],
-  rows = 3,
-  options: {integer?: boolean} = {},
-): number[][] | undefined {
-  const integer = options.integer ?? true;
-  if (value === undefined) {
-    return undefined;
-  }
-  if (!Array.isArray(value) || value.length !== rows) {
-    const said: Record<number, string> = {2: "two", 3: "three"};
-    problems.push(
-      `${where}: expected ${said[rows] ?? rows} rows of three` +
-        `${integer ? " whole" : ""} numbers.`,
-    );
-    return undefined;
-  }
-  const read = value.map((row, i) =>
-    readVector(row, `${where}[${i}]`, problems, {integer}),
-  );
-  return read.every((row) => row !== undefined)
-    ? (read as number[][])
-    : undefined;
 }

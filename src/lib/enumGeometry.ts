@@ -13,6 +13,15 @@ import axios from "axios";
 import {getApiServerUrl} from "../functions";
 import type {TransformationMatrix} from "./primGeometry.ts";
 
+// Naming, which is arithmetic on strings and is kept where a test can read it.
+// Re-exported here so a caller holding these payloads need not know the two
+// modules are separate.
+export {
+  configurationName,
+  configurationParts,
+  volumeFromSupercellName,
+} from "./enumNames.ts";
+
 // Which of an enumeration's two collections to read.
 //
 // The names the Bokeh enumeration view gives them are "configuration_set" and
@@ -192,23 +201,6 @@ export function asTransformationMatrix(T: number[][]): TransformationMatrix {
     [T[1][0], T[1][1], T[1][2]],
     [T[2][0], T[2][1], T[2][2]],
   ];
-}
-
-// A configuration's full name, "SCEL4_1_2_2_0_0_0/3".
-export function configurationName(
-  supercell_name: string,
-  configuration_id: string,
-): string {
-  return `${supercell_name}/${configuration_id}`;
-}
-
-// The volume a supercell name states, read off the name itself.
-//
-// "SCEL4_1_2_2_0_0_0" is four prim cells. The number is also `n_unitcells` in
-// the payload; this is for the places that have a name and nothing else.
-export function volumeFromSupercellName(name: string): number | null {
-  const match = /^SCEL(\d+)_/.exec(name);
-  return match === null ? null : Number(match[1]);
 }
 
 // --- A configuration's own symmetry ---

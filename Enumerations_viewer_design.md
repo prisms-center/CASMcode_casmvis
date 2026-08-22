@@ -62,7 +62,8 @@ with a 422: finding a configuration's factor group is quadratic in the cell.
 |---|---|
 | **Route** | `/project/:proj_id/enum/react/vis`, with a sidebar entry |
 | **App bar** | project · enumeration · source |
-| **Above the drawing** | the configuration's name; `N sites` / `N highlighted` chips; `RESET VIEW`; `PERSP \| ORTHO` |
+| **Above the drawing** | the configuration's name with its `N sites` / `N highlighted` chips beside it; `VIEW` (`PERSP \| ORTHO`, `RESET`) and `STATE` (`COPY`, `PASTE`) as named groups at the far edge |
+| **Copy and restore** | the whole view as JSON, the configuration included, in a strip that opens under the bar |
 | **Choosing one** | supercell (a set only) · page · configuration · stepper · `n of N` |
 | **Summary block** | lattice rows, `P→U` / `U→S` / `P→S`, volumes as ratios — symmetry rows silent, see below |
 | **Rail** | Highlighting · Markers · Occupants · Repetition · View options · Background grid · Projection axes |
@@ -71,8 +72,8 @@ with a 422: finding a configuration's factor group is quadratic in the cell.
 
 Shared with the prim viewer rather than copied: `PrimStructureView`,
 `SettingsPanel`, `SummaryBlock`, `primSummary`, `ProjectionAxesControl`,
-`MarkersSettings`, `primViewChips`, `primViewChrome`, and the whole
-`/prim/supercell/` geometry path including its server-side cache.
+`MarkersSettings`, `primViewChips`, `primViewChrome`, `viewStateText`, and the
+whole `/prim/supercell/` geometry path including its server-side cache.
 
 `MarkersSettings` is the whole Markers section and not just its parts: the
 three settings are about how a marker is *drawn* and not about what it stands
@@ -89,6 +90,9 @@ New and shared-in-principle, for the viewers that come after this one:
 | `configurationDrawing.ts` | an occupation and a symmetry answer → a draw table, a site expansion, and a per-site symmetry label |
 | `configurationSymmetry.ts` | what a configuration may be highlighted by, and whether a symmetry answer may be shown against it |
 | `siteAttributes.ts`, `speciesColors.ts` | split out of `primGeometry.ts` so they load without axios |
+| `enumViewState.ts` | the whole view as text, to copy out and paste back |
+| `enumNames.ts` | naming a configuration and splitting a name back up — split out of `enumGeometry.ts` for the axios reason |
+| `viewStateText.ts` | the layout a state is written in and the readers that take it back, shared with the prim viewer |
 
 `configurationSymmetry.ts` is split from `enumGeometry.ts` for the reason
 `siteAttributes.ts` is split from `primGeometry.ts`: `configurationDrawing.ts`
@@ -105,7 +109,6 @@ configurations. That is the seam a third viewer should use.
 |---|---|
 | **Symmetry section** | the largest gap; the prim viewer's whole section has no counterpart. The route that would drive it now exists — `n_factor_group_operations` is the configuration's own group order — and applying an operation is still to be built |
 | **Summary symmetry rows** | `/prim/symmetry/` and `/prim/supercell/symmetry/` are not called here, so `PRIM` / `SUPER` / `OPS` stay blank. The configuration's own group order is in hand and has no row of its own yet |
-| **Copy and restore** | no view state, no `COPY STATE` / `RESTORE` |
 | **Legend** | `drawnOccupants` is computed and never drawn |
 | **Deep links** | read on mount only, and never written back |
 
@@ -196,6 +199,72 @@ most repetitions are one number, and the ones that are not are worth nine.
 Its closed header reads the number of cells (`8 cells`) and says nothing at
 `×1`, following the rule that a section whose default is *nothing chosen* stays
 silent.
+
+### The bar is the prim viewer's bar, and its state carries a configuration
+
+The two viewers' bars had drifted into two different shapes for the same three
+jobs — say what is on screen, say how much of it is drawn, and hold what acts
+on all of it — so this one is now laid out as the prim viewer's is.
+
+```
+CONFIGURATION                    VIEW ─────────────────   STATE ──────────
+SCEL4_2_2_1_0_1_0/3  [8 sites]   [ PERSP | ORTHO ] [ RESET ]  [ COPY ] [ PASTE ]
+```
+
+**The chips sit beside the name, not across the bar from it.** They count what
+is drawn *of this configuration*, so they belong to the subject and read as a
+second line of it. Pushed to the far edge they were flush against the caps and
+read as another group of presses — a row of outlined pills, half of which do
+nothing when clicked. They also say nothing while there is no configuration:
+`0 sites` before one has loaded is a count of a drawing that was never asked
+for, which is the rule the prim viewer's bar already followed.
+
+**The presses are two named groups**, the eyebrow carrying the noun and each cap
+keeping its verb. That is the prim viewer's decision and its reasoning is
+recorded there; what it renames here is `RESET VIEW`, which becomes `RESET`
+under `VIEW`.
+
+**`COPY` and `PASTE` are new, and the state they carry names a configuration.**
+This is the one group where the two viewers' states genuinely differ. A prim is
+the project's and the route names it; a configuration is one row of one listing
+of one enumeration, and none of that is in the route — so the state carries the
+enumeration, whether it is being read as a set or as a list, and the
+configuration's own full name.
+
+*The name, and not the three fields it is made of.* `SCEL4_2_2_1_0_1_0/3` is
+what a reader recognises, what the bar above the drawing already shows, and what
+they would type; the supercell and the id are split back out of it when the
+state is put on. A name that will not split is refused before anything is
+applied, which is the point of splitting it in the reader rather than in the
+page: a bare `3` would otherwise be taken as a name, find nothing, and look like
+a configuration that had gone missing.
+
+*The repetition carries its matrix and not its mode.* The three caps above the
+boxes are worked out afresh from the matrix, exactly as the prim viewer's
+Supercell settings do it and for the same reason — a mode read back from a text
+could contradict the matrix under it, and a mode computed from it cannot. The
+configuration's own cell `P→U` is not in the state at all: the configuration
+fixes it and nobody types it, so naming it would be naming something that
+cannot be set.
+
+**Applying it is a chain and not an assignment**, which is why this took more
+than the prim viewer's version. The enumerations arrive, then the supercells of
+one, then a window of its configurations, and only that last answer can say
+where a name sits in the listing. So the request is parked in a ref and the two
+effects that already read `?supercell_name=` and `?configuration_id=` consult it
+first — it is the same question, asked by a press instead of by a URL. A token
+that goes up alongside it makes the chain re-run even when the state names the
+enumeration already open, which would otherwise set nothing those effects watch.
+
+**What is refused, and what is merely reported.** A text that is not JSON, a
+choice that is not one of the choices, a matrix that is not three rows of three
+whole numbers, a name that will not split — all refused whole, and nothing is
+applied. A supercell the enumeration does not have, or a configuration not in
+the window that arrived, is *reported*: the settings around it were applied and
+saying otherwise would be false. Both cases say which name they could not find.
+
+There is no `symmetry` group and no `applied`, because neither is built here.
+When they arrive they take the names the prim viewer already gives them.
 
 ### Choosing a configuration lives above the drawing, not in the rail
 
@@ -616,10 +685,13 @@ answering it that way covers both with one piece of arithmetic.
   two cannot give — its own factor group order, which is in hand — and that row
   is where the `is_primitive` note should end up, rather than in Highlighting
   where it sits now.
-- **Copy and restore.** The prim viewer's view state, and its `COPY STATE` /
-  `RESTORE` caps, have no counterpart yet. A configuration's state has one more
-  thing in it — which configuration — and `configurationName` is the form it
-  should take.
+- **A pasted configuration is looked for in the window held.** `PASTE` finds a
+  configuration by name in the window of the listing that arrives, which is the
+  same limit `?configuration_id=` has always had; a configuration further down
+  a long listing is not found. Unlike the deep link it says so rather than
+  leaving the view where it was without a word, but saying so is not finding
+  it. What would fix it is the route answering where a name sits in its own
+  listing, which nothing asks for yet.
 - **Deep links apply on load only.** `?enum_id=`, `?supercell_name=` and
   `?configuration_id=` work on a fresh mount and are not watched afterwards, so
   editing them in the address bar of a page already showing this route does
