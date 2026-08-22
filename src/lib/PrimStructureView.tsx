@@ -271,6 +271,24 @@ function sphereArgs(count: number): [number, number, number] {
 // not what is being read anyway.
 export const HOVER_LIMIT = 20000;
 
+// How far the pointer may travel between going down and coming up and still
+// count as a pick rather than a drag.
+//
+// react-three-fiber fires a click handler on whatever was under the pointer
+// when it went *down*, however far it travelled before coming up: its own
+// distance check guards only the path where nothing was hit. Atoms are large
+// on screen here, so an orbit drag that starts and ends on the same one would
+// otherwise move the pivot in the middle of the drag. `event.delta` is that
+// distance in pixels.
+//
+// Measured from the *second* press of the double-click, so an ordinary one is
+// a pixel or two and a hand that shakes is a few more; a drag meant as a drag
+// is tens. Four is chosen from that gap and not from the two the library
+// allows a miss: the cost of being tight here is a double-click that does
+// nothing, which reads as the feature being broken, and the cost of being
+// loose is a nudge-drag that recenters -- which one press of RESET undoes.
+const CLICK_SLOP = 4;
+
 // The card that reads out the hovered site: how far it stands off the atom,
 // and how close it may come to the edge of the drawing.
 const HOVER_CARD_GAP = 8;
@@ -2000,6 +2018,7 @@ function Sites({
   motionRef,
   hoverEnabled,
   onHover,
+  onPick,
 }: {
   siteDraw: SiteDrawParams[];
   drawn: DrawnSite[];
@@ -2012,6 +2031,9 @@ function Sites({
   motionRef: MotionRunRef;
   hoverEnabled: boolean;
   onHover: (index: number | null) => void;
+
+  // Double-clicked, and meant: the site the view is to turn about.
+  onPick: (index: number) => void;
 }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((state) => state.invalidate);
@@ -2052,6 +2074,14 @@ function Sites({
     onHover(event.instanceId === undefined ? null : event.instanceId);
   };
 
+  const handlePick = (event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    if (event.delta > CLICK_SLOP || event.instanceId === undefined) {
+      return;
+    }
+    onPick(event.instanceId);
+  };
+
   return (
     <instancedMesh
       ref={meshRef}
@@ -2060,9 +2090,13 @@ function Sites({
       args={[undefined, undefined, drawn.length]}
       onPointerMove={hoverEnabled ? handleMove : undefined}
       onPointerOut={hoverEnabled ? () => onHover(null) : undefined}
-      // Without a handler r3f would not raycast this mesh anyway; this also
-      // keeps it out of any other hit test.
-      raycast={hoverEnabled ? undefined : () => null}
+      // Picking is offered whatever the block size, where hovering is not.
+      // The two cost differently: hovering raycasts on every pointer move,
+      // and this raycasts once, on a press that was asked for. r3f only
+      // raycasts a mesh for a pointer *move* if it carries a move handler, so
+      // above `HOVER_LIMIT` -- where there is none -- a pointer merely
+      // crossing the drawing still costs nothing.
+      onDoubleClick={handlePick}
     >
       <sphereGeometry args={sphereArgs(drawn.length)}/>
       <meshStandardMaterial
@@ -3351,6 +3385,33 @@ export function PrimStructureView({
   // The view is laid out with margins rather than a width: a block fills what
   // is left of the page, so a wider window makes the view wider rather than
   // the gutters.
+  // -- Where a turn pivots --
+  //
+  // The point the camera looks at, which is both what a turn of the view goes
+  // about and what sits at the middle of the drawing -- see `RotationControl`
+  // for the turns themselves. Moving it is a pan and nothing else: the aim
+  // and the zoom are kept, so what changes is which point holds still.
+  //
+  // Written straight into the ref `FrameCamera` reads, rather than reported
+  // out and handed back as `viewStand`: the camera is this component's, and a
+  // round trip through the page would only put the same numbers back. The
+  // page still sees it, since `rememberView` publishes the target on the link
+  // and the settings text is written from there.
+  const setPivot = (target: number[]) => {
+    requestedStandRef.current = {
+      target: [...target],
+      height: viewRef.current?.viewHeight ?? link.viewHeight,
+    };
+    setApplyToken((token) => token + 1);
+  };
+
+  const pickPivot = (index: number) => {
+    const site = drawn[index];
+    if (site) {
+      setPivot(site.coordinate_cart);
+    }
+  };
+
   const hoveredSite = hovered === null ? null : drawn[hovered];
 
   // Not a hook: everything from here down is past the early return above, and
@@ -3426,6 +3487,12 @@ export function PrimStructureView({
           border: `1px solid ${chrome.viewBorder}`,
           borderRadius: VIEW_RADIUS,
           overflow: "hidden",
+          // A crosshair over an atom, and not a hand: the hand says a single
+          // press does something, and here one does not. Only where hovering
+          // is on -- above `HOVER_LIMIT` nothing knows what is under the
+          // pointer until it is double-clicked, and the line below the
+          // drawing is what says so.
+          cursor: hovered !== null ? "crosshair" : "default",
         }}
       >
         {/* Drawn only when something changes: a prim sits still most of the
@@ -3433,7 +3500,19 @@ export function PrimStructureView({
             same picture is the view's largest cost when nothing is happening.
             Every mutation this file makes to a three.js object -- the instance
             matrices, the camera -- has to call `invalidate()` to be seen. */}
-        <Canvas dpr={[1, 2]} frameloop="demand">
+        <Canvas
+          dpr={[1, 2]}
+          frameloop="demand"
+          // Double-clicking past every atom puts the pivot back where the
+          // view starts it: the middle of the block of cells. r3f reaches a
+          // miss only when the pointer has hardly moved, so a drag that ends
+          // over empty space does not land here.
+          onPointerMissed={(event) => {
+            if (event.type === "dblclick") {
+              setPivot(view.center);
+            }
+          }}
+        >
           {projection === "orthographic" ? (
             <OrthographicCamera makeDefault={true} position={[0, -1, 0]}/>
           ) : (
@@ -3531,6 +3610,7 @@ export function PrimStructureView({
             motionRef={motionRef}
             hoverEnabled={hoverEnabled}
             onHover={setHovered}
+            onPick={pickPivot}
           />
           <HighlightOutlines
             siteDraw={siteDraw}
@@ -3687,8 +3767,10 @@ export function PrimStructureView({
       >
         <Typography variant="caption" color="text.secondary">
           {hoverEnabled
-            ? "drag to rotate, scroll to zoom, hover a site for its data"
-            : `drag to rotate, scroll to zoom, no hover above ${HOVER_LIMIT.toLocaleString()} sites`}
+            ? "drag to rotate, scroll to zoom, hover a site for its data, " +
+              "double-click to set the rotation pivot"
+            : "drag to rotate, scroll to zoom, double-click to set the " +
+              `rotation pivot, no hover above ${HOVER_LIMIT.toLocaleString()} sites`}
         </Typography>
       </Box>
       {/* What the grid behind the structure is made of, or why there is none.

@@ -435,6 +435,67 @@ names all five at once and is what the axis labels beside it are read against.
 And the line below is a reading where this is a control — a control sharing a
 line with a reading is a row that changes width every time the reading does.
 
+**What a turn goes about is the point the camera looks at**, which is also the
+point at the middle of the drawing — the two are the same thing, since the
+camera is aimed at it. It starts at the centre of the block of cells, not at
+the Cartesian origin: for the FCC prim that is ½(a + b + c), some 3.5 Å away
+from the atom at the origin. A turn never moves it, and a pan is the only
+thing that does.
+
+That matters because it decides what holds still. Turning about `a` fixes the
+*direction* of `a`; pivoting on a point fixes a *point*. A line needs both, so
+the drawn `a` axis holds still only when the pivot lies on it — which, since
+the lattice vectors are drawn from the origin, means the origin, or an atom
+along `a` from it.
+
+**Decided — double-click a site to set the pivot, and double-click past every
+atom to put it back.** The line under the drawing says so:
+`double-click to set the rotation pivot`. The view pans so the site picked
+sits at the middle, which is the whole of the feedback the gesture needs: the
+pivot is the middle of the view, so putting it there is showing it.
+
+Double-click and not a single click, for two reasons. A single click is the
+scarcer gesture — nothing on a site answers a click today, and picking a site
+to highlight it is the obvious thing to want that gesture for later. And
+double-click to recentre is what CAD viewers already bind: Fusion, Onshape and
+SketchUp all take it. The cost is that a gesture nobody can see has to be
+written down, which is what the line under the drawing is for.
+
+The pointer is a **crosshair** over a site and the ordinary arrow elsewhere. Not
+the hand: a hand says a single press does something, and here one does not.
+
+**A drag is guarded against, because the library does not guard it.**
+react-three-fiber fires a click handler on whatever was under the pointer when
+it went *down*, however far it travelled before coming up — its own distance
+check covers only the path where nothing was hit. Atoms are large on screen, so
+an orbit drag that began and ended on one could otherwise move the pivot in the
+middle of the drag. The handler drops anything that travelled more than
+`CLICK_SLOP` = 4 px. Four and not the library's two: an ordinary double-click
+is a pixel or so and a shaky hand a few more, while a drag meant as a drag is
+tens — and a double-click that silently does nothing reads as the feature being
+broken, where a nudge that recenters is one press of `RESET` away.
+
+**Decided — cell line intersections are not pivot points.** They were wanted
+for the same reason the origin is: a lattice point is where the symmetry lives.
+Three things against. They are not objects — the cell lines are `Line`
+primitives, so a ray returns a point *along* a line and never a crossing, and
+picking one would mean invisible proxies at every corner. Those proxies land on
+a hit test the view already treats as expensive: `InstancedMesh.raycast` walks
+every instance with no acceleration structure, which is why hovering is turned
+off above `HOVER_LIMIT` sites at all. And they are ambiguous on screen, since
+corners at different depths cross in projection — a reader would double-click
+the crossing they can see and get the corner behind it. Atoms have none of
+these problems: they are solid, they occlude, and they are already picked.
+
+What they would have been most wanted for is the origin, and a press that names
+the origin outright serves that better than aiming at it does.
+
+**Deferred — the point a symmetry element is drawn through.** A good pivot, and
+the right way in is the drawn element itself rather than a general set of
+pickable points: the element is only on screen while the Symmetry section is
+showing one, and a pivot target that comes and goes with an unrelated setting
+is a surprise.
+
 ### The Summary block
 
 *Built on 2026-08-21. What follows is what it does, with the reasoning that
