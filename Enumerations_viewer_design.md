@@ -68,6 +68,7 @@ with a 422: finding a configuration's factor group is quadratic in the cell.
 | **Rail** | Highlighting · Markers · Occupants · Repetition · View options · Background grid · Projection axes |
 | **Drawing** | occupation drives colour; molecules expand to atoms; vacancies drawn or hidden; periodic images; occupation and block always shown as a matched pair |
 | **Symmetry per site** | the configuration's own asymmetric units and site point groups, from the route above — highlighted by, and named on the hover card |
+| **Legend** | one marker and one name per occupant drawn, molecules by their atoms — the vector rows under it are not built |
 
 Shared with the prim viewer rather than copied: `PrimStructureView`,
 `SettingsPanel`, `SummaryBlock`, `primSummary`, `ProjectionAxesControl`,
@@ -88,6 +89,7 @@ New and shared-in-principle, for the viewers that come after this one:
 | `primOccupants.ts` | what each occupant is made of, parsed from the prim's own JSON |
 | `configurationDrawing.ts` | an occupation and a symmetry answer → a draw table, a site expansion, and a per-site symmetry label |
 | `configurationSymmetry.ts` | what a configuration may be highlighted by, and whether a symmetry answer may be shown against it |
+| `drawnOccupants.ts`, `OccupantLegend.tsx` | which occupants a drawing shows, and the box in the corner that names them |
 | `siteAttributes.ts`, `speciesColors.ts` | split out of `primGeometry.ts` so they load without axios |
 
 `configurationSymmetry.ts` is split from `enumGeometry.ts` for the reason
@@ -95,9 +97,11 @@ New and shared-in-principle, for the viewers that come after this one:
 needs it, and that module is kept loadable without axios so it can be tested on
 its own.
 
-`PrimStructureView` gained exactly three optional props — `siteExpansion`,
-`drawTable` and `siteSymmetry` — and knows nothing about occupation or about
-configurations. That is the seam a third viewer should use.
+`PrimStructureView` gained exactly four optional props — `siteExpansion`,
+`drawTable`, `siteSymmetry` and `legend` — and knows nothing about occupation
+or about configurations. That is the seam a third viewer should use. `legend`
+is rows and not a node: where the legend goes is a property of the view's own
+corners, which already have the gizmo and the dials in one of them.
 
 ### Not built
 
@@ -106,7 +110,7 @@ configurations. That is the seam a third viewer should use.
 | **Symmetry section** | the largest gap; the prim viewer's whole section has no counterpart. The route that would drive it now exists — `n_factor_group_operations` is the configuration's own group order — and applying an operation is still to be built |
 | **Summary symmetry rows** | `/prim/symmetry/` and `/prim/supercell/symmetry/` are not called here, so `PRIM` / `SUPER` / `OPS` stay blank. The configuration's own group order is in hand and has no row of its own yet |
 | **Copy and restore** | no view state, no `COPY STATE` / `RESTORE` |
-| **Legend** | `drawnOccupants` is computed and never drawn |
+| **Legend's lattice vector rows** | the occupant rows ship; the `a, b, c — prim` rows under them wait on what decides vector equivalence, which is open in `Prim_viewer_design.md` |
 | **Deep links** | read on mount only, and never written back |
 
 ### Not exercised
@@ -550,6 +554,37 @@ SiGe_occ have enumerations, and both are simple binaries. Both paths are covered
 by fixed cases in `configurationDrawing.test.ts` and neither has been seen on
 screen.
 
+### The legend keys markers, so it is atom-level here
+
+The prim viewer's rule — list what is drawn, not what the prim allows — is the
+whole of the legend on that page, where a site is one marker of its default
+occupant. Here it is not enough, and the reason is the section above: a
+molecular occupant is *not* a marker. What is on screen is a C and an O half an
+Ångström either side of the site, and a legend that showed one dot beside
+`CO.x` would be naming something nobody can point at.
+
+So a row is a marker. A molecular occupant takes one row per atom drawn, named
+for the atom with the occupant after it — `C — CO.x` — and repeated atoms are
+one row, an `O2` being one marker drawn twice. An atomic occupant is one row of
+its own name, which is every row on a binary and is why the common case reads
+as `Mg` / `Cd`.
+
+Two things this settles that only a configuration could raise:
+
+- **A hidden vacancy is not a row.** `showVacancies` off leaves the site with
+  no marker at all, and the drawn set is asked of the spheres an occupant
+  builds rather than of the occupant, so whatever stops it drawing stops its
+  row too.
+- **The order is the prim's, not the occupation's.** Walking the occupation
+  gives the order the occupants were first met in, which changes from one
+  configuration to the next — stepping a list would shuffle the rows under the
+  reader for no reason but which site came first.
+
+`ConfigurationDrawing.drawnOccupants` was written for this and was occupant
+names alone. It is now `legend`, built in the same pass and expanded through
+`drawnOccupants.ts`: two answers to "what is drawn", one of them a name and one
+a marker, is the drift a second list invites.
+
 
 ## What was got wrong, and what it looked like
 
@@ -625,7 +660,8 @@ answering it that way covers both with one piece of arithmetic.
   editing them in the address bar of a page already showing this route does
   nothing. Nothing writes them back either, so the address bar does not follow
   the selection and a configuration on screen cannot be copied out of it.
-- **The legend.** `drawnOccupants` is computed and not yet drawn. The prim
-  viewer's rule — list the occupants that actually appear, not the ones the prim
-  allows — is what it should follow, and a configuration is where that rule
-  finally earns its keep.
+- **The legend's lattice vector rows.** The occupant rows are built; the rows
+  naming the drawn lattice vectors are not, and they wait on what decides that
+  two of a set are equivalent — see the legend decision in
+  `Prim_viewer_design.md`. `OccupantLegend.tsx` is a column and takes them
+  under a hairline without moving what is above.

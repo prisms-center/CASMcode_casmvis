@@ -28,6 +28,8 @@ import type {DrawEntry, SiteSymmetryAt} from "./PrimStructureView.tsx";
 import type {SiteExpansion, SiteSphere} from "./drawnSites.ts";
 import type {AtomDrawParams, PrimOccupant} from "./primOccupants.ts";
 import {isVacancy} from "./primOccupants.ts";
+import type {LegendEntry} from "./drawnOccupants.ts";
+import {configurationLegendEntries} from "./drawnOccupants.ts";
 
 // What is picked out in the drawing.
 //
@@ -74,10 +76,19 @@ export interface ConfigurationDrawing {
   // *prim's* answer, which is a claim about a different crystal.
   siteSymmetry: SiteSymmetryAt;
 
-  // The occupants that actually appear in the drawing, in prim occupant order.
-  // The legend lists these and not everything the prim allows -- see the
-  // legend decision in `Prim_viewer_design.md`.
-  drawnOccupants: string[];
+  // The legend's rows: what actually appears in the drawing, and nothing the
+  // prim merely allows -- see the legend decision in `Prim_viewer_design.md`.
+  //
+  // A row per *marker* rather than per occupant, which is what makes this the
+  // drawing's own answer and not a reading of the occupation. A molecular
+  // occupant is drawn as its atoms and so is several markers; an occupant that
+  // draws nothing -- a vacancy with vacancies hidden -- is none at all, and
+  // the site it sits on is empty on screen with no row to say otherwise.
+  //
+  // Built here because this is the one place that knows both which occupants
+  // the configuration puts on its sites and which of those the settings then
+  // draw. The wording and the ordering are `drawnOccupants.ts`.
+  legend: LegendEntry[];
 
   // How many sites the highlight picks out, over the whole configuration
   // rather than over the block drawn. Null when nothing is highlighted.
@@ -292,8 +303,6 @@ export function makeConfigurationDrawing(
   const spheres: (SiteSphere[] | null)[][] = [];
   const spheresHighlighted: (SiteSphere[] | null)[][] = [];
 
-  const drawnOccupants: string[] = [];
-
   // One occupant's spheres, and the table entries they point at.
   const build = (occupant: PrimOccupant, isHighlighted: boolean) => {
     const start = table.length;
@@ -371,7 +380,11 @@ export function makeConfigurationDrawing(
   // the rings on screen; computing them apart is how the two come to disagree.
   const picked = highlight === null ? null : new Uint8Array(occupation.length);
   let highlighted = 0;
-  const seen = new Set<string>();
+  // The occupants found to draw something, which is what the legend is built
+  // from. Every site of the configuration is drawn at least once -- the block
+  // is that cell repeated, never a part of it -- so this pass sees the whole
+  // of what is on screen.
+  const drawn = new Set<string>();
   for (let index = 0; index < occupation.length; index++) {
     // Sublattice-major, as `siteIndexAt` explains: the sublattice is the
     // quotient, not the remainder.
@@ -380,13 +393,17 @@ export function makeConfigurationDrawing(
     if (site === undefined) {
       continue;
     }
-    const name = site.occ_dof[occupation[index]];
+    const k = occupation[index];
+    const name = site.occ_dof[k];
     if (name === undefined) {
       continue;
     }
-    if (!seen.has(name)) {
-      seen.add(name);
-      drawnOccupants.push(name);
+    // Asked of the spheres rather than of the occupant, so that whatever
+    // decides an occupant draws nothing decides its legend row too. A hidden
+    // vacancy is on the site and off the screen, and a legend that named it
+    // would be pointing at a marker nobody can find.
+    if (spheres[b][k] !== null) {
+      drawn.add(name);
     }
     if (
       picked !== null &&
@@ -437,7 +454,13 @@ export function makeConfigurationDrawing(
     table,
     expansion,
     siteSymmetry,
-    drawnOccupants,
+    legend: configurationLegendEntries(
+      geometry.sites,
+      occupants,
+      drawn,
+      atomParams,
+      fallbackColor,
+    ),
     // Null rather than zero when nothing is highlighted: zero is the honest
     // answer to a question nobody asked, and it is what leaves the chip off.
     highlighted: highlight === null ? null : highlighted,
