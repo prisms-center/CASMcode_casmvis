@@ -32,7 +32,8 @@
 // shut or open, because what those rows say as a matrix is typed is the
 // reading the block is watched for. See `SummaryBlock.tsx`.
 
-// A 3x3 integer matrix, by its rows, as CASM writes a transformation matrix.
+// A 3x3 matrix, by its rows, as CASM writes a transformation matrix. Whole
+// numbers wherever one is typed; see `unitToSuper` for the one that is read.
 export type Matrix3 = number[][];
 
 // The six parameters of a lattice: three lengths in Angstroms and three
@@ -161,12 +162,17 @@ export interface PrimSummaryInput {
   // `PrimGeometryData.lattice_vectors`. Null before the prim has arrived.
   latticeVectors: number[][] | null;
 
-  // `T_unit`, the matrix in the Supercell settings.
+  // `P->U`, the cell the drawing is read in: the PRIM -> UNIT matrix in the
+  // Supercell settings. Whole numbers, a unit cell being a supercell of the
+  // prim like any other.
   primToUnit: Matrix3;
 
-  // `M`, which multiplies the unit cell into the supercell drawn. A scalar
-  // `Mult.` today, so a multiple of the identity; a full matrix once the
-  // redesigned Supercell settings can set one.
+  // `U->S`, which multiplies that cell into the supercell drawn.
+  //
+  // A full matrix, and the only one of the three that can arrive as fractions:
+  // a supercell typed straight into `P->S` need be no whole number of the unit
+  // cells it is being read in, and `formatEntry` writes what it then says.
+  // Zeros throughout where the unit cell has no volume to divide into.
   unitToSuper: Matrix3;
 
   symmetry: PrimSymmetry | null;
