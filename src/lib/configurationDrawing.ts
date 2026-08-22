@@ -21,26 +21,58 @@
 import type {PrimGeometryData} from "./primGeometry.ts";
 import type {PrimSiteAttribute} from "./siteAttributes.ts";
 import {siteAttributeMatches} from "./siteAttributes.ts";
-import type {DrawEntry} from "./PrimStructureView.tsx";
+import type {ConfigurationSymmetryData} from "./enumGeometry.ts";
+import type {ConfigurationSymmetryField} from "./configurationSymmetry.ts";
+import {asymmetricUnitAt} from "./configurationSymmetry.ts";
+import type {DrawEntry, SiteSymmetryAt} from "./PrimStructureView.tsx";
 import type {SiteExpansion, SiteSphere} from "./drawnSites.ts";
 import type {AtomDrawParams, PrimOccupant} from "./primOccupants.ts";
 import {isVacancy} from "./primOccupants.ts";
 
 // What is picked out in the drawing.
 //
-// Three rules, because a configuration gives two that the prim cannot: which
-// occupant is on a site, and which species that occupant is. The site
-// attributes the prim highlights by are still meaningful and are the third.
+// Four rules, because a configuration gives three the prim cannot: which
+// occupant is on a site, which species that occupant is, and the
+// configuration's *own* symmetry -- its asymmetric units and its site point
+// groups, which are not the prim's. The prim's remaining site attributes are
+// still meaningful and are the fourth.
+//
+// Only the last kind varies within a sublattice, and that is what shapes this
+// module: a rule answered by `(sublattice, allowed occupant)` can be settled
+// once for the draw table, and a rule answered per *site* cannot.
 export type ConfigurationHighlight =
   | {kind: "site"; attribute: PrimSiteAttribute; value: string}
   | {kind: "occupant"; value: string}
   | {kind: "chemical"; value: string}
+  | {kind: "symmetry"; field: ConfigurationSymmetryField; value: string}
   | null;
+
+// Whether a highlight is one only the configuration's symmetry can answer.
+//
+// The page reads this to know whether a drawing without the symmetry in hand
+// is worth showing: with a symmetry highlight chosen it is not, since a
+// configuration whose rings are all missing reads as "no site has this
+// symmetry" rather than as "not yet".
+export function highlightNeedsSymmetry(
+  highlight: ConfigurationHighlight,
+): boolean {
+  return highlight !== null && highlight.kind === "symmetry";
+}
 
 // The draw table and the expansion that indexes it.
 export interface ConfigurationDrawing {
   table: DrawEntry[];
   expansion: SiteExpansion;
+
+  // What the hover card says about a site's symmetry: the configuration's own
+  // asymmetric unit and site point group, addressed the same way its occupant
+  // is.
+  //
+  // Always a function, and null per site when the symmetry is not in hand --
+  // never absent. A page drawing a configuration hands this to the view
+  // whatever it holds, because the alternative the view falls back to is the
+  // *prim's* answer, which is a claim about a different crystal.
+  siteSymmetry: SiteSymmetryAt;
 
   // The occupants that actually appear in the drawing, in prim occupant order.
   // The legend lists these and not everything the prim allows -- see the
@@ -132,11 +164,24 @@ function makeCellIndex(
   };
 }
 
-// Whether a site holding `occupant` is picked out.
+// Whether one site of the configuration is picked out.
+//
+// Asked per site rather than per (sublattice, occupant), which the first three
+// rules would allow: the fourth is the configuration's own symmetry, and two
+// sites sharing a sublattice and an occupant can be in different orbits with
+// different site symmetry. So this takes the site's linear index and the
+// symmetry answer, and the caller runs it once over the configuration.
+//
+// A symmetry rule with no symmetry in hand matches nothing. That is not the
+// wrong answer being drawn -- it is no answer -- and the page holds the last
+// whole picture rather than showing it, exactly as it does for an occupation
+// whose block has not arrived.
 function matchesHighlight(
   highlight: ConfigurationHighlight,
   site: PrimGeometryData["sites"][number],
   occupant: PrimOccupant | undefined,
+  symmetry: ConfigurationSymmetryData | null,
+  index: number,
 ): boolean {
   if (highlight === null || occupant === undefined) {
     return false;
@@ -148,6 +193,13 @@ function matchesHighlight(
       return occupant.name === highlight.value;
     case "chemical":
       return occupant.chemical_name === highlight.value;
+    case "symmetry": {
+      if (symmetry === null) {
+        return false;
+      }
+      const unit = asymmetricUnitAt(symmetry, index);
+      return unit !== null && unit[highlight.field] === highlight.value;
+    }
   }
 }
 
@@ -163,7 +215,7 @@ export interface ConfigurationDrawingInput {
   // The configuration: one occupant index per site of the supercell, in CASM's
   // own linear site index order, which is sublattice-major -- entry
   // `b * n_unitcells + c`. Not the order the drawn sites come in; see
-  // `occupantIndexAt`, which is the one place that converts.
+  // `siteIndexAt`, which is the one place that converts.
   occupation: number[];
 
   // The unit cells of the *configuration's own* cell, from
@@ -179,6 +231,15 @@ export interface ConfigurationDrawingInput {
   configLatticePoints: number[][];
   configTransformation: number[][];
 
+  // The configuration's own symmetry, or null while it is not in hand.
+  //
+  // Per site, in the same linear site index order as `occupation`, so the two
+  // are read against each other with no rearrangement. It is a separate answer
+  // from a separate request, and the caller has already checked it names this
+  // configuration -- see `symmetryAnswers` -- because a symmetry read onto the
+  // wrong configuration does not look like a delay, it looks like an answer.
+  symmetry: ConfigurationSymmetryData | null;
+
   // Whether a vacancy is drawn. Hidden, its site draws no sphere at all.
   showVacancies: boolean;
 
@@ -192,10 +253,18 @@ export interface ConfigurationDrawingInput {
 //
 // The table is indexed by the triple (sublattice, allowed-occupant, atom),
 // which is small -- two sublattices of two occupants of one atom each, for a
-// binary prim -- and covers every rule there is to draw or highlight by. It is
-// built once per configuration and the per-atom loops then do no lookups at
-// all beyond an array index, which is what keeps a block of a hundred thousand
-// atoms drawable.
+// binary prim -- and covers every rule there is to *draw* by. It is built once
+// per configuration and the per-atom loops then do no lookups at all beyond an
+// array index, which is what keeps a block of a hundred thousand atoms
+// drawable.
+//
+// What the table cannot carry is which sites are picked out, once the rule is
+// the configuration's own symmetry: two sites sharing a sublattice and an
+// occupant can be in different orbits, so one entry cannot answer for both.
+// That is settled per site instead, in a pass over the configuration, and the
+// table holds each triple twice -- once highlighted and once not -- for the
+// expansion to choose between. Twice a handful is still a handful, and the
+// per-atom loops are untouched.
 export function makeConfigurationDrawing(
   input: ConfigurationDrawingInput,
 ): ConfigurationDrawing {
@@ -206,6 +275,7 @@ export function makeConfigurationDrawing(
     occupation,
     configLatticePoints,
     configTransformation,
+    symmetry,
     showVacancies,
     highlight,
     fallbackColor,
@@ -213,53 +283,60 @@ export function makeConfigurationDrawing(
   } = input;
 
   const table: DrawEntry[] = [];
-  // `slot[b][k]` is where sublattice `b` holding its `k`th allowed occupant
-  // starts in the table, and null when that occupant draws nothing.
-  const slot: (number | null)[][] = [];
-  // The spheres each of those draws, prebuilt: the offsets and the table
-  // entries never change while the configuration does not.
+  // The spheres a site of sublattice `b` holding its `k`th allowed occupant
+  // draws, prebuilt: the offsets and the table entries never change while the
+  // configuration does not. Null where that occupant draws nothing.
+  //
+  // Two of them, differing only in which table entries their spheres point at.
+  // `picked` below says which a given site takes.
   const spheres: (SiteSphere[] | null)[][] = [];
+  const spheresHighlighted: (SiteSphere[] | null)[][] = [];
 
   const drawnOccupants: string[] = [];
 
+  // One occupant's spheres, and the table entries they point at.
+  const build = (occupant: PrimOccupant, isHighlighted: boolean) => {
+    const start = table.length;
+    return occupant.atoms.map((atom, a) => {
+      const params = atomParams[atom.name];
+      table.push({
+        color: params ? params.color : fallbackColor,
+        radius: params ? params.radius : fallbackRadius,
+        isHighlighted,
+      });
+      return {
+        drawIndex: start + a,
+        offset_cart: atom.coordinate_cart,
+        occupant: occupant.name,
+        atom: atom.name,
+      };
+    });
+  };
+
   geometry.sites.forEach((site, b) => {
-    slot[b] = [];
     spheres[b] = [];
+    spheresHighlighted[b] = [];
 
     site.occ_dof.forEach((name, k) => {
       const occupant = occupants[name];
       if (occupant === undefined || (!showVacancies && isVacancy(occupant))) {
-        slot[b][k] = null;
         spheres[b][k] = null;
+        spheresHighlighted[b][k] = null;
         return;
       }
 
-      const isHighlighted = matchesHighlight(highlight, site, occupant);
-      const start = table.length;
-      const built: SiteSphere[] = occupant.atoms.map((atom, a) => {
-        const params = atomParams[atom.name];
-        table.push({
-          color: params ? params.color : fallbackColor,
-          radius: params ? params.radius : fallbackRadius,
-          isHighlighted,
-        });
-        return {
-          drawIndex: start + a,
-          offset_cart: atom.coordinate_cart,
-          occupant: occupant.name,
-          atom: atom.name,
-        };
-      });
-
-      slot[b][k] = start;
-      spheres[b][k] = built;
+      spheres[b][k] = build(occupant, false);
+      // Not built at all when nothing is highlighted, so the table stays the
+      // size it was for the case that is on screen most of the time.
+      spheresHighlighted[b][k] =
+        highlight === null ? null : build(occupant, true);
     });
   });
 
   const cellIndexOf = makeCellIndex(configLatticePoints, configTransformation);
   const n_unitcells = configLatticePoints.length;
 
-  // Which occupant sits on a site.
+  // Which site of the configuration a site of the block is.
   //
   // Always through the cell, never through the position in the block. The
   // block is the configuration's cell repeated, so the block's own index runs
@@ -270,40 +347,33 @@ export function makeConfigurationDrawing(
   // image alike, and `makeCellIndex` returns immediately for a point already
   // inside, which is every site when there is no repetition.
   //
-  // The occupation is indexed **sublattice-major**: entry `b * n_unitcells + c`
-  // is sublattice `b` of cell `c`, which is CASM's own linear site index and
-  // what `libcasm.configuration.Configuration.occupation` is ordered by. The
-  // drawn sites are in that order too, so the arithmetic below is the same one
-  // CASM would do.
+  // The result is **CASM's linear site index**: `b * n_unitcells + c` for
+  // sublattice `b` of cell `c`, which is what
+  // `libcasm.configuration.Configuration.occupation` is ordered by and what
+  // the symmetry route's per-site arrays are ordered by too. So one conversion
+  // serves both, and everything per-site is read the same way.
   //
   // It still has to be done. The block is not the supercell: it may repeat the
   // configuration's cell, and it carries periodic images belonging to no cell
   // of it -- so `c` is found by carrying the lattice point back inside rather
   // than by counting drawn spheres, and counting would run off the end of the
   // occupation the moment the repetition is more than one.
-  const occupantIndexAt = (sublattice: number, cell: number[]): number | null => {
+  const siteIndexAt = (sublattice: number, cell: number[]): number | null => {
     const c = cellIndexOf(cell);
-    if (c === null) {
-      return null;
-    }
-    const value = occupation[sublattice * n_unitcells + c];
-    return value === undefined ? null : value;
+    return c === null ? null : sublattice * n_unitcells + c;
   };
 
-  const expansion: SiteExpansion = (sublattice, cell) => {
-    const k = occupantIndexAt(sublattice, cell);
-    if (k === null) {
-      return [];
-    }
-    return spheres[sublattice]?.[k] ?? [];
-  };
-
-  // Which occupants appear, and how many sites the highlight picks out, over
-  // the configuration as a whole.
-  let highlighted = highlight === null ? null : 0;
+  // Which occupants appear, which sites the highlight picks out, and how many
+  // of them there are -- all in one pass over the configuration.
+  //
+  // The picking and the counting are the same loop on purpose. They are two
+  // readings of one question, and the chip above the drawing is read against
+  // the rings on screen; computing them apart is how the two come to disagree.
+  const picked = highlight === null ? null : new Uint8Array(occupation.length);
+  let highlighted = 0;
   const seen = new Set<string>();
   for (let index = 0; index < occupation.length; index++) {
-    // Sublattice-major, as `occupantIndexAt` explains: the sublattice is the
+    // Sublattice-major, as `siteIndexAt` explains: the sublattice is the
     // quotient, not the remainder.
     const b = Math.floor(index / n_unitcells);
     const site = geometry.sites[b];
@@ -318,10 +388,58 @@ export function makeConfigurationDrawing(
       seen.add(name);
       drawnOccupants.push(name);
     }
-    if (highlighted !== null && matchesHighlight(highlight, site, occupants[name])) {
+    if (
+      picked !== null &&
+      matchesHighlight(highlight, site, occupants[name], symmetry, index)
+    ) {
+      picked[index] = 1;
       highlighted += 1;
     }
   }
 
-  return {table, expansion, drawnOccupants, highlighted};
+  const expansion: SiteExpansion = (sublattice, cell) => {
+    const index = siteIndexAt(sublattice, cell);
+    if (index === null) {
+      return [];
+    }
+    const k = occupation[index];
+    if (k === undefined) {
+      return [];
+    }
+    const from =
+      picked !== null && picked[index] === 1 ? spheresHighlighted : spheres;
+    return from[sublattice]?.[k] ?? [];
+  };
+
+  // The configuration's own asymmetric unit and site point group at a site of
+  // the block, for the hover card. Addressed by `(sublattice, cell)` because
+  // that is what a site of the block is named by; the linear index it converts
+  // to is what the symmetry answer is ordered by.
+  const siteSymmetry: SiteSymmetryAt = (sublattice, cell) => {
+    if (symmetry === null) {
+      return null;
+    }
+    const index = siteIndexAt(sublattice, cell);
+    if (index === null) {
+      return null;
+    }
+    const unit = asymmetricUnitAt(symmetry, index);
+    return unit === null
+      ? null
+      : {
+          site_name: unit.name,
+          pointgroup_international: unit.pointgroup_international,
+          pointgroup_schoenflies: unit.pointgroup_schoenflies,
+        };
+  };
+
+  return {
+    table,
+    expansion,
+    siteSymmetry,
+    drawnOccupants,
+    // Null rather than zero when nothing is highlighted: zero is the honest
+    // answer to a question nobody asked, and it is what leaves the chip off.
+    highlighted: highlight === null ? null : highlighted,
+  };
 }

@@ -14,6 +14,7 @@ import {describe, it} from "node:test";
 import assert from "node:assert/strict";
 
 import type {PrimGeometryData} from "./primGeometry.ts";
+import type {ConfigurationSymmetryData} from "./enumGeometry.ts";
 import {makeConfigurationDrawing} from "./configurationDrawing.ts";
 import {makeDrawnSites} from "./drawnSites.ts";
 import type {PrimOccupant} from "./primOccupants.ts";
@@ -73,6 +74,7 @@ function drawingFor(
     occupation,
     configLatticePoints: latticePoints,
     configTransformation: T,
+    symmetry: null,
     showVacancies: true,
     highlight: null,
     fallbackColor: "#999999",
@@ -241,6 +243,7 @@ describe("a periodic image", () => {
       occupation: [0, 0, 0, 0, 0, 1, 0, 0],
       configLatticePoints: cells,
       configTransformation: T,
+      symmetry: null,
       showVacancies: true,
       highlight: null,
       fallbackColor: "#999999",
@@ -307,6 +310,7 @@ describe("the order the occupation is indexed in", () => {
       occupation: [0, 1, 0, 0],
       configLatticePoints: TWO_ALONG_C.points,
       configTransformation: TWO_ALONG_C.T,
+      symmetry: null,
       showVacancies: true,
       highlight: null,
       fallbackColor: "#999999",
@@ -346,6 +350,7 @@ describe("the order the occupation is indexed in", () => {
       occupation: [0, 1, 0, 0],
       configLatticePoints: TWO_ALONG_C.points,
       configTransformation: TWO_ALONG_C.T,
+      symmetry: null,
       showVacancies: true,
       highlight: {kind: "occupant", value: "Cd"},
       fallbackColor: "#999999",
@@ -451,6 +456,7 @@ describe("hiding vacancies", () => {
       occupation: [0, 1],
       configLatticePoints: TWO_ALONG_C.points,
       configTransformation: TWO_ALONG_C.T,
+      symmetry: null,
       showVacancies,
       highlight: null,
       fallbackColor: "#999999",
@@ -524,6 +530,7 @@ describe("a molecular occupant", () => {
       occupation: [0, 1],
       configLatticePoints: TWO_ALONG_C.points,
       configTransformation: TWO_ALONG_C.T,
+      symmetry: null,
       showVacancies: true,
       highlight: null,
       fallbackColor: "#999999",
@@ -566,6 +573,7 @@ describe("a molecular occupant", () => {
       occupation: [0, 0],
       configLatticePoints: TWO_ALONG_C.points,
       configTransformation: TWO_ALONG_C.T,
+      symmetry: null,
       showVacancies: true,
       highlight: null,
       fallbackColor: "#999999",
@@ -624,5 +632,175 @@ describe("highlighting", () => {
       drawingFor([0, 1], TWO_ALONG_C.points, TWO_ALONG_C.T).highlighted,
       null,
     );
+  });
+});
+
+describe("the configuration's own symmetry", () => {
+  // Four cells along c, one sublattice. Mg on three of the four sites and Cd
+  // on the other, with the three Mg sites split between two orbits.
+  //
+  // That split is the whole point of the fixture, and it is what no answer
+  // indexed by sublattice can express: sites 0, 2 and 3 share a sublattice
+  // *and* an occupant and are still not all equivalent. Highlighting `s3` has
+  // to ring two of the three Mg sites and leave the third plain -- which the
+  // draw table alone, keyed by (sublattice, allowed occupant, atom), cannot
+  // say. Before this it lit every Mg in every cell.
+  const FOUR_ALONG_C = {
+    T: [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 4],
+    ],
+    points: [
+      [0, 0, 0],
+      [0, 0, 1],
+      [0, 0, 2],
+      [0, 0, 3],
+    ],
+  };
+
+  // Mg, Cd, Mg, Mg.
+  const OCCUPATION = [0, 1, 0, 0];
+
+  const SYMMETRY = {
+    proj_id: "test",
+    enum_id: "enum-1",
+    source: "set",
+    supercell_name: "SCEL4_1_1_4_0_0_0",
+    configuration_id: "0",
+    transformation_matrix_to_super: FOUR_ALONG_C.T,
+    n_sites: 4,
+    n_factor_group_operations: 2,
+    // In CASM's linear site index order, the same order the occupation is in.
+    asymmetric_unit_index: [0, 1, 2, 2],
+    asymmetric_units: [
+      {
+        name: "s1",
+        n_sites: 1,
+        n_operations: 2,
+        pointgroup_international: "4/mmm",
+        pointgroup_schoenflies: "D4h",
+      },
+      {
+        name: "s2",
+        n_sites: 1,
+        n_operations: 2,
+        pointgroup_international: "4/mmm",
+        pointgroup_schoenflies: "D4h",
+      },
+      {
+        name: "s3",
+        n_sites: 2,
+        n_operations: 1,
+        pointgroup_international: "4mm",
+        pointgroup_schoenflies: "C4v",
+      },
+    ],
+    is_primitive: true,
+    primitive_transformation_matrix_to_super: FOUR_ALONG_C.T,
+  } as ConfigurationSymmetryData;
+
+  function symmetryDrawing(
+    overrides: Partial<Parameters<typeof makeConfigurationDrawing>[0]> = {},
+  ) {
+    return makeConfigurationDrawing({
+      geometry: GEOMETRY,
+      occupants: ATOMIC,
+      atomParams: ATOM_PARAMS,
+      occupation: OCCUPATION,
+      configLatticePoints: FOUR_ALONG_C.points,
+      configTransformation: FOUR_ALONG_C.T,
+      symmetry: SYMMETRY,
+      showVacancies: true,
+      highlight: null,
+      fallbackColor: "#999999",
+      fallbackRadius: 1.0,
+      ...overrides,
+    });
+  }
+
+  function ringed(drawing: ReturnType<typeof makeConfigurationDrawing>) {
+    const drawn = makeDrawnSites(
+      GEOMETRY,
+      FOUR_ALONG_C.points,
+      null,
+      undefined,
+      null,
+      drawing.expansion,
+    );
+    return drawn.map((site) => drawing.table[site.drawIndex].isHighlighted);
+  }
+
+  it("picks out one orbit and not the sublattice it sits in", () => {
+    const drawing = symmetryDrawing({
+      highlight: {kind: "symmetry", field: "name", value: "s3"},
+    });
+    // Sites 2 and 3, both Mg -- and site 0, also Mg, left plain.
+    assert.deepEqual(ringed(drawing), [false, false, true, true]);
+    assert.equal(drawing.highlighted, 2);
+  });
+
+  it("picks out a point group over the orbits that share it", () => {
+    // `s1` and `s2` are different orbits with the same site symmetry, and
+    // asking by the group name takes both -- one Mg and one Cd, so it does not
+    // follow the occupant either.
+    const drawing = symmetryDrawing({
+      highlight: {
+        kind: "symmetry",
+        field: "pointgroup_international",
+        value: "4/mmm",
+      },
+    });
+    assert.deepEqual(ringed(drawing), [true, true, false, false]);
+    assert.equal(drawing.highlighted, 2);
+  });
+
+  it("picks out nothing at all with no symmetry in hand", () => {
+    // Not the prim's answer, and not the last configuration's: no answer. The
+    // page holds the previous whole picture rather than showing this, which is
+    // why an empty ring set never reaches the screen.
+    const drawing = symmetryDrawing({
+      symmetry: null,
+      highlight: {kind: "symmetry", field: "name", value: "s3"},
+    });
+    assert.deepEqual(ringed(drawing), [false, false, false, false]);
+    assert.equal(drawing.highlighted, 0);
+  });
+
+  it("labels each site with its own orbit", () => {
+    const drawing = symmetryDrawing();
+    assert.deepEqual(drawing.siteSymmetry(0, [0, 0, 0]), {
+      site_name: "s1",
+      pointgroup_international: "4/mmm",
+      pointgroup_schoenflies: "D4h",
+    });
+    assert.deepEqual(drawing.siteSymmetry(0, [0, 0, 2]), {
+      site_name: "s3",
+      pointgroup_international: "4mm",
+      pointgroup_schoenflies: "C4v",
+    });
+  });
+
+  it("labels a periodic image with the site it is an image of", () => {
+    // (0,0,4) is the fourth superlattice vector off (0,0,0) and so is the same
+    // site as it. Addressed by its lattice point and carried back inside,
+    // exactly as its occupant is -- one piece of arithmetic answers both.
+    const drawing = symmetryDrawing();
+    assert.deepEqual(
+      drawing.siteSymmetry(0, [0, 0, 4]),
+      drawing.siteSymmetry(0, [0, 0, 0]),
+    );
+    assert.deepEqual(
+      drawing.siteSymmetry(0, [0, 0, 6]),
+      drawing.siteSymmetry(0, [0, 0, 2]),
+    );
+  });
+
+  it("says nothing about a site with no symmetry in hand", () => {
+    // Rather than the prim's, which the view would otherwise print: the prim
+    // calls all four of these sites `s1` with the full site symmetry, and on
+    // this configuration two of the three answers are wrong.
+    const drawing = symmetryDrawing({symmetry: null});
+    assert.equal(drawing.siteSymmetry(0, [0, 0, 0]), null);
   });
 });

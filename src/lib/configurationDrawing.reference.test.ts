@@ -210,6 +210,7 @@ describe("the entry of the occupation a site reads, against CASM", () => {
           occupation,
           configLatticePoints: lattice_points,
           configTransformation: c.T,
+          symmetry: null,
           showVacancies: true,
           highlight: null,
           fallbackColor: "#999999",

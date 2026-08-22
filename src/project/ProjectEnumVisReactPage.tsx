@@ -60,9 +60,10 @@ import {
   transformationDeterminant,
 } from "../lib/primGeometry";
 import {FALLBACK_COLOR, FALLBACK_RADIUS_PM} from "../lib/speciesColors";
-import {SITE_ATTRIBUTES, siteAttributeValues} from "../lib/siteAttributes";
+import {siteAttributeValues} from "../lib/siteAttributes";
 import type {PrimSiteAttribute} from "../lib/siteAttributes";
 import {
+  ConfigurationSymmetryData,
   EnumSource,
   EnumSupercellsData,
   EnumConfigurationsData,
@@ -70,9 +71,17 @@ import {
   ENUM_SOURCE_PHRASES,
   asTransformationMatrix,
   configurationName,
+  fetchConfigurationSymmetry,
   fetchEnumConfigurations,
   fetchEnumSupercells,
 } from "../lib/enumGeometry";
+import {
+  CONFIGURATION_PRIM_ATTRIBUTES,
+  CONFIGURATION_SYMMETRY_ATTRIBUTES,
+  configurationSymmetryValues,
+  getConfigurationSymmetryAttribute,
+  symmetryAnswers,
+} from "../lib/configurationSymmetry";
 import {
   allOccupantNames,
   makeAtomDrawParams,
@@ -80,6 +89,7 @@ import {
 } from "../lib/primOccupants";
 import {
   ConfigurationHighlight,
+  highlightNeedsSymmetry,
   makeConfigurationDrawing,
 } from "../lib/configurationDrawing";
 import ProjectionAxesControl from "../lib/ProjectionAxesControl";
@@ -141,6 +151,20 @@ const HIGHLIGHT_LABELS: Record<string, string> = {
   [HIGHLIGHT_OCCUPANT]: "Occupant",
   [HIGHLIGHT_CHEMICAL]: "Occupant (chemical name)",
 };
+
+// What the rule now chosen is called, for the closed section's header.
+//
+// Over all three kinds the one select holds, so the header reads back what was
+// picked rather than the key underneath it -- "Site symmetry (International)
+// 4/mmm", not "config.pointgroup_international 4/mmm".
+function highlightLabel(key: string): string {
+  return (
+    HIGHLIGHT_LABELS[key] ??
+    getConfigurationSymmetryAttribute(key)?.label ??
+    CONFIGURATION_PRIM_ATTRIBUTES.find((a) => a.key === key)?.label ??
+    key
+  );
+}
 
 // How wide the settings rail is, and how far it scrolls past its own end.
 // Both as the prim viewer has them, so the two pages line up when one is
@@ -293,6 +317,24 @@ function ProjectEnumVisReactPageImpl() {
   // repetition the two matrices are equal and the second request is free.
   const [configCell, setConfigCell] = useState<SupercellData | null>(null);
   const [supercellError, setSupercellError] = useState<string>("");
+
+  // -- The configuration's own symmetry --
+  //
+  // A third answer arriving on its own, and the one that says which sites are
+  // equivalent *under this occupation* -- which is not what the prim says, and
+  // is the only thing that can label or pick out a site of a configuration
+  // truthfully.
+  const [symmetry, setSymmetry] = useState<ConfigurationSymmetryData | null>(
+    null,
+  );
+  // The configuration the symmetry route would not answer for, by its full
+  // name.
+  //
+  // Kept so the view stops waiting for an answer that is not coming: a
+  // configuration past the route's size bound is refused, which is an ordinary
+  // answer for a large cell and not a fault. Held as the name rather than as a
+  // flag so a refusal cannot outlive the configuration it was about.
+  const [symmetryRefused, setSymmetryRefused] = useState<string | null>(null);
 
   // -- Settings --
   const [highlightKey, setHighlightKey] = useState<string>(NO_HIGHLIGHT);
@@ -689,6 +731,65 @@ function ProjectEnumVisReactPageImpl() {
     };
   }, [proj_id, configTransformation]);
 
+  // The configuration's own symmetry.
+  //
+  // Asked for the configuration on screen and for no other -- the route costs
+  // real work per configuration, where an occupation costs none, which is why
+  // it is not part of the listing. Stepping through a listing therefore asks
+  // once per step; the `Supercell` behind it is cached server-side by its
+  // matrix, so every step within one supercell but the first is cheap.
+  //
+  // The full name is the ask: a set numbers its configurations from zero
+  // within each supercell, so the id alone names one in every cell at once.
+  const configurationId = configuration?.configuration_id ?? "";
+  useEffect(() => {
+    if (!enumId || configurationId === "") {
+      setSymmetry(null);
+      setSymmetryRefused(null);
+      return;
+    }
+    let active = true;
+    // Cleared, not left standing: a refusal is about one configuration, and
+    // the next one is a fresh question.
+    setSymmetryRefused(null);
+    const name = configurationName(configSupercellName, configurationId);
+    fetchConfigurationSymmetry(
+      proj_id,
+      enumId,
+      configurationId,
+      listingSupercell,
+      source,
+    )
+      .then((data) => {
+        if (active) {
+          setSymmetry(data);
+        }
+      })
+      .catch(() => {
+        if (!active) {
+          return;
+        }
+        // Not an error on the page: the drawing is unaffected and only the
+        // symmetry is missing, which for a large cell is the route's ordinary
+        // answer. Said once here, and said again -- derived, so it clears
+        // itself -- in the Highlighting section, which is where it is still
+        // true of what is on screen.
+        setSymmetry(null);
+        setSymmetryRefused(name);
+        notify(`Could not get the symmetry of ${name}.`, "warning");
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    proj_id,
+    enumId,
+    source,
+    listingSupercell,
+    configSupercellName,
+    configurationId,
+  ]);
+
   // -- What sits on the sites --
 
   // Every occupant the prim allows, and what each is made of. Read off the
@@ -720,6 +821,34 @@ function ProjectEnumVisReactPageImpl() {
     [geometry, occupants],
   );
 
+  // Whether the symmetry in hand answers for the configuration on screen.
+  //
+  // The matched-pair rule, applied to the third answer that arrives on its
+  // own. Everything below reads this and never `symmetry` itself, so no site
+  // is ever ringed or labelled by another configuration's orbits.
+  const symmetryCurrent = useMemo(
+    () =>
+      symmetryAnswers(symmetry, {
+        proj_id,
+        enum_id: enumId,
+        source,
+        supercell_name: configSupercellName,
+        configuration_id: configurationId,
+        transformation_matrix_to_super: configTransformation,
+      })
+        ? symmetry
+        : null,
+    [
+      symmetry,
+      proj_id,
+      enumId,
+      source,
+      configSupercellName,
+      configurationId,
+      configTransformation,
+    ],
+  );
+
   // What the Highlighting section offers as a value, which depends on what is
   // being highlighted by.
   const highlightValues = useMemo(() => {
@@ -738,11 +867,20 @@ function ProjectEnumVisReactPageImpl() {
       }
       return names.sort();
     }
-    const attribute = SITE_ATTRIBUTES.find((a) => a.key === highlightKey);
+    // The configuration's own orbits, which only the symmetry answer knows --
+    // and so an empty list until it arrives, rather than the prim's values
+    // under a configuration's label.
+    const symmetryAttribute = getConfigurationSymmetryAttribute(highlightKey);
+    if (symmetryAttribute !== null) {
+      return configurationSymmetryValues(symmetryCurrent, symmetryAttribute);
+    }
+    const attribute = CONFIGURATION_PRIM_ATTRIBUTES.find(
+      (a) => a.key === highlightKey,
+    );
     return attribute === undefined
       ? []
       : siteAttributeValues(geometry.sites, attribute);
-  }, [geometry, highlightKey, occupants]);
+  }, [geometry, highlightKey, occupants, symmetryCurrent]);
 
   const highlight = useMemo<ConfigurationHighlight>(() => {
     if (highlightKey === NO_HIGHLIGHT || highlightValue === "") {
@@ -754,9 +892,16 @@ function ProjectEnumVisReactPageImpl() {
     if (highlightKey === HIGHLIGHT_CHEMICAL) {
       return {kind: "chemical", value: highlightValue};
     }
-    const attribute: PrimSiteAttribute | undefined = SITE_ATTRIBUTES.find(
-      (a) => a.key === highlightKey,
-    );
+    const symmetryAttribute = getConfigurationSymmetryAttribute(highlightKey);
+    if (symmetryAttribute !== null) {
+      return {
+        kind: "symmetry",
+        field: symmetryAttribute.field,
+        value: highlightValue,
+      };
+    }
+    const attribute: PrimSiteAttribute | undefined =
+      CONFIGURATION_PRIM_ATTRIBUTES.find((a) => a.key === highlightKey);
     return attribute === undefined
       ? null
       : {kind: "site", attribute, value: highlightValue};
@@ -803,6 +948,11 @@ function ProjectEnumVisReactPageImpl() {
       occupation: configuration.occupation,
       configLatticePoints: configCell.lattice_points,
       configTransformation,
+      // Only ever the answer that names this configuration. With none in hand
+      // the symmetry rules pick out nothing and the hover card says nothing
+      // about symmetry, which is the absence of an answer rather than a wrong
+      // one.
+      symmetry: symmetryCurrent,
       showVacancies,
       highlight,
       fallbackColor: FALLBACK_COLOR,
@@ -815,6 +965,7 @@ function ProjectEnumVisReactPageImpl() {
     configTransformation,
     occupants,
     atomParams,
+    symmetryCurrent,
     showVacancies,
     highlight,
   ]);
@@ -841,11 +992,49 @@ function ProjectEnumVisReactPageImpl() {
   // occupants read onto the old cell's sites, which is a picture of nothing at
   // all. Only a matched pair is ever shown, so a step that is still loading
   // holds the last whole picture rather than assembling half of the next one.
+  //
+  // The symmetry joins the pair only when the highlight is one it alone can
+  // answer. It arrives later than the occupation and is wanted less often, so
+  // making every step wait for it would slow the common case for nothing --
+  // but with `Site symmetry` chosen, showing the new configuration before its
+  // orbits are known would blank every ring, and blank rings read as "no site
+  // has this symmetry" rather than as "not yet". A refusal counts as an
+  // answer: the wait is for a reply, not for a particular one.
+  const shownName = configurationName(configSupercellName, configurationId);
+  const symmetryAnswered =
+    symmetryCurrent !== null || symmetryRefused === shownName;
+  const symmetryReady = !highlightNeedsSymmetry(highlight) || symmetryAnswered;
+
+  // What has to be said about the symmetry answers while they are on screen.
+  //
+  // Both are derived and neither is remembered, so each clears itself the
+  // moment it stops being true of what is being shown -- which is the rule
+  // that decides the form. The refusal gets a snackbar too, since it is worth
+  // hearing once without opening a section; this is the part of it that has to
+  // stay.
+  //
+  // Non-primitive is the one worth spelling out. The route reports the
+  // symmetry *within the supercell the configuration is written in*, which is
+  // exactly the operations a drawing of that supercell can show -- so an
+  // ordering written in a redundant cell reports less symmetry than it has,
+  // for no reason but the cell it was written in. Reducing to the primitive
+  // instead was considered and rejected: it would answer about a crystal other
+  // than the one on screen.
+  const symmetryNote =
+    symmetryRefused === shownName
+      ? `No symmetry for ${shownName} (${configuration?.occupation.length ?? 0}` +
+        ` sites). The three symmetry rules pick out nothing, and the hover` +
+        ` card names none.`
+      : symmetryCurrent !== null && !symmetryCurrent.is_primitive
+        ? "Not primitive: the ordering repeats within this cell, so the" +
+          " symmetry here is lower than the ordering's own."
+        : null;
+
   const shownRef = useRef<{
     drawing: ReturnType<typeof makeConfigurationDrawing>;
     supercell: SupercellData;
   } | null>(null);
-  if (drawing !== null && blockIsCurrent && supercell !== null) {
+  if (drawing !== null && blockIsCurrent && supercell !== null && symmetryReady) {
     shownRef.current = {drawing, supercell};
   } else if (configuration === null) {
     // Held across a change of cell, never across a change of *subject*: with
@@ -1149,7 +1338,7 @@ function ProjectEnumVisReactPageImpl() {
         value={
           highlightKey === NO_HIGHLIGHT || highlightValue === ""
             ? null
-            : `${HIGHLIGHT_LABELS[highlightKey] ?? highlightKey} ${highlightValue}`
+            : `${highlightLabel(highlightKey)} ${highlightValue}`
         }
       >
         <Box sx={{display: "flex", gap: 2, flexDirection: "column"}}>
@@ -1173,7 +1362,19 @@ function ProjectEnumVisReactPageImpl() {
               <MenuItem value={HIGHLIGHT_CHEMICAL}>
                 {HIGHLIGHT_LABELS[HIGHLIGHT_CHEMICAL]}
               </MenuItem>
-              {SITE_ATTRIBUTES.map((attribute) => (
+              {/* The configuration's own symmetry, in place of the prim's.
+                  These three read exactly as the prim viewer's do and answer
+                  a different crystal: an occupation breaks symmetry, so two
+                  sites the prim calls equivalent generally are not, and a
+                  site's own group is generally smaller. The prim's versions
+                  are not offered here at all -- see
+                  `isPrimSymmetryAttribute`. */}
+              {CONFIGURATION_SYMMETRY_ATTRIBUTES.map((attribute) => (
+                <MenuItem key={attribute.key} value={attribute.key}>
+                  {attribute.label}
+                </MenuItem>
+              ))}
+              {CONFIGURATION_PRIM_ATTRIBUTES.map((attribute) => (
                 <MenuItem key={attribute.key} value={attribute.key}>
                   {attribute.label}
                 </MenuItem>
@@ -1202,6 +1403,21 @@ function ProjectEnumVisReactPageImpl() {
               ))}
             </Select>
           </FormControl>
+
+          {/* Two notes about the symmetry answers, both derived rather than
+              remembered, so each clears itself when it stops being true of
+              what is on screen -- the same split the snackbar rules draw. This
+              is where they sit because this is where a reader asks the
+              question they qualify; the hover card asks it too, and the
+              Summary block will once its symmetry rows are wired.
+
+              Only one can be showing: a configuration the route refused has no
+              `is_primitive` to report. */}
+          {symmetryNote !== null && (
+            <Typography variant="caption" color="text.secondary">
+              {symmetryNote}
+            </Typography>
+          )}
         </Box>
       </SettingsPanel>
 
@@ -1954,6 +2170,13 @@ function ProjectEnumVisReactPageImpl() {
           latticeVectors={latticeVectors}
           siteExpansion={shownDrawing?.expansion ?? null}
           drawTable={shownDrawing?.table ?? null}
+          // Given whenever a configuration is drawn, in hand or not: without
+          // it the hover card falls back to the prim's asymmetric unit and
+          // site point group, which describe a different crystal. With the
+          // symmetry not yet in hand this answers null for every site and the
+          // card leaves those out, which is the absence of an answer rather
+          // than the wrong one.
+          siteSymmetry={shownDrawing?.siteSymmetry ?? null}
           highlighting={highlight !== null}
           projection={projection}
           markerScale={markerScale}
