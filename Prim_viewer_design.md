@@ -145,6 +145,15 @@ sit with `RESET VIEW` and the projection toggle, and the rail loses its eighth
 section. They act on the whole view rather than on any one setting, so a section
 of the rail was never where they belonged.
 
+**How the state is written is shared; what it says is not.** The enumerations
+viewer copies and restores its own view the same way, so the layout a state is
+written in and the readers that take it back are one module, `viewStateText.ts`,
+and `primViewState.ts` names the groups this view has. The split was made when
+the second viewer wanted them, not before — and the two states stay separate
+because they name different things: that one has a configuration in it and no
+`symmetry` or `applied`. See the bar decision in
+`Enumerations_viewer_design.md`.
+
 **There is no "reset all" on the rail.** It was drawn on the board and then taken
 off. A reset of the settings alone is a narrow thing, since the position, the
 cell, and the applied operations each already have their own control; a reset of
