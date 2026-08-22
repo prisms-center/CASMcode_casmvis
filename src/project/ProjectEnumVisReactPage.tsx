@@ -102,9 +102,12 @@ import {usePrimChrome} from "../lib/primViewChrome";
 import {backgroundGridValue, viewOptionsValue} from "../lib/sectionValues";
 import {
   MAX_INDEX_DEFAULT,
+  ROTATION_ANGLE_DEFAULT,
   VIEW_AXES_MODE_CELL,
   ViewAxes,
 } from "../lib/viewAxes";
+import RotationControl from "../lib/RotationControl";
+import type {RotationBasis} from "../lib/rotationBasis";
 import type {ProjectionAxesSettings} from "../lib/primViewState";
 import {CHIP_HOVER, primViewChips} from "../lib/primViewChips";
 import type {PrimDrawnCounts} from "../lib/primViewChips";
@@ -415,6 +418,12 @@ function ProjectEnumVisReactPageImpl() {
   const [axesSettings, setAxesSettings] = useState<ProjectionAxesSettings>({});
   const [axesSettingsToApply, setAxesSettingsToApply] =
     useState<ProjectionAxesSettings | undefined>(undefined);
+
+  // The row of rotate presses under the drawing: which three axes a press
+  // turns about, and how far one press goes. Kept here rather than in the row
+  // itself, since the state text carries both -- see `RotationControl`.
+  const [rotationBasis, setRotationBasis] = useState<RotationBasis>("view");
+  const [rotationAngle, setRotationAngle] = useState(ROTATION_ANGLE_DEFAULT);
 
   // The state as text, in the strip under the bar above the view: what was
   // last copied out or pasted in, what was wrong with it, and what became of
@@ -1205,6 +1214,27 @@ function ProjectEnumVisReactPageImpl() {
     }
   }, [geometry, axesMode, unitCellVectors, shownSupercell]);
 
+  // The three cells a rotate press may turn about, each as its vectors in
+  // rows: the same three the hover readout gives a site's coordinate in and
+  // the Projection axes section reads directions against.
+  //
+  // `a', b', c'` is the configuration's own cell, which is what the unit cell
+  // of the chain is here -- so it is gone whenever `unitCellVectors` is, under
+  // a repetition too general to divide back out of the superlattice, and the
+  // basis cannot be chosen while it is. `A, B, C` is gone until a
+  // configuration has been drawn, for the same reason there is nothing else on
+  // screen then. None of the three ever moves: this viewer applies no
+  // operations to the crystal, so unlike the prim viewer's they are the cells
+  // as enumerated and stay there.
+  const rotationLattices = useMemo(
+    () => ({
+      prim: geometry?.lattice_vectors,
+      unit: unitCellVectors,
+      supercell: shownSupercell?.superlattice_vectors,
+    }),
+    [geometry, unitCellVectors, shownSupercell],
+  );
+
   // -- The Summary block --
   //
   // The configuration's cell is the unit cell of the chain and the repetition
@@ -1446,6 +1476,7 @@ function ProjectEnumVisReactPageImpl() {
       vectors: backgroundGridVectors,
     },
     projection_axes: axesSettings,
+    rotation: {basis: rotationBasis, angle: rotationAngle},
     // Where the camera is *now*, which after a drag is not the axes last asked
     // for: `viewAxes` is the request and this is the answer.
     view: {
@@ -1569,6 +1600,12 @@ function ProjectEnumVisReactPageImpl() {
     }
     if (state.projection_axes !== undefined) {
       setAxesSettingsToApply({...state.projection_axes});
+    }
+    if (state.rotation?.basis !== undefined) {
+      setRotationBasis(state.rotation.basis);
+    }
+    if (state.rotation?.angle !== undefined) {
+      setRotationAngle(state.rotation.angle);
     }
 
     // Last, and new objects: the view goes where the settings say, over
@@ -2698,6 +2735,31 @@ function ProjectEnumVisReactPageImpl() {
           viewStand={viewStand}
           orientationLink={orientationLink}
         />
+
+        {/* Aiming the camera, in a row of its own: which three axes a press
+            turns about, a pair of presses per axis, and how far one press
+            goes. The prim viewer's row, in the prim viewer's place -- under
+            the drawing rather than over it, since the view already carries a
+            legend, a gizmo and a readout at the pointer.
+
+            Above the caption and not below it: the caption says what the
+            drawing means, and a control under it would read as a note on the
+            note. There is no translation line to sit over here, which is the
+            one part of the prim viewer's row that has no counterpart -- this
+            viewer applies no operations, so nothing has carried the atoms
+            anywhere to report. See `RotationControl`. */}
+        <Box sx={{display: "flex", marginTop: 1}}>
+          <RotationControl
+            lattices={rotationLattices}
+            link={orientationLink}
+            onApply={setViewAxes}
+            disabled={geometry === null}
+            basis={rotationBasis}
+            onBasisChange={setRotationBasis}
+            angle={rotationAngle}
+            onAngleChange={setRotationAngle}
+          />
+        </Box>
 
         <Typography
           variant="body2"

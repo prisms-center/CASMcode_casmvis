@@ -58,6 +58,7 @@ const STATE: EnumViewState = {
     vectors: "origin",
   },
   projection_axes: {mode: "frac_unit", order: "b3, b1", max_index: 4},
+  rotation: {basis: "supercell", angle: 0.25},
   view: {
     axes: {b1: [1, 0, 0], b2: [0, 1, 0], b3: [0, 0, 1]},
     target: [1, 1, 1],
@@ -223,5 +224,44 @@ describe("the markers a state names", () => {
     );
     assert.deepEqual(problems, []);
     assert.deepEqual(state?.highlighting, {show_vacancies: false});
+  });
+});
+
+// The row under the drawing, which is a group of its own and not part of the
+// Projection axes panel: an angle written where it used to live names nothing
+// this view has, and the reader says so rather than turning by it.
+describe("the row that turns the view", () => {
+  it("carries what the row is set to, apart from the panel", () => {
+    const {state, problems} = parseEnumViewState(
+      '{"rotation": {"basis": "unit", "angle": 45}}',
+    );
+    assert.deepEqual(problems, []);
+    assert.deepEqual(state?.rotation, {basis: "unit", angle: 45});
+  });
+
+  it("refuses a basis that is none of the five", () => {
+    const {state, problems} = parseEnumViewState(
+      '{"rotation": {"basis": "screen"}}',
+    );
+    assert.equal(state, null);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /rotation\.basis/);
+  });
+
+  it("holds the angle to a turn the row could be set to", () => {
+    for (const bad of [0, 361]) {
+      const {state, problems} = parseEnumViewState(
+        `{"rotation": {"angle": ${bad}}}`,
+      );
+      assert.equal(state, null, String(bad));
+      assert.equal(problems.length, 1, String(bad));
+      assert.match(problems[0], /rotation\.angle/, String(bad));
+    }
+  });
+
+  it("no longer takes an angle from the Projection axes panel", () => {
+    const {state, problems} = parseEnumViewState('{"projection_axes": {"angle": 15}}');
+    assert.equal(state, null);
+    assert.equal(problems.length, 1);
   });
 });

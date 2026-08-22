@@ -505,6 +505,10 @@ pickable points: the element is only on screen while the Symmetry section is
 showing one, and a pivot target that comes and goes with an unrelated setting
 is a surprise.
 
+**The enumerations viewer renders the same row**, in the same place and with the
+same five bases; what its three lattices are, and why the row there has no
+translation line to sit over, is in `Enumerations_viewer_design.md`.
+
 ### The Summary block
 
 *Built on 2026-08-21. What follows is what it does, with the reasoning that

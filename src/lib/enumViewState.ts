@@ -19,8 +19,15 @@
 // `Enumerations_viewer_design.md` under "Still to do"; when they arrive they
 // take the names the prim viewer already gives them.
 
-import {VIEW_AXES_MODE_LABELS, VIEW_AXES_ORDERS, makeViewAxes} from "./viewAxes.ts";
+import {
+  ROTATION_ANGLE_MAX,
+  ROTATION_ANGLE_MIN,
+  VIEW_AXES_MODE_LABELS,
+  VIEW_AXES_ORDERS,
+  makeViewAxes,
+} from "./viewAxes.ts";
 import type {ViewAxes, ViewAxesMode, ViewAxesOrder} from "./viewAxes.ts";
+import {ROTATION_BASES} from "./rotationBasis.ts";
 import {BACKGROUND_GRID_CELL_LABELS} from "./backgroundGrid.ts";
 import type {BackgroundGridCell} from "./backgroundGrid.ts";
 import type {EnumSource} from "./enumGeometry.ts";
@@ -41,7 +48,7 @@ import type {
   PrimPeriodicImages,
   PrimProjection,
 } from "./primViewOptions.ts";
-import type {ProjectionAxesSettings} from "./primViewState.ts";
+import type {ProjectionAxesSettings, RotationSettings} from "./primViewState.ts";
 import {
   formatViewStateText,
   group,
@@ -128,6 +135,18 @@ export interface EnumViewState {
   };
 
   projection_axes?: ProjectionAxesSettings;
+
+  // What the row of rotate presses under the drawing is set to. The prim
+  // viewer's group and the prim viewer's type: the two viewers draw the same
+  // three cells, so the same five bases are on offer and the same angle turns
+  // by them, and a state copied out of one names the row in the other.
+  //
+  // Written out field by field here as every group is, rather than shared out
+  // of `viewStateText.ts`, which carries the layout and the readers and names
+  // no setting. What could drift in *meaning* -- which bases there are, and
+  // how far an angle may go -- is single-sourced in `rotationBasis.ts` and
+  // `viewAxes.ts`, which both readers call.
+  rotation?: RotationSettings;
 
   // Where the camera is: which way it faces, what it looks at, and how much it
   // takes in -- the aim, the pan and the zoom.
@@ -357,6 +376,17 @@ export function parseEnumViewState(text: string): ParsedEnumViewState {
       max_index: readNumber(axes.max_index, "projection_axes.max_index", problems, {
         min: 1,
         integer: true,
+      }),
+    }));
+  }
+
+  const rotation = readObject(root.rotation, "rotation", problems);
+  if (rotation !== undefined) {
+    take("rotation", group({
+      basis: readChoice(rotation.basis, ROTATION_BASES, "rotation.basis", problems),
+      angle: readNumber(rotation.angle, "rotation.angle", problems, {
+        min: ROTATION_ANGLE_MIN,
+        max: ROTATION_ANGLE_MAX,
       }),
     }));
   }

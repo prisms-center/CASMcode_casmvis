@@ -68,12 +68,14 @@ with a 422: finding a configuration's factor group is quadratic in the cell.
 | **Summary block** | lattice rows, `P→U` / `U→S` / `P→S`, volumes as ratios — symmetry rows silent, see below |
 | **Rail** | Highlighting · Markers · Occupants · Repetition · View options · Background grid · Projection axes |
 | **Drawing** | occupation drives colour; molecules expand to atoms; vacancies drawn or hidden; periodic images; occupation and block always shown as a matched pair |
+| **Under the drawing** | the row that turns the view: a basis, a pair of presses per axis, and how far one press goes |
 | **Symmetry per site** | the configuration's own asymmetric units and site point groups, from the route above — highlighted by, and named on the hover card |
 
 Shared with the prim viewer rather than copied: `PrimStructureView`,
 `SettingsPanel`, `SummaryBlock`, `primSummary`, `ProjectionAxesControl`,
-`MarkersSettings`, `primViewChips`, `primViewChrome`, `viewStateText`, and the
-whole `/prim/supercell/` geometry path including its server-side cache.
+`RotationControl`, `rotationBasis`, `MarkersSettings`, `primViewChips`,
+`primViewChrome`, `viewStateText`, and the whole `/prim/supercell/` geometry
+path including its server-side cache.
 
 `MarkersSettings` is the whole Markers section and not just its parts: the
 three settings are about how a marker is *drawn* and not about what it stands
@@ -407,6 +409,61 @@ This was got wrong first: the camera re-framed on every change of cell, on the
 argument that a new box may leave the viewer inside it. That does happen, and it
 is what the one press is for. The cost of the automatic version is silent and
 constant; the cost of the manual one is a button.
+
+### Turning the view is the prim viewer's row, over this viewer's three cells
+
+*Built on 2026-08-22.*
+
+Nothing re-aims the camera here but the reader, so the reader needs a way to aim
+it by a known amount. That is `RotationControl`, rendered rather than forked:
+the same row the prim viewer grew, in the same place — a row of its own beneath
+the drawing — with the same three sections and the same reasoning behind each.
+It is recorded in full under "Rotating the view, always reachable" in
+`Prim_viewer_design.md`, and that account is the one to read; what follows is
+only what is different here.
+
+**The three lattices are this viewer's own**, and they are the three the hover
+readout already gives a site's coordinate in and the Projection axes section
+already reads directions against:
+
+| Basis | Here |
+|-------|------|
+| `a, b, c` | the prim's lattice vectors, from the geometry |
+| `a', b', c'` | **the configuration's own cell** — `U = P T_config`, the unit cell of the Summary chain |
+| `A, B, C` | the superlattice of the block on screen, the configuration's cell repeated |
+
+`a', b', c'` is the one that reads differently from the prim viewer, where the
+unit cell is a supercell the reader typed. Here it is the cell the configuration
+was enumerated in, which nobody types — and it is recovered by dividing the
+superlattice by the repetition, so it goes away under a repetition too general
+to divide back out. `A, B, C` is absent until a configuration has been drawn.
+A basis whose lattice is absent cannot be chosen, and one that goes away under
+the pointer takes the row back to the view's own axes; that is the control's own
+rule and it is right here for the same reason it is right there.
+
+**None of the three ever moves.** On the prim viewer the unit cell's and the
+supercell's vectors turn as operations are applied to the crystal. This viewer
+applies no operations, so all three are the cells as enumerated and stay put —
+which makes the crystallographic bases here strictly more dependable than they
+are there.
+
+**There is no translation line for the row to sit over.** On the prim viewer the
+row sits above the line reading how far the applied operations have carried the
+atoms, and the point of the arrangement is that the two are separate accounts.
+Here the line below is the caption saying what a site is drawn as, and the row
+goes above it for a plainer reason: a control under the caption would read as a
+note on the note.
+
+**The state text gains a `rotation` group**, `{basis, angle}`, exactly the prim
+viewer's — the same five bases and the same bounds, so a state copied out of one
+viewer names the row in the other. It is written out field by field in
+`enumViewState.ts` as every group is, rather than shared out of
+`viewStateText.ts`, which carries the layout and the readers and names no
+setting; what could drift in *meaning* — which bases there are, and how far an
+angle may go — is single-sourced in `rotationBasis.ts` and `viewAxes.ts`, which
+both readers call. `projection_axes.angle` is gone from this viewer's state as
+it is from the prim's, and a text that still names one is refused rather than
+quietly turned by.
 
 ### What stays on the page, and what says itself once
 
