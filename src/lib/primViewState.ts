@@ -18,8 +18,16 @@
 // and nothing reaches a setter until all of it has been read. See
 // `parsePrimViewState`.
 
-import {VIEW_AXES_MODE_LABELS, VIEW_AXES_ORDERS, makeViewAxes} from "./viewAxes.ts";
+import {
+  ROTATION_ANGLE_MAX,
+  ROTATION_ANGLE_MIN,
+  VIEW_AXES_MODE_LABELS,
+  VIEW_AXES_ORDERS,
+  makeViewAxes,
+} from "./viewAxes.ts";
 import type {ViewAxes, ViewAxesMode, ViewAxesOrder} from "./viewAxes.ts";
+import {ROTATION_BASES} from "./rotationBasis.ts";
+import type {RotationBasis} from "./rotationBasis.ts";
 import {BACKGROUND_GRID_CELL_LABELS} from "./backgroundGrid.ts";
 import type {BackgroundGridCell} from "./backgroundGrid.ts";
 import type {PrimSitePlacement, SiteCoordinateRepData} from "./primGeometry.ts";
@@ -48,6 +56,14 @@ export interface ProjectionAxesSettings {
   mode?: ViewAxesMode;
   order?: ViewAxesOrder;
   max_index?: number;
+}
+
+// What the row of rotate presses under the drawing is set to: which three axes
+// a press turns about, and how far one press goes. Not the panel's any more --
+// turning the view left the Projection axes section for a row of its own, and
+// its settings left with it. See `RotationControl`.
+export interface RotationSettings {
+  basis?: RotationBasis;
   angle?: number;
 }
 
@@ -118,6 +134,8 @@ export interface PrimViewState {
   };
 
   projection_axes?: ProjectionAxesSettings;
+
+  rotation?: RotationSettings;
 
   // What the operations applied so far have done to the crystal, or null for
   // none applied -- which is what "Reset position" puts the view back to.
@@ -465,7 +483,17 @@ export function parsePrimViewState(text: string): ParsedPrimViewState {
         min: 1,
         integer: true,
       }),
-      angle: readNumber(axes.angle, "projection_axes.angle", problems, {}),
+    }));
+  }
+
+  const rotation = readObject(root.rotation, "rotation", problems);
+  if (rotation !== undefined) {
+    take("rotation", group({
+      basis: readChoice(rotation.basis, ROTATION_BASES, "rotation.basis", problems),
+      angle: readNumber(rotation.angle, "rotation.angle", problems, {
+        min: ROTATION_ANGLE_MIN,
+        max: ROTATION_ANGLE_MAX,
+      }),
     }));
   }
 

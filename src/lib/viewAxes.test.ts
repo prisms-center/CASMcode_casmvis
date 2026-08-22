@@ -30,7 +30,12 @@ import {
   makeViewAxes,
   modeSize,
   nearestIntegerDirection,
+  ROTATION_ANGLE_DEFAULT,
+  ROTATION_ANGLE_MAX,
+  ROTATION_ANGLE_MIN,
+  clampRotationAngle,
   rotateViewAxes,
+  rotateViewAxesAbout,
   scaleToIntIfPossible,
   toCartesian,
   toMillerBravais,
@@ -652,6 +657,115 @@ describe("turning the view axes", () => {
       assert.ok(Math.abs(dot(b2, b3)) < 1e-12);
       assertClose(cross(b2, b3), b1, 1e-12);
     }
+  });
+});
+
+describe("turning the view about any direction", () => {
+  const START: ViewAxes = {
+    b1: [1, 0, 0],
+    b2: [0, 0, 1],
+    b3: [0, -1, 0],
+  };
+
+  it("is the turn about a view axis, when that is the direction given", () => {
+    const byAxis = [START.b1, START.b2, START.b3];
+    for (const about of [1, 2, 3]) {
+      for (const angle of [10, -37.5, 90, 180]) {
+        const named = rotateViewAxes(START, about, angle);
+        const given = rotateViewAxesAbout(START, byAxis[about - 1], angle)!;
+        assertClose(given.b1, named.b1);
+        assertClose(given.b2, named.b2);
+        assertClose(given.b3, named.b3);
+      }
+    }
+  });
+
+  it("takes the direction as it comes, however long it is", () => {
+    // A lattice vector arrives with its own length, and that length says
+    // nothing about the turn.
+    const unit = rotateViewAxesAbout(START, [0, 0, 1], 30)!;
+    const long = rotateViewAxesAbout(START, [0, 0, 7.25], 30)!;
+    assertClose(long.b1, unit.b1);
+    assertClose(long.b2, unit.b2);
+    assertClose(long.b3, unit.b3);
+  });
+
+  it("turns right-handed about the direction, which stays where it is", () => {
+    // A quarter turn about x_3 carries x_1 to x_2. b1 is along x_1 here, so it
+    // ends up along x_2; b3, which is along -x_2, ends up along x_1.
+    const turned = rotateViewAxesAbout(START, [0, 0, 1], 90)!;
+    assertClose(turned.b1, [0, 1, 0]);
+    assertClose(turned.b2, [0, 0, 1]);
+    assertClose(turned.b3, [1, 0, 0]);
+  });
+
+  it("turns about a direction that is no axis of anything", () => {
+    // The body diagonal: a third of a turn about it permutes the Cartesian
+    // axes, so b1 along x_1 lands along x_2.
+    const turned = rotateViewAxesAbout(START, [1, 1, 1], 120)!;
+    assertClose(turned.b1, [0, 1, 0]);
+    // b2 was along x_3 and goes on to x_1; b3 was along -x_2 and goes to -x_3.
+    assertClose(turned.b2, [1, 0, 0]);
+    assertClose(turned.b3, [0, 0, -1]);
+  });
+
+  it("keeps the axes orthonormal and right-handed", () => {
+    let turning = makeViewAxes([1, 2, 3], [-2, 1, 0.5], "b1, b2").axes!;
+    for (const about of [HEX_ROWS[0], HEX_ROWS[1], HEX_ROWS[2], [1, -2, 0.5]]) {
+      turning = rotateViewAxesAbout(turning, about, 17.5)!;
+      const {b1, b2, b3} = turning;
+      for (const b of [b1, b2, b3]) {
+        assert.ok(Math.abs(Math.hypot(...b) - 1) < TOL);
+      }
+      assert.ok(Math.abs(dot(b1, b2)) < TOL);
+      assert.ok(Math.abs(dot(b1, b3)) < TOL);
+      assert.ok(Math.abs(dot(b2, b3)) < TOL);
+      assertClose(cross(b2, b3), b1);
+    }
+  });
+
+  it("comes back when turned the other way", () => {
+    const there = rotateViewAxesAbout(START, HEX_ROWS[1], 23.5)!;
+    const back = rotateViewAxesAbout(there, HEX_ROWS[1], -23.5)!;
+    assertClose(back.b1, START.b1);
+    assertClose(back.b2, START.b2);
+    assertClose(back.b3, START.b3);
+  });
+
+  it("has nothing to turn about for a direction that names none", () => {
+    assert.equal(rotateViewAxesAbout(START, [0, 0, 0], 10), null);
+    assert.equal(rotateViewAxesAbout(START, [1, Number.NaN, 0], 10), null);
+    assert.equal(rotateViewAxesAbout(START, [1, 0], 10), null);
+  });
+});
+
+describe("how far one press turns the view", () => {
+  it("keeps a hundredth of a degree, and rounds past that", () => {
+    assert.equal(clampRotationAngle(0.01), 0.01);
+    assert.equal(clampRotationAngle(12.345), 12.35);
+    assert.equal(clampRotationAngle(10), 10);
+  });
+
+  it("clamps to the floor rather than allowing no turn at all", () => {
+    assert.equal(clampRotationAngle(0), ROTATION_ANGLE_MIN);
+    assert.equal(clampRotationAngle(0.004), ROTATION_ANGLE_MIN);
+  });
+
+  it("reads a turn the other way as a turn: which way is the press's", () => {
+    assert.equal(clampRotationAngle(-15), 15);
+  });
+
+  it("stops at a whole turn", () => {
+    assert.equal(clampRotationAngle(1000), ROTATION_ANGLE_MAX);
+  });
+
+  it("falls back on a number that is not one", () => {
+    assert.equal(clampRotationAngle(Number.NaN), ROTATION_ANGLE_DEFAULT);
+    assert.equal(clampRotationAngle(Number.POSITIVE_INFINITY), ROTATION_ANGLE_DEFAULT);
+  });
+
+  it("steps by a degree from a value that is no whole number of them", () => {
+    assert.equal(clampRotationAngle(12.34 + 1), 13.34);
   });
 });
 

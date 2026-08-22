@@ -407,13 +407,45 @@ function isEvenPermutation(order: [number, number, number]): boolean {
 // prim view's own starting value.
 export const ROTATION_ANGLE_DEFAULT = 10;
 
+// What a step of that angle may be set to. The arrows step it by a degree,
+// which is what a turn is usually asked for in; typing reaches a hundredth of
+// one, for lining a drawing up with a figure it is going next to. Zero is not
+// a turn at all and clamps to the floor.
+export const ROTATION_ANGLE_STEP = 1;
+export const ROTATION_ANGLE_MIN = 0.01;
+
+// A whole turn, past which the angle says nothing a smaller one does not.
+export const ROTATION_ANGLE_MAX = 360;
+
+// How many decimals the angle is kept to, which is what the floor above is
+// measured in. Enough that stepping by a degree from a typed 12.34 gives
+// 13.34 and not 13.339999999999998.
+const ROTATION_ANGLE_DECIMALS = 2;
+
+// An angle brought within the bounds and to the precision above.
+export function clampRotationAngle(angleDegrees: number): number {
+  if (!Number.isFinite(angleDegrees)) {
+    return ROTATION_ANGLE_DEFAULT;
+  }
+  const rounded = Number(
+    Math.abs(angleDegrees).toFixed(ROTATION_ANGLE_DECIMALS),
+  );
+  return Math.max(ROTATION_ANGLE_MIN, Math.min(rounded, ROTATION_ANGLE_MAX));
+}
+
 // The view axes turned about one of themselves.
 //
-// `about` is 1, 2, or 3, for b1, b2, or b3, and the turn is right-handed
-// about it: a positive angle about b3 -- the axis out of the screen -- carries
-// b1 toward b2, which reads on screen as the structure turning anticlockwise.
-// The axis turned about is left where it is, so this is how a view already
-// looking down a zone axis is brought upright without losing the zone axis.
+// `about` is 1, 2, or 3, for b1, b2, or b3, and the turn is right-handed about
+// it: a positive angle about b3 carries b1 toward b2. The axis turned about is
+// left where it is, so this is how a view already looking down a zone axis is
+// brought upright without losing the zone axis.
+//
+// **The drawing turns the other way from the axes.** These are the *camera's*
+// axes, and nothing in the structure moves: carrying the camera's right-hand
+// axis toward its up axis swings the picture the opposite way round. So a
+// positive angle about b3 -- the axis out of the screen -- reads on screen as
+// the structure turning clockwise, not anticlockwise. b1 at (1, 0) on screen
+// goes to (0, -1) under a positive quarter turn: three o'clock to six.
 //
 // The same turn as `ViewControl.rotate_projection_view_basis` in
 // casm.project.plot, which takes the axis in view coordinates and
@@ -423,28 +455,64 @@ export function rotateViewAxes(
   about: number,
   angleDegrees: number,
 ): ViewAxes {
+  // The view's own axes are orthonormal, so the direction handed on is already
+  // a unit vector and names a direction: the fallback is for a caller that has
+  // built a set from nothing.
+  const byAxis = [axes.b1, axes.b2, axes.b3];
+  return rotateViewAxesAbout(axes, byAxis[about - 1], angleDegrees) ?? axes;
+}
+
+// The view axes turned about a direction given in Cartesian coordinates.
+//
+// The general form of the turn above, and what lets the view be turned about
+// something that is not one of its own axes: a lattice vector of the prim, the
+// unit cell or the supercell, or a Cartesian axis. All of those reach here as
+// Cartesian, so which basis the direction was named in is the caller's to know
+// and nothing here has to.
+//
+// Right-handed about the direction, which is left where it is, and the same
+// rotation carries all three axes -- so about b3 this is exactly the turn
+// above, b1 toward b2. The direction need not be a unit vector; a lattice
+// vector is used as it comes.
+//
+// Null for a direction that names none: zero, or one whose numbers are not
+// finite -- a supercell being typed passes through lattices like that.
+export function rotateViewAxesAbout(
+  axes: ViewAxes,
+  about: number[],
+  angleDegrees: number,
+): ViewAxes | null {
+  if (about.length !== 3 || !about.every((x) => Number.isFinite(x))) {
+    return null;
+  }
+  const length = norm(about);
+  if (length < 1e-10) {
+    return null;
+  }
+  const n: [number, number, number] = [
+    about[0] / length,
+    about[1] / length,
+    about[2] / length,
+  ];
+
   const radians = (angleDegrees * Math.PI) / 180;
   const c = Math.cos(radians);
   const s = Math.sin(radians);
 
-  // The two axes that move, in the cyclic order that keeps the set
-  // right-handed: about b1 it is b2 toward b3, about b2 it is b3 toward b1.
-  const k = about;
-  const i = (k % 3) + 1;
-  const j = (i % 3) + 1;
+  // Rodrigues: v cos t + (n x v) sin t + n (n . v) (1 - cos t). Written out
+  // rather than built as a matrix, since it is applied to three vectors and
+  // the matrix would be assembled to be used once.
+  const turn = (v: [number, number, number]): [number, number, number] => {
+    const perpendicular = cross(n, v);
+    const along = n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
+    return [
+      c * v[0] + s * perpendicular[0] + (1 - c) * along * n[0],
+      c * v[1] + s * perpendicular[1] + (1 - c) * along * n[1],
+      c * v[2] + s * perpendicular[2] + (1 - c) * along * n[2],
+    ];
+  };
 
-  const byAxis = [axes.b1, axes.b2, axes.b3];
-  const turned: [number, number, number][] = [
-    [...byAxis[0]],
-    [...byAxis[1]],
-    [...byAxis[2]],
-  ];
-  for (let d = 0; d < 3; d++) {
-    turned[i - 1][d] = c * byAxis[i - 1][d] + s * byAxis[j - 1][d];
-    turned[j - 1][d] = -s * byAxis[i - 1][d] + c * byAxis[j - 1][d];
-  }
-
-  return {b1: turned[0], b2: turned[1], b3: turned[2]};
+  return {b1: turn(axes.b1), b2: turn(axes.b2), b3: turn(axes.b3)};
 }
 
 export interface ViewAxesResult {

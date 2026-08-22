@@ -51,7 +51,8 @@ const STATE: PrimViewState = {
     ],
     vectors: "origin",
   },
-  projection_axes: {mode: "frac_unit", order: "b3, b1", max_index: 4, angle: 15},
+  projection_axes: {mode: "frac_unit", order: "b3, b1", max_index: 4},
+  rotation: {basis: "supercell", angle: 0.25},
   applied: null,
   view: {
     axes: {b1: [1, 0, 0], b2: [0, 1, 0], b3: [0, 0, 1]},

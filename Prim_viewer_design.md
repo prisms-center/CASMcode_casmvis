@@ -361,33 +361,79 @@ named it.
 
 ### Rotating the view, always reachable
 
-Rotating the view is only available inside the Projection axes section today.
-It should be reachable at all times — a small cluster near the view rather than a setting to open.
+*Built on 2026-08-22. What follows is what it does, with the reasoning that
+settled each part; where a question was open, the answer is marked **Decided**.*
 
-It rotates about one of four bases, and the basis is part of the control:
+Rotating the view was only available inside the Projection axes section, which
+meant opening the eighth section of a rail whose other seven are about what is
+drawn rather than about where it is looked at from. It is reachable at all
+times now — a small cluster near the view rather than a setting to open — and
+the Projection axes section no longer carries it.
+
+It rotates about one of five bases, and the basis is part of the control:
 
 | Basis | What it turns about |
 |-------|---------------------|
 | `b1, b2, b3` | the view axes |
 | `a, b, c` | the primitive lattice vectors |
 | `a', b', c'` | the unit cell lattice vectors |
+| `A, B, C` | the supercell lattice vectors |
 | `x, y, z` | the Cartesian axes |
 
-**It sits in a row of its own beneath the view**, above the line that reads the translation — the cluster keeps the shape it had under the orientation dial, and stops covering the drawing. It costs the view column about 34 px. The header and a floating strip were the alternatives; both are kept on the canvas, dimmed.
+The view's own axes come first — a turn about the screen is the one asked for
+most and needs no cell at all — then the three lattices from the smallest cell
+out, and the Cartesian axes last: the frame the readout numbers are in, which
+is the crystal's only by accident. The prim's vectors are the crystal's own and
+never move; the unit cell's and the supercell's are the cells as they are
+drawn, and turn as operations are applied. A basis whose cell has not arrived,
+or whose vectors are flat under a supercell being typed, cannot be chosen, and
+one that goes away under the pointer takes the row back to the view's own axes.
+
+**It sits in a row of its own beneath the view**, above the line that reads the translation — the cluster keeps the shape it had under the orientation dial, and stops covering the drawing. It costs the view column 54 px: 30 px controls in a 46 px row, and 8 px of air above it. The notes said 34, which was the strip drawn at the scale of the mock rather than at size. The header and a floating strip were the alternatives; both are kept on the canvas, dimmed.
 
 Three sections, divided by hairlines:
 
 | Section | Holds |
 |---------|-------|
-| about what | the basis the axes belong to: the view axes, or any of the three lattices |
+| about what | the basis the axes belong to: the view axes, any of the three lattices, or the Cartesian axes |
 | which way | a pair of buttons per axis, turning the view in the two senses by the step |
-| by how much | `15° · 45° · 90°`, and a field beside them |
+| by how much | one field, `10°` as it opens, with its own arrows |
 
-The three steps are **only shortcuts into the field**: pressing one fills it, and typing a value that is not one of them lights none of them. The field takes any whole angle **from 1° up** — one degree is as fine as it goes, and 0 clamps back to 1.
+**Decided — no preset steps.** The notes carried `15° · 45° · 90°` as shortcuts
+into the field beside them. They are gone: three presses that only fill a box
+are three presses to read past on a row that already holds a select and six
+buttons, and the field with an arrow on it reaches any of the three in as few
+presses as picking one does.
 
-Nothing about the crystal moves: this aims the camera, and is not an operation applied to the structure.
+**Decided — a degree an arrow, and a hundredth of one by typing.** The arrows
+step by exactly one degree and keep whatever fraction is already there, so
+`0.05°` steps to `1.05°` rather than snapping to a whole number. Typing reaches
+`0.01°`, for lining a drawing up with a figure it is going next to; `0` is not
+a turn at all and clamps back to the floor, and anything past a whole turn
+clamps to `360°`. The arrows the user agent puts on a number field step by
+whatever `step` says and snap to it, which is why the field draws its own.
 
-Open: whether the row shares the translation line rather than sitting above it, and whether the four bases are a select or a cycle.
+A press is always taken from the axes the camera has *now* — the mouse turns
+the view between presses, and a step taken from where the last one left off
+would jump.
+
+**A press moves the camera, and the drawing therefore moves the other way.**
+The camera is carried right-handed about the axis named, as a rigid body: its
+position orbits the line through the point it is looking at, and its up vector
+comes with it. Nothing in the crystal moves. What a reader sees is the
+*opposite* sense, since the camera went one way and the drawing stayed put — so
+`↻` turns the picture clockwise seen from the tip of the axis named, while the
+camera itself has swung anticlockwise about it. The buttons are labelled for
+what is seen, which is the only one of the two a reader can check.
+
+Nothing about the crystal moves: this aims the camera, and is not an operation applied to the structure. That is why the row sits *over* the translation line and not in it — the two are separate accounts, and the line below says how far the atoms have been carried.
+
+**Decided — the bases are a select, and the row does not share the
+translation line.** A cycle would be one press to the next basis and four to
+the one wanted, and it would never say what the other four are; the select
+names all five at once and is what the axis labels beside it are read against.
+And the line below is a reading where this is a control — a control sharing a
+line with a reading is a row that changes width every time the reading does.
 
 ### The Summary block
 

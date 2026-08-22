@@ -12,9 +12,9 @@
 // The prim is the crystal's own and never moves; the other two are the cell
 // as it is drawn, and turn as operations are applied.
 //
-// The mouse turns the view, but not finely: the rotate buttons step it about
-// its own axes, as that view's do, which is how a zone axis found by orbiting
-// is brought upright without being lost.
+// Turning the view a step at a time was here too, and is not any more: it is
+// wanted at any moment and not only while this section is open, so it has a
+// row of its own under the drawing. See `RotationControl`.
 
 import {useEffect, useMemo, useRef, useState} from "react";
 
@@ -39,7 +39,6 @@ import {
   MAX_INDEX_DEFAULT,
   MAX_INDEX_LIMIT,
   MAX_INDEX_MIN,
-  ROTATION_ANGLE_DEFAULT,
   VIEW_AXES_MODE_CELL,
   VIEW_AXES_MODE_LABELS,
   VIEW_AXES_ORDERS,
@@ -55,7 +54,6 @@ import {
   makeViewAxes,
   modeSize,
   nearestIntegerDirection,
-  rotateViewAxes,
   scaleToIntIfPossible,
   toCartesian,
 } from "./viewAxes";
@@ -261,7 +259,6 @@ export function ProjectionAxesControl({
   const [input, setInput] = useState<AxesInput>(emptyInput);
   const [error, setError] = useState<string | null>(null);
   const [maxIndexText, setMaxIndexText] = useState(String(MAX_INDEX_DEFAULT));
-  const [angleText, setAngleText] = useState(String(ROTATION_ANGLE_DEFAULT));
 
   const size = modeSize(mode);
   const priority = VIEW_AXES_ORDERS[order];
@@ -276,22 +273,14 @@ export function ProjectionAxesControl({
     return Math.max(MAX_INDEX_MIN, Math.min(Math.round(parsed), MAX_INDEX_LIMIT));
   }, [maxIndexText]);
 
-  // How far one step of the rotate buttons turns the view.
-  const angle = useMemo(() => {
-    const parsed = Number(angleText);
-    return angleText.trim() === "" || !Number.isFinite(parsed)
-      ? ROTATION_ANGLE_DEFAULT
-      : parsed;
-  }, [angleText]);
-
   // -- The panel's own settings --
   //
   // Reported as the applied values rather than as what is typed: `maxIndexText`
   // passes through "" and "1" on the way to "12", and none of those is what the
   // panel is set to.
   useEffect(() => {
-    onSettingsChange?.({mode, order, max_index: maxIndex, angle});
-  }, [mode, order, maxIndex, angle, onSettingsChange]);
+    onSettingsChange?.({mode, order, max_index: maxIndex});
+  }, [mode, order, maxIndex, onSettingsChange]);
 
   // Taken back on a *new* `settings` object, which is how a paste asks for it;
   // rendering again with the same one changes nothing, so what is being typed
@@ -308,9 +297,6 @@ export function ProjectionAxesControl({
     }
     if (settings.max_index !== undefined) {
       setMaxIndexText(String(settings.max_index));
-    }
-    if (settings.angle !== undefined) {
-      setAngleText(String(settings.angle));
     }
   }, [settings]);
 
@@ -462,17 +448,6 @@ export function ProjectionAxesControl({
       rows[axis - 1][index] = value;
       return {...previous, [mode]: rows};
     });
-  };
-
-  // Turn the view a step about one of its own axes.
-  //
-  // Fine control the mouse does not give: having found a zone axis by
-  // orbiting, turning about b3 brings b1 and b2 to where they read well
-  // without disturbing the zone axis. Always from the axes the camera has now,
-  // so a step is a step from what is on screen. The typed axes are left alone.
-  const rotate = (about: number, sign: number) => {
-    setError(null);
-    onApply(rotateViewAxes(viewAxesFromCamera(link.quaternion), about, sign * angle));
   };
 
   // Take the two axes the order names to the nearest directions with whole
@@ -744,46 +719,6 @@ export function ProjectionAxesControl({
         >
           Update view
         </Button>
-      </Section>
-
-      {/* Turning the view a step at a time, about its own axes. */}
-      <Section title="Rotate">
-        <TextField
-          label="Angle (°)"
-          type="number"
-          size="small"
-          value={angleText}
-          onChange={(event) => setAngleText(event.target.value)}
-          inputProps={{step: 1}}
-          sx={{width: 110, marginBottom: 1}}
-        />
-        {/* All three on one line below the angle, rather than the first of
-            them stranded beside it. */}
-        <Box sx={{display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap"}}>
-          {[1, 2, 3].map((about) => (
-            <Box key={about} sx={{display: "flex", alignItems: "center", gap: 0.5}}>
-              <Typography variant="body2" sx={{fontWeight: 600, width: 24}}>
-                {`b${about}`}
-              </Typography>
-              {[-1, 1].map((sign) => (
-                <Button
-                  key={sign}
-                  variant="outlined"
-                  size="small"
-                  onClick={() => rotate(about, sign)}
-                  disabled={geometry === null}
-                  sx={{minWidth: 34, paddingX: 0}}
-                >
-                  {sign < 0 ? "−" : "+"}
-                </Button>
-              ))}
-            </Box>
-          ))}
-        </Box>
-        <Typography variant="caption" color="text.secondary">
-          Right-handed about the axis named, which stays where it is: about b3,
-          the view turns in the plane of the screen.
-        </Typography>
       </Section>
     </>
   );

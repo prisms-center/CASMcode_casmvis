@@ -126,11 +126,14 @@ import {
 } from "../lib/symmetryElements";
 import {
   MAX_INDEX_DEFAULT,
+  ROTATION_ANGLE_DEFAULT,
   VIEW_AXES_MODE_CELL,
   ViewAxes,
   makeViewAxes,
 } from "../lib/viewAxes";
 import ProjectionAxesValue from "../lib/ProjectionAxesValue";
+import RotationControl from "../lib/RotationControl";
+import type {RotationBasis} from "../lib/rotationBasis";
 import {formatPrimViewState, parsePrimViewState} from "../lib/primViewState";
 import {CHIP_HOVER, primViewChips} from "../lib/primViewChips";
 import type {PrimDrawnCounts} from "../lib/primViewChips";
@@ -600,6 +603,12 @@ function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
   const [axesSettingsToApply, setAxesSettingsToApply] =
     useState<ProjectionAxesSettings | undefined>(undefined);
 
+  // The row of rotate presses under the drawing: which three axes a press
+  // turns about, and how far one press goes. Kept here rather than in the row
+  // itself, since the settings text carries both -- see `RotationControl`.
+  const [rotationBasis, setRotationBasis] = useState<RotationBasis>("view");
+  const [rotationAngle, setRotationAngle] = useState(ROTATION_ANGLE_DEFAULT);
+
   // The settings as text, in the strip under the bar above the view: what was
   // last copied out or pasted in, what was wrong with it, and what became of
   // it. `stateOpen` is whether the strip is drawn at all -- see it for why it
@@ -827,6 +836,7 @@ function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
       vectors: backgroundGridVectors,
     },
     projection_axes: axesSettings,
+    rotation: {basis: rotationBasis, angle: rotationAngle},
     // What the operations applied so far have done, as one state: null while
     // nothing has been applied, which is what the block being unfrozen means.
     applied:
@@ -979,6 +989,12 @@ function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
     }
     if (state.projection_axes !== undefined) {
       setAxesSettingsToApply({...state.projection_axes});
+    }
+    if (state.rotation?.basis !== undefined) {
+      setRotationBasis(state.rotation.basis);
+    }
+    if (state.rotation?.angle !== undefined) {
+      setRotationAngle(state.rotation.angle);
     }
 
     // What has been applied to the crystal, after the supercell above: both
@@ -1831,6 +1847,20 @@ function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
     () =>
       geometry ? cellVectorsOf(geometry.lattice_vectors, primToUnit) : undefined,
     [geometry, primToUnit],
+  );
+
+  // The three cells a rotate press may turn about, each as its vectors in
+  // rows: the same three the hover readout gives a site's coordinate in, and
+  // the same ones the Projection axes section reads directions against. The
+  // prim's are the crystal's own and never move; the other two turn with the
+  // crystal as operations are applied.
+  const rotationLattices = useMemo(
+    () => ({
+      prim: geometry?.lattice_vectors,
+      unit: unitCellVectors,
+      supercell: supercell?.superlattice_vectors,
+    }),
+    [geometry, unitCellVectors, supercell],
   );
 
   // What the prim's symmetry is called. One request per project: none of it
@@ -3377,6 +3407,26 @@ function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
           symmetryPlane={chosenElement.plane}
           inversionPoint={chosenElement.point}
         />
+
+        {/* Aiming the camera, in a row of its own: which three axes a press
+            turns about, a pair of presses per axis, and how far one press
+            goes. Under the drawing rather than over it -- the view already
+            carries a legend, a gizmo and a readout at the pointer -- and above
+            the line below, which is a different subject: this moves nothing
+            about the crystal, and that says how far the crystal has been
+            moved. See `RotationControl`. */}
+        <Box sx={{display: "flex", marginTop: 1}}>
+          <RotationControl
+            lattices={rotationLattices}
+            link={orientationLink}
+            onApply={setViewAxes}
+            disabled={geometry === null}
+            basis={rotationBasis}
+            onBasisChange={setRotationBasis}
+            angle={rotationAngle}
+            onAngleChange={setRotationAngle}
+          />
+        </Box>
 
         {/* Where the structure is, rather than where it is looked at from: the
             two are separate, so that putting the atoms back does not disturb a
