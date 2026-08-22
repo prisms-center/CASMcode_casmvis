@@ -2724,6 +2724,11 @@ function ProjectEnumVisReactPageImpl() {
           // card leaves those out, which is the absence of an answer rather
           // than the wrong one.
           siteSymmetry={shownDrawing?.siteSymmetry ?? null}
+          // From the same matched pair the atoms come from, so the legend
+          // names the configuration on screen and not the one being fetched.
+          // With no configuration drawn there is nothing to key, and the box
+          // does not appear.
+          legend={shownDrawing?.legend ?? null}
           highlighting={highlight !== null}
           projection={projection}
           markerScale={markerScale}

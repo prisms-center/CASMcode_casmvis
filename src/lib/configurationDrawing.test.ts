@@ -116,14 +116,24 @@ describe("reading the occupation onto the block", () => {
     assert.equal(drawing.table[drawn[1].drawIndex].color, "#222222");
   });
 
-  it("names only the occupants that appear", () => {
+  it("gives the legend only the occupants that appear", () => {
+    // Both are allowed on the site; only the one the configuration puts there
+    // is a row.
     assert.deepEqual(
-      drawingFor([0, 0], TWO_ALONG_C.points, TWO_ALONG_C.T).drawnOccupants,
-      ["Mg"],
+      drawingFor([0, 0], TWO_ALONG_C.points, TWO_ALONG_C.T).legend,
+      [{key: "Mg", color: "#111111", name: "Mg"}],
     );
+  });
+
+  it("orders the legend by the prim and not by the occupation", () => {
+    // Cd first in the occupation, Mg first in `occ_dof`. Ordered the other
+    // way, stepping through an enumeration would shuffle the rows under the
+    // reader as one configuration's first site changed to another's.
     assert.deepEqual(
-      drawingFor([1, 0], TWO_ALONG_C.points, TWO_ALONG_C.T).drawnOccupants,
-      ["Cd", "Mg"],
+      drawingFor([1, 0], TWO_ALONG_C.points, TWO_ALONG_C.T).legend.map(
+        (row) => row.name,
+      ),
+      ["Mg", "Cd"],
     );
   });
 });
@@ -340,9 +350,9 @@ describe("the order the occupation is indexed in", () => {
   });
 
   it("counts the occupation over the right sublattices", () => {
-    // `drawnOccupants` and `highlighted` walk the occupation directly rather
-    // than through the expansion, so they carry the convention too and are
-    // able to disagree with the drawing if only one of the two is fixed.
+    // The legend and `highlighted` walk the occupation directly rather than
+    // through the expansion, so they carry the convention too and are able to
+    // disagree with the drawing if only one of the two is fixed.
     const drawing = makeConfigurationDrawing({
       geometry: TWO_SITE,
       occupants: ATOMIC,
@@ -357,7 +367,10 @@ describe("the order the occupation is indexed in", () => {
       fallbackRadius: 1.0,
     });
     assert.equal(drawing.highlighted, 1);
-    assert.deepEqual(drawing.drawnOccupants, ["Mg", "Cd"]);
+    assert.deepEqual(
+      drawing.legend.map((row) => row.name),
+      ["Mg", "Cd"],
+    );
   });
 });
 
@@ -448,8 +461,8 @@ describe("hiding vacancies", () => {
     },
   };
 
-  function drawnWith(showVacancies: boolean) {
-    const drawing = makeConfigurationDrawing({
+  function drawingWith(showVacancies: boolean) {
+    return makeConfigurationDrawing({
       geometry: WITH_VA,
       occupants: OCCUPANTS,
       atomParams: {Va: {color: "#dcdcdc", radius: 1.0}, O: {color: "#ff0000", radius: 1.0}},
@@ -462,13 +475,16 @@ describe("hiding vacancies", () => {
       fallbackColor: "#999999",
       fallbackRadius: 1.0,
     });
+  }
+
+  function drawnWith(showVacancies: boolean) {
     return makeDrawnSites(
       WITH_VA,
       TWO_ALONG_C.points,
       null,
       undefined,
       null,
-      drawing.expansion,
+      drawingWith(showVacancies).expansion,
     );
   }
 
@@ -485,6 +501,20 @@ describe("hiding vacancies", () => {
     const drawn = drawnWith(false);
     assert.equal(drawn.length, 1);
     assert.equal(drawn[0].occupant, "O");
+  });
+
+  it("keeps the hidden vacancy out of the legend", () => {
+    // The site still holds a vacancy and the drawing still says nothing about
+    // it, which is the whole of what the setting does. A legend row would put
+    // the claim back, against a marker nobody can find on screen.
+    assert.deepEqual(
+      drawingWith(true).legend.map((row) => row.name),
+      ["Va", "O"],
+    );
+    assert.deepEqual(
+      drawingWith(false).legend.map((row) => row.name),
+      ["O"],
+    );
   });
 });
 
@@ -563,6 +593,16 @@ describe("a molecular occupant", () => {
       drawn.map((d) => d.atomIndex),
       [0, 1, 0, 1],
     );
+
+    // A molecule is not a marker: what is on screen is its atoms, so that is
+    // what the legend keys. Both orientations are on sites here and each
+    // brings its own pair of rows.
+    assert.deepEqual(drawing.legend, [
+      {key: "CO.x C", color: "#333333", name: "C — CO.x"},
+      {key: "CO.x O", color: "#ff0000", name: "O — CO.x"},
+      {key: "CO.z C", color: "#333333", name: "C — CO.z"},
+      {key: "CO.z O", color: "#ff0000", name: "O — CO.z"},
+    ]);
   });
 
   it("turns the molecule with an applied operation", () => {

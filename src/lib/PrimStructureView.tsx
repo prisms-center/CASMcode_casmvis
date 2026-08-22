@@ -61,6 +61,8 @@ import {
   makeDrawnSites,
 } from "./drawnSites";
 import {cellsHolding, fractionalIn} from "./drawnCells";
+import type {LegendEntry} from "./drawnOccupants";
+import OccupantLegend from "./OccupantLegend";
 import {applySiteRep, identitySiteRep} from "./siteCoordinateRep";
 import {SiteMotion, siteMotionAffine} from "./siteMotion";
 import {ViewAxes, invert, latticeMatrix} from "./viewAxes";
@@ -2658,6 +2660,18 @@ export interface PrimStructureViewProps {
   // fallback is exactly the wrong claim this replaces.
   siteSymmetry?: SiteSymmetryAt | null;
 
+  // The legend's rows: one marker and one name per occupant that is drawn.
+  //
+  // Given rather than worked out here, for the same reason `drawTable` is:
+  // what a site is drawn as is the caller's answer once a configuration is
+  // being drawn, so which occupants appear is the caller's answer too. What
+  // the view owns is where the legend goes, which is a property of the view's
+  // own corners -- the gizmo and the dials already stand in one of them.
+  //
+  // Empty or null draws nothing. See `drawnOccupants.ts` for the two answers,
+  // and `OccupantLegend.tsx` for the box.
+  legend?: LegendEntry[] | null;
+
   // Whether anything is highlighted at all, when `drawTable` decides what is.
   //
   // With the prim's own table the answer is `highlight !== null`, and this is
@@ -2728,6 +2742,7 @@ export function PrimStructureView({
   siteExpansion = null,
   drawTable = null,
   siteSymmetry = null,
+  legend = null,
   highlighting: highlightingProp,
   projection = "single-point",
   markerScale = 1.0,
@@ -3757,6 +3772,10 @@ export function PrimStructureView({
               link={link}
             />
           ))}
+        {/* In the opposite corner from the dials, and inside the same box, so
+            that a marker and the atoms it names are read without leaving the
+            drawing. */}
+        <OccupantLegend occupants={legend ?? []}/>
       </div>
       {/* How the view is worked, and nothing else: "Reset view" used to stand
           here and is now a cap in the bar above the drawing, where it sits

@@ -171,6 +171,7 @@ import PrimStructureView, {
   viewAxesFromCamera,
 } from "../lib/PrimStructureView";
 import MarkersSettings from "../lib/MarkersSettings";
+import {primLegendEntries} from "../lib/drawnOccupants";
 
 const VIEW_CAPTION =
   "Each basis site of the prim is drawn as its first allowed occupant.";
@@ -2240,6 +2241,18 @@ function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
     [geometry, primToUnit, unitToSuper, symmetry],
   );
 
+  // What the legend in the corner of the view names.
+  //
+  // The default occupants of the basis, and nothing else the prim allows: a
+  // binary prim whose sites all default to Mg draws Mg alone, and a legend
+  // that also named Cd would be pointing at a marker that is not on screen.
+  // The block does not enter it -- every basis site is drawn once per cell --
+  // so it is settled by the prim and by how it is colored.
+  const legend = useMemo(
+    () => primLegendEntries(geometry, COLOR_BY),
+    [geometry],
+  );
+
   const rail = (
     <Box
       sx={{
@@ -3391,6 +3404,7 @@ function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
           siteRep={siteRep}
           latticeVectors={latticeVectors}
           colorBy={COLOR_BY}
+          legend={legend}
           highlight={highlight}
           projection={projection}
           markerScale={markerScale}

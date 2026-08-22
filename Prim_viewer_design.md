@@ -106,6 +106,24 @@ Under the occupants it names the lattice vectors that are drawn, by the labels t
 **Equal lengths repeat a letter.** When two of a set's vectors are equivalent the labels repeat: `a, a, c`; when all three are, `a, a, a`.
 Open: what decides equivalence, and where the answer comes from — the lattice point group relating the vectors is the natural test, and the prim-viewer routes are to stay lattice-only (see the cost note), so it has to be computable from the lattice alone.
 
+**Built: the occupants. Not built: the vectors under them.** The occupant rows ship on both viewers; the vector rows wait on the equivalence question above, and the column takes them without moving when it is answered.
+
+What shipped:
+
+| | |
+|---|---|
+| `drawnOccupants.ts` | which occupants are drawn, one answer per viewer, types only so it can be tested |
+| `OccupantLegend.tsx` | the box, rendered by both pages through `PrimStructureView` |
+| `PrimStructureView` | one more optional prop, `legend`, alongside `siteExpansion`, `drawTable` and `siteSymmetry` |
+
+**A row is a marker, not an occupant.** The legend is read backwards — from a marker on screen to what it means — so two things the drawing cannot tell apart are one row. Sites coloured by chemical name draw `Mg1` and `Mg2` alike, and the row is named `Mg`; coloured by occupant they are two shades and two rows. The `Equivalent sites` colouring gets no occupant rows at all: a dot there stands for an orbit, and pairing occupant names with orbit colours would be a key to a different drawing. That colouring's picker is shelved, so this is the answer waiting for it rather than a branch anyone reaches.
+
+**A molecular occupant is not a marker.** It is drawn as its atoms, so on the enumerations viewer it takes one row per atom, named for the atom with the occupant after it: `C — CO.x`, `O — CO.x`. The same em dash the vector rows use, and for the same reason — it joins a label to what it belongs to. Repeated atoms are one row: an `O2` drawn as two O spheres is one marker.
+
+**The order is the prim's, on both viewers.** The set is the drawing's, the order is not: walking a configuration's occupation gives the order the occupants were first met in, which changes with the configuration, and stepping through an enumeration would then shuffle the rows under the reader. Ordered by the prim's own `occ_dof`, a row stays where it is and only appears and disappears.
+
+**Placement is bottom left**, 16 px in, on the ground the hover card uses. The gizmo and the `a, b, c` dials already stand along the bottom right, and the hover card appears over the atom the pointer is on, which is oftener near the middle. It takes no pointer events: the view is dragged to rotate and scrolled to zoom, and a box that swallowed either would be a dead patch inside the control.
+
 ### The status line does not count operations
 
 How far the structure has travelled is worth saying; how many presses it took is not.
