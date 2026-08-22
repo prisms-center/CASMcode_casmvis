@@ -206,14 +206,18 @@ describe("a periodic image", () => {
       [0, 0, 1],
       [1, 1, 1],
     ];
+    // Sublattice-major, as the server sends them: basis site 0 over the four
+    // cells, then basis site 1. The two whose points fall outside the cells --
+    // (0,1,0) and (0,1,1), both of basis site 1 -- are the ones that only
+    // resolve by wrapping.
     const sitePoints = [
       [0, 0, 0],
-      [0, 0, 0],
       [1, 1, 0],
-      [0, 1, 0],
-      [0, 0, 1],
       [0, 0, 1],
       [1, 1, 1],
+      [0, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
       [0, 1, 1],
     ];
 
@@ -231,9 +235,10 @@ describe("a periodic image", () => {
       geometry: TWO_SITE,
       occupants: ATOMIC,
       atomParams: ATOM_PARAMS,
-      // Cell-major, basis-minor over the four cells: Cd only on basis site 1
-      // of the cell at (1,1,0).
-      occupation: [0, 0, 0, 1, 0, 0, 0, 0],
+      // Sublattice-major over the four cells -- entry `b * n_unitcells + c`,
+      // which is CASM's own linear site index. Cd only on basis site 1 of the
+      // cell at (1,1,0), which is cell 1 of four: entry 1 * 4 + 1 = 5.
+      occupation: [0, 0, 0, 0, 0, 1, 0, 0],
       configLatticePoints: cells,
       configTransformation: T,
       showVacancies: true,
@@ -246,12 +251,108 @@ describe("a periodic image", () => {
 
     // Every one of the eight is drawn. Nothing silently vanishes.
     assert.equal(drawn.length, 8);
-    // And the one Cd is on the site that holds it: entry 3, which is basis
-    // site 1 of the cell at (1,1,0).
+    // And the one Cd is on the site that holds it: entry 5, which is basis
+    // site 1 of the cell at (1,1,0) -- the second of the four cells, under the
+    // second sublattice, so `1 * 4 + 1`.
     assert.deepEqual(
       drawn.map((d) => d.occupant),
-      ["Mg", "Mg", "Mg", "Cd", "Mg", "Mg", "Mg", "Mg"],
+      ["Mg", "Mg", "Mg", "Mg", "Mg", "Cd", "Mg", "Mg"],
     );
+  });
+});
+
+describe("the order the occupation is indexed in", () => {
+  // The one case that tells the convention from its transpose.
+  //
+  // Everything per-site is sublattice-major now -- CASM's own linear site
+  // index, `b * n_unitcells + c` -- the occupation, the server's site lattice
+  // points, and the order `makeDrawnSites` walks the block in alike. What this
+  // pins is that the *reading* follows: it is still possible to draw in one
+  // order and index the occupation in the other, and that mistake is what put
+  // the right occupants on the wrong sites once.
+  //
+  // The two agree whenever the prim has one sublattice or the cell has one
+  // unit cell, which is every other fixture in this file, so only a case with
+  // two of each catches it.
+  //
+  // What reading it the wrong way looked like: nothing. The mistake is a
+  // permutation of the sites, so the composition is untouched and the drawing
+  // stays a plausible ordering of the right formula -- it simply is not the
+  // configuration that was asked for.
+  const TWO_SITE = {
+    proj_id: "test",
+    lattice_vectors: [
+      [A, 0.0, 0.0],
+      [0.0, A, 0.0],
+      [0.0, 0.0, A],
+    ],
+    sites: [
+      {sublattice: 0, coordinate_cart: [0, 0, 0], occ_dof: ["Mg", "Cd"], site_name: "s1"},
+      {sublattice: 1, coordinate_cart: [0, 0, 2], occ_dof: ["Mg", "Cd"], site_name: "s1"},
+    ],
+    species: {},
+  } as unknown as PrimGeometryData;
+
+  it("reads sublattice-major, not cell-major", () => {
+    // Two sublattices over two cells along c. Cd on sublattice 0 of cell
+    // (0,0,1) alone: entry `0 * 2 + 1` = 1.
+    //
+    // Read cell-major that same entry would be `1 * 2 + 0`, which is
+    // sublattice 1 of cell (0,0,0) -- a different site, and one drawn in a
+    // different place, so the two readings are told apart by the drawing.
+    const drawing = makeConfigurationDrawing({
+      geometry: TWO_SITE,
+      occupants: ATOMIC,
+      atomParams: ATOM_PARAMS,
+      occupation: [0, 1, 0, 0],
+      configLatticePoints: TWO_ALONG_C.points,
+      configTransformation: TWO_ALONG_C.T,
+      showVacancies: true,
+      highlight: null,
+      fallbackColor: "#999999",
+      fallbackRadius: 1.0,
+    });
+
+    const drawn = makeDrawnSites(
+      TWO_SITE,
+      TWO_ALONG_C.points,
+      null,
+      undefined,
+      null,
+      drawing.expansion,
+    );
+
+    // The drawn sites are sublattice-major: (b 0, cell 0), (b 0, cell 1),
+    // (b 1, cell 0), (b 1, cell 1). The Cd belongs to the second of them.
+    //
+    // Read cell-major instead, that site would take entry `1 * 2 + 0` = 2,
+    // which is 0, and the Cd would land on the third -- so the drawing tells
+    // the two readings apart even though it is walked in one order throughout.
+    assert.equal(drawn.length, 4);
+    assert.deepEqual(
+      drawn.map((d) => d.occupant),
+      ["Mg", "Cd", "Mg", "Mg"],
+    );
+  });
+
+  it("counts the occupation over the right sublattices", () => {
+    // `drawnOccupants` and `highlighted` walk the occupation directly rather
+    // than through the expansion, so they carry the convention too and are
+    // able to disagree with the drawing if only one of the two is fixed.
+    const drawing = makeConfigurationDrawing({
+      geometry: TWO_SITE,
+      occupants: ATOMIC,
+      atomParams: ATOM_PARAMS,
+      occupation: [0, 1, 0, 0],
+      configLatticePoints: TWO_ALONG_C.points,
+      configTransformation: TWO_ALONG_C.T,
+      showVacancies: true,
+      highlight: {kind: "occupant", value: "Cd"},
+      fallbackColor: "#999999",
+      fallbackRadius: 1.0,
+    });
+    assert.equal(drawing.highlighted, 1);
+    assert.deepEqual(drawing.drawnOccupants, ["Mg", "Cd"]);
   });
 });
 

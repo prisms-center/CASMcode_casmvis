@@ -93,10 +93,21 @@ export interface ConfigurationInfo {
 
   // The index, into each site's own `occ_dof`, of the occupant on it.
   //
-  // One entry per site of the supercell, cell-major and basis-minor -- entry
-  // `c * n_basis + b` is basis site `b` of unit cell `c`, which is the order
-  // `makeDrawnSites` walks the block in, so the two are read against each
-  // other with no rearrangement.
+  // One entry per site of the supercell, in CASM's own **linear site index**
+  // order and unrearranged -- this is
+  // `libcasm.configuration.Configuration.occupation` as it comes. That order
+  // is **sublattice-major**: entry `b * n_unitcells + c` is basis site `b` of
+  // unit cell `c`, where `c` indexes `SupercellData.lattice_points`.
+  //
+  // It is the same order `makeDrawnSites` walks the block in, and the same one
+  // `SupercellData.site_lattice_points` comes in. Everything per-site follows
+  // CASM.
+  //
+  // That does not make the walk's position an index into this. The block may
+  // repeat the configuration's cell and it carries periodic images, so a drawn
+  // sphere is addressed by `(sublattice, lattice point)` and its entry found by
+  // carrying that point back inside -- see `configurationDrawing.ts`, which is
+  // the one place that does it.
   //
   // The value is an index and not a name: site `b` allows the occupants
   // `PrimSiteInfo.occ_dof[b]`, and this picks one of them. Two sites with the

@@ -160,8 +160,10 @@ export interface ConfigurationDrawingInput {
   // How to draw each atom, from `makeAtomDrawParams`.
   atomParams: Record<string, AtomDrawParams>;
 
-  // The configuration: one occupant index per site of the supercell,
-  // cell-major and basis-minor.
+  // The configuration: one occupant index per site of the supercell, in CASM's
+  // own linear site index order, which is sublattice-major -- entry
+  // `b * n_unitcells + c`. Not the order the drawn sites come in; see
+  // `occupantIndexAt`, which is the one place that converts.
   occupation: number[];
 
   // The unit cells of the *configuration's own* cell, from
@@ -255,7 +257,7 @@ export function makeConfigurationDrawing(
   });
 
   const cellIndexOf = makeCellIndex(configLatticePoints, configTransformation);
-  const n_basis = geometry.sites.length;
+  const n_unitcells = configLatticePoints.length;
 
   // Which occupant sits on a site.
   //
@@ -267,12 +269,24 @@ export function makeConfigurationDrawing(
   // into the configuration's cell answers for a repeat and for a periodic
   // image alike, and `makeCellIndex` returns immediately for a point already
   // inside, which is every site when there is no repetition.
+  //
+  // The occupation is indexed **sublattice-major**: entry `b * n_unitcells + c`
+  // is sublattice `b` of cell `c`, which is CASM's own linear site index and
+  // what `libcasm.configuration.Configuration.occupation` is ordered by. The
+  // drawn sites are in that order too, so the arithmetic below is the same one
+  // CASM would do.
+  //
+  // It still has to be done. The block is not the supercell: it may repeat the
+  // configuration's cell, and it carries periodic images belonging to no cell
+  // of it -- so `c` is found by carrying the lattice point back inside rather
+  // than by counting drawn spheres, and counting would run off the end of the
+  // occupation the moment the repetition is more than one.
   const occupantIndexAt = (sublattice: number, cell: number[]): number | null => {
     const c = cellIndexOf(cell);
     if (c === null) {
       return null;
     }
-    const value = occupation[c * n_basis + sublattice];
+    const value = occupation[sublattice * n_unitcells + c];
     return value === undefined ? null : value;
   };
 
@@ -289,7 +303,9 @@ export function makeConfigurationDrawing(
   let highlighted = highlight === null ? null : 0;
   const seen = new Set<string>();
   for (let index = 0; index < occupation.length; index++) {
-    const b = index % n_basis;
+    // Sublattice-major, as `occupantIndexAt` explains: the sublattice is the
+    // quotient, not the remainder.
+    const b = Math.floor(index / n_unitcells);
     const site = geometry.sites[b];
     if (site === undefined) {
       continue;

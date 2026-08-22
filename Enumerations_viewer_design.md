@@ -102,6 +102,41 @@ drawn as shades of the molecule. See the occupant rules below.
 
 ## Decisions
 
+### Everything per-site is in CASM's linear site index order
+
+One convention, end to end: **sublattice-major, `b * n_unitcells + c`**. It is
+what `libcasm.configuration.Supercell` uses, so a configuration's occupation,
+`/prim/supercell/`'s `site_lattice_points`, and the order `makeDrawnSites`
+walks the block in are all the same sequence, and a per-site array crosses the
+wire in either direction without rearrangement.
+
+The drawing would rather have the other one. Laying the basis down once per
+lattice point is the natural way to draw a block, and that is cell-major,
+`c * n_basis + b` — which is what the server produced and the browser walked
+until this was settled. Two orderings, each locally sensible, meeting at one
+undocumented seam; the occupation was read across it the wrong way and drew a
+permuted configuration for as long as the viewer had existed.
+
+CASM's order wins for three reasons, none of them about drawing: **a whole
+sublattice is a contiguous block in it**, which is what the operations acting
+on sets of equivalent sites want; anything sent *back* to the server is already
+in the order CASM expects; and a developer who knows CASM does not have to hold
+a second convention in mind to read this code.
+
+What the single convention deliberately does **not** buy is positional pairing.
+The block on screen is not the supercell — it may repeat the configuration's
+cell, and it carries periodic images belonging to no cell of it — so the walk's
+own position is not an index into any per-site array. A site is addressed by
+`(sublattice, lattice point)` and its entry found by carrying that point back
+inside, which answers for a repeat and an image alike. `SiteExpansion` takes
+exactly that pair and is given no index, so the positional shortcut cannot be
+written by accident.
+
+Pinned against CASM rather than against itself, on both sides:
+`tests/vis/test_prim_site_order.py` holds the server to
+`Supercell.site_index_converter`, and `configurationDrawing.reference.test.ts`
+holds the browser to it through `tools/occupation_index_reference.py`.
+
 ### The configuration's cell is the unit cell of the Summary chain
 
 The prim viewer's Summary block reads a chain `PRIM → UNIT → SUPER`, with `P→U`
@@ -391,6 +426,26 @@ sheared cell. What it looked like: MgCd_o's `SCEL4_1_2_2_0_0_0` drew six sites
 of its eight, the two whose per-site lattice points fall outside the cell simply
 not appearing, and one of the two Cd atoms in the drawing was missing. The chip
 read `6 sites` and nothing said why.
+
+**There were two site orderings, and the payload's docstring said they were
+one.** CASM's linear site index is sublattice-major, `b * n_unitcells + c` —
+what `libcasm.configuration.Configuration.occupation` is ordered by, and what
+the route serves unrearranged. `/prim/supercell/` used to list the *drawn*
+sites by repeating each lattice point over the basis, `c * n_basis + b`, and
+the drawing read the occupation that way. The two coincide when the prim has
+one sublattice or the cell has one unit cell, which is every case in the unit
+tests — and the tests asserted cell-major in their own comments, so the suite
+checked the code against itself. What it looked like: nothing. The mistake is a
+permutation of the sites, so the composition is exactly right and the picture
+is a plausible ordering of the right formula; it is simply not the
+configuration that was asked for. Both MgCd_o and SiGe_occ are two-sublattice,
+so every configuration drawn at volume ≥ 2 was wrong this way.
+
+The lesson the other two teach, sharpened: a fixed case written from the same
+understanding as the code is not a check.
+`tools/occupation_index_reference.py` drives
+`libcasm.configuration.Supercell`'s own converters, and
+`configurationDrawing.reference.test.ts` holds the browser to those.
 
 **A repetition is not indexed by the block.** The occupation belongs to the
 configuration's cell; the block is that cell repeated. Reading the occupation by

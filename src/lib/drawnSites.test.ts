@@ -60,15 +60,27 @@ const TWO_CELLS = [
 
 describe("a block with nothing applied to it", () => {
   it("puts each site where the lattice points say", () => {
+    // Sublattice-major, `b * n_unitcells + c`: the whole of basis site 0 over
+    // both cells, then the whole of basis site 1. All four are checked, since
+    // the order is the thing being pinned as much as the arithmetic.
     const drawn = makeDrawnSites(GEOMETRY, TWO_CELLS);
     assert.equal(drawn.length, 4);
-    vectorCloseTo(drawn[0].coordinate_cart, [0, 0, 0], "cell 0, site 0");
+    vectorCloseTo(drawn[0].coordinate_cart, [0, 0, 0], "site 0, cell 0");
+    vectorCloseTo(drawn[1].coordinate_cart, [A, 0, 0], "site 0, cell 1");
     vectorCloseTo(
-      drawn[1].coordinate_cart,
+      drawn[2].coordinate_cart,
       [A / 2, A / 2, A / 2],
-      "cell 0, site 1",
+      "site 1, cell 0",
     );
-    vectorCloseTo(drawn[2].coordinate_cart, [A, 0, 0], "cell 1, site 0");
+    vectorCloseTo(
+      drawn[3].coordinate_cart,
+      [A + A / 2, A / 2, A / 2],
+      "site 1, cell 1",
+    );
+    assert.deepEqual(
+      drawn.map((d) => d.site.sublattice),
+      [0, 0, 1, 1],
+    );
   });
 });
 
@@ -83,7 +95,9 @@ describe("siteTransform carries the atoms, all of it", () => {
       translation: [0.0, 0.0, A],
     });
     vectorCloseTo(drawn[0].coordinate_cart, [0, 0, A], "carried by c");
-    vectorCloseTo(drawn[2].coordinate_cart, [A, 0, A], "carried by c");
+    // Basis site 0 of the cell along a, which is entry 1 in sublattice-major
+    // order.
+    vectorCloseTo(drawn[1].coordinate_cart, [A, 0, A], "carried by c");
   });
 
   it("turns them about the origin, then translates", () => {
@@ -91,8 +105,8 @@ describe("siteTransform carries the atoms, all of it", () => {
       matrix: FOURFOLD_Z,
       translation: [0.0, 0.0, 0.0],
     });
-    // The cell along x_1 is carried onto x_2.
-    vectorCloseTo(drawn[2].coordinate_cart, [0, A, 0], "quarter turn");
+    // The cell along x_1 is carried onto x_2 -- basis site 0 of it, entry 1.
+    vectorCloseTo(drawn[1].coordinate_cart, [0, A, 0], "quarter turn");
   });
 
   it("moves the block exactly once, whatever the lattice does", () => {
@@ -151,8 +165,10 @@ describe("the images that close the cells", () => {
 
 describe("a translation per site", () => {
   it("gives each basis site its own cell", () => {
-    // Cell-major, basis-minor: entry `c * n_basis + b`. Here site 1 of the
-    // first cell has been wrapped a cell along x_1.
+    // Sublattice-major, `b * n_unitcells + c`: entries 0 and 1 are basis site
+    // 0 in each cell, entries 2 and 3 basis site 1. Here basis site 1 of the
+    // *first* cell -- entry 2 -- has been wrapped a cell along x_1, which is
+    // what a per-site list is for: the rest of its cell did not move with it.
     const perSite = [
       [0, 0, 0],
       [1, 0, 0],
@@ -161,11 +177,15 @@ describe("a translation per site", () => {
     ];
     const drawn = makeDrawnSites(GEOMETRY, TWO_CELLS, perSite);
     assert.equal(drawn.length, 4);
-    vectorCloseTo(drawn[0].coordinate_cart, [0, 0, 0], "cell 0, site 0");
+    vectorCloseTo(drawn[0].coordinate_cart, [0, 0, 0], "site 0, cell 0");
     vectorCloseTo(
-      drawn[1].coordinate_cart,
+      drawn[2].coordinate_cart,
       [A + A / 2, A / 2, A / 2],
-      "cell 0, site 1 wrapped along a",
+      "site 1, cell 0, wrapped along a",
+    );
+    assert.deepEqual(
+      drawn.map((d) => d.site.sublattice),
+      [0, 0, 1, 1],
     );
   });
 });

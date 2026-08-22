@@ -76,15 +76,21 @@ export interface SiteSphere {
 // enumerations viewer passes one that reads the occupation and expands a
 // molecular occupant into its atoms. The geometry either side of it is the
 // same.
-export type SiteExpansion = (
-  sublattice: number,
-  cell: number[],
-  // Where this site's occupant sits in a configuration's occupation array --
-  // `c * n_basis + b`, which is the order this file walks the block in -- or
-  // null for an image, whose occupant is that of the site it is an image of
-  // and has to be found by wrapping its cell back into the supercell.
-  occupationIndex: number | null,
-) => SiteSphere[];
+// A site is named by the pair `(sublattice, cell)` and by nothing else.
+//
+// It is deliberately not given a linear index, even though this file now walks
+// the block in the same order CASM indexes it. The block is not always the
+// supercell: it may repeat the configuration's cell, and it carries periodic
+// images that belong to no cell of it at all. For those the walk's own position
+// is past the end of any per-site array, so the position is not an index into
+// one and must not be offered as though it were -- the caller finds its entry
+// by carrying the lattice point back inside, which answers for a repeat and an
+// image alike.
+//
+// Handing over the walk's position, under a name suggesting it indexed the
+// occupation, is what made the occupation read off the wrong sites once
+// already.
+export type SiteExpansion = (sublattice: number, cell: number[]) => SiteSphere[];
 
 // The periodic images that close the drawn cells, as the server describes
 // them: which basis site each is of, and the lattice translation to apply to
@@ -143,12 +149,7 @@ export function makeDrawnSites(
   // then carried by whatever the applied operations add up to. It draws one
   // sphere per atom of whatever occupies it, which is one sphere unless
   // something says otherwise.
-  const place = (
-    s: number,
-    [i, j, k]: number[],
-    occupationIndex: number | null,
-    isGhost: boolean,
-  ) => {
+  const place = (s: number, [i, j, k]: number[], isGhost: boolean) => {
     const site = geometry.sites[s];
     // A sublattice this basis does not have. Nothing in one server answer can
     // name one, but the lattice points and the images are described against
@@ -165,10 +166,7 @@ export function makeDrawnSites(
     const x0 = [0, 1, 2].map((d) => r[d] + i * a[d] + j * b[d] + k * c[d]);
     const M = siteTransform.matrix;
 
-    const spheres =
-      expand != null
-        ? expand(s, [i, j, k], occupationIndex)
-        : DEFAULT_SPHERES(s);
+    const spheres = expand != null ? expand(s, [i, j, k]) : DEFAULT_SPHERES(s);
 
     for (let n = 0; n < spheres.length; n++) {
       const sphere = spheres[n];
@@ -197,26 +195,34 @@ export function makeDrawnSites(
     }
   };
 
-  // With a translation per site, each basis site goes where it was put; with
-  // one per cell, every basis site of a cell shares its cell's. The per-site
-  // list is cell-major and basis-minor, which is the order this loop would
-  // have produced anyway -- and the order a configuration's occupation is in,
-  // which is why the index into it is just the position reached here.
+  // The block, walked in CASM's own linear site index order: sublattice-major,
+  // `b * n_unitcells + c`. The sublattice leads and the cells run under it, so
+  // a whole sublattice is a contiguous run -- which is the order CASM's
+  // per-site arrays come in, and the reason this file matches them rather than
+  // taking the drawing's convenience.
+  //
+  // With a translation per site, each basis site goes where it was put, and
+  // the list is already in this order: `index / n_unitcells` is its sublattice.
+  // With one per cell, every basis site of a cell shares its cell's, so the
+  // same order is produced by putting the basis on the outside.
   const n = geometry.sites.length;
-  const points = siteLatticePoints ?? latticePoints;
-  const perSite = siteLatticePoints != null;
+  const n_unitcells = latticePoints.length;
 
-  for (let index = 0; index < points.length; index++) {
-    const first = perSite ? index % n : 0;
-    const last = perSite ? first : n - 1;
-    for (let s = first; s <= last; s++) {
-      place(s, points[index], perSite ? index : index * n + s, false);
+  if (siteLatticePoints != null) {
+    for (let index = 0; index < siteLatticePoints.length; index++) {
+      place(Math.floor(index / n_unitcells), siteLatticePoints[index], false);
+    }
+  } else {
+    for (let s = 0; s < n; s++) {
+      for (let c = 0; c < n_unitcells; c++) {
+        place(s, latticePoints[c], false);
+      }
     }
   }
 
   if (ghosts) {
     for (let index = 0; index < ghosts.sublattices.length; index++) {
-      place(ghosts.sublattices[index], ghosts.latticePoints[index], null, true);
+      place(ghosts.sublattices[index], ghosts.latticePoints[index], true);
     }
   }
 

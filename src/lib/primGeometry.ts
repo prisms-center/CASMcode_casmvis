@@ -100,9 +100,16 @@ export interface SupercellData {
   lattice_points: number[][];
 
   // Where each drawn site sits, when "supercell" placement was asked for, and
-  // null otherwise. One per drawn site, cell-major and basis-minor: entry
-  // `c * n_basis + b` is the translation for basis site `b` of cell `c`. These
-  // differ from `lattice_points` because bringing a site inside the
+  // null otherwise. One per drawn site, in CASM's own **linear site index**
+  // order: sublattice-major, entry `b * n_unitcells + c` being the translation
+  // for basis site `b` of cell `c`, where `c` indexes `lattice_points`.
+  //
+  // That is the order `libcasm.configuration.Supercell` uses, and so the order
+  // every per-site array CASM produces is in -- a configuration's occupation
+  // among them. A whole sublattice is a contiguous block in it, which is what
+  // the operations acting on equivalent sites want.
+  //
+  // These differ from `lattice_points` because bringing a site inside the
   // parallelepiped moves it by a superlattice translation of its own, which
   // the rest of its cell does not share.
   site_lattice_points: number[][] | null;
