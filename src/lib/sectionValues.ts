@@ -19,7 +19,10 @@
 // names a choice in a list ("Single point"), a header reads as a sentence
 // about what is on screen ("single point, unit cells").
 
+// With the extension, unlike the type-only import above: a type import is
+// erased before node sees it, and a value import is not.
 import type {PrimBackgroundGrid, PrimCellLines} from "./primViewOptions";
+import {UNHIGHLIGHTED_SCALE_DEFAULT} from "./primViewOptions.ts";
 
 const CELL_LINES_WORDING: Record<PrimCellLines, string> = {
   primitive: "primitive cells",
@@ -68,10 +71,40 @@ export function highlightingValue(key: string, value: string): string | null {
   return tag === undefined ? value : `${tag} ${value}`;
 }
 
-// 2. Markers -- always a value. A size relative to the species' own radius, so
-// it carries its unit.
-export function markersValue(markerScale: number): string {
-  return `size ${markerScale.toFixed(1)}×`;
+// A marker setting, written as the rail writes it.
+//
+// Two decimals rather than one, because the sliders step by five hundredths
+// and by hundredths and a reading that rounds them away denies the control
+// that is right beside it -- the section's rows carry this same text, and a
+// row that says `0.10×` while its slider sits on 0.12 is worse than a
+// character wider. Every one of these is a multiple of something the marker
+// already has -- the species' own radius, a highlighted site's size, a site's
+// own radius -- so all three carry the same unit.
+export function markerSizeText(scale: number): string {
+  return `${scale.toFixed(2)}×`;
+}
+
+// 2. Markers -- always a value.
+//
+// The site size always. The unhighlighted size as a second reading, but only
+// when it has been moved off full size: it is the setting that can empty the
+// drawing of everything but the highlight, and that is worth explaining
+// without opening the section. Passing it as undefined -- which is what a page
+// with nothing highlighted does -- leaves it off, since the setting does
+// nothing then.
+//
+// The highlight width is deliberately not a third reading. A thicker or
+// thinner ring explains itself on screen, where missing atoms do not, and
+// three readings on a header is a list rather than a sentence.
+export function markersValue(
+  markerScale: number,
+  unhighlightedScale?: number,
+): string {
+  const size = `size ${markerSizeText(markerScale)}`;
+  return unhighlightedScale === undefined ||
+    unhighlightedScale === UNHIGHLIGHTED_SCALE_DEFAULT
+    ? size
+    : `${size}, rest ${markerSizeText(unhighlightedScale)}`;
 }
 
 // 3. Supercell -- nothing.

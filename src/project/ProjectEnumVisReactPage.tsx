@@ -36,7 +36,6 @@ import MenuItem from "@mui/material/MenuItem";
 import NavigateBeforeIcon from "@mui/icons-material/NavigateBefore";
 import NavigateNextIcon from "@mui/icons-material/NavigateNext";
 import Select, {SelectChangeEvent} from "@mui/material/Select";
-import Slider from "@mui/material/Slider";
 import Snackbar from "@mui/material/Snackbar";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
@@ -98,7 +97,7 @@ import SettingsPanel from "../lib/SettingsPanel";
 import SummaryBlock from "../lib/SummaryBlock";
 import {multiply, primSummary} from "../lib/primSummary";
 import {usePrimChrome} from "../lib/primViewChrome";
-import {backgroundGridValue, markersValue, viewOptionsValue} from "../lib/sectionValues";
+import {backgroundGridValue, viewOptionsValue} from "../lib/sectionValues";
 import {
   MAX_INDEX_DEFAULT,
   VIEW_AXES_MODE_CELL,
@@ -116,8 +115,8 @@ import PrimStructureView, {
   CELL_LINES_LABELS,
   LATTICE_VECTORS_LABELS,
   MASTER_GRID_LABELS,
-  MARKER_SCALE_MAX,
-  MARKER_SCALE_MIN,
+  MARKER_SCALE_DEFAULT,
+  OUTLINE_FRACTION_DEFAULT,
   ORIGIN_PLACEMENT_LABELS,
   SITE_PLACEMENT_FOR_CELL_LINES,
   PERIODIC_IMAGES_LABELS,
@@ -129,11 +128,10 @@ import PrimStructureView, {
   PrimPeriodicImages,
   PrimProjection,
   UNHIGHLIGHTED_SCALE_DEFAULT,
-  UNHIGHLIGHTED_SCALE_MAX,
-  UNHIGHLIGHTED_SCALE_MIN,
   CameraStand,
   makeCameraOrientationLink,
 } from "../lib/PrimStructureView";
+import MarkersSettings from "../lib/MarkersSettings";
 
 const VIEW_CAPTION =
   "Each site is drawn as the occupant the configuration puts on it.";
@@ -360,9 +358,12 @@ function ProjectEnumVisReactPageImpl() {
   const [gridReset, setGridReset] = useState(0);
   const [periodicImages, setPeriodicImages] =
     useState<PrimPeriodicImages>("on");
-  const [markerScale, setMarkerScale] = useState<number>(1.0);
+  const [markerScale, setMarkerScale] = useState<number>(MARKER_SCALE_DEFAULT);
   const [unhighlightedScale, setUnhighlightedScale] = useState<number>(
     UNHIGHLIGHTED_SCALE_DEFAULT,
+  );
+  const [outlineFraction, setOutlineFraction] = useState<number>(
+    OUTLINE_FRACTION_DEFAULT,
   );
   const [viewReset, setViewReset] = useState(0);
   const [counts, setCounts] = useState<PrimDrawnCounts | null>(null);
@@ -1421,41 +1422,18 @@ function ProjectEnumVisReactPageImpl() {
         </Box>
       </SettingsPanel>
 
-      <SettingsPanel title="Markers" value={markersValue(markerScale)}>
-        <Box sx={{display: "flex", gap: 4, flexWrap: "wrap"}}>
-          <Box sx={{width: 220}}>
-            <Typography variant="caption" color="text.secondary">
-              Site size
-            </Typography>
-            <Slider
-              size="small"
-              value={markerScale}
-              min={MARKER_SCALE_MIN}
-              max={MARKER_SCALE_MAX}
-              step={0.05}
-              marks={[{value: 1.0, label: "1x"}]}
-              valueLabelDisplay="auto"
-              onChange={(_e, value) => setMarkerScale(value as number)}
-            />
-          </Box>
-          <Box sx={{width: 220}}>
-            <Typography variant="caption" color="text.secondary">
-              Unhighlighted size
-            </Typography>
-            <Slider
-              size="small"
-              value={unhighlightedScale}
-              min={UNHIGHLIGHTED_SCALE_MIN}
-              max={UNHIGHLIGHTED_SCALE_MAX}
-              step={0.05}
-              marks={[{value: UNHIGHLIGHTED_SCALE_MAX, label: "same"}]}
-              valueLabelDisplay="auto"
-              disabled={highlight === null}
-              onChange={(_e, value) => setUnhighlightedScale(value as number)}
-            />
-          </Box>
-        </Box>
-      </SettingsPanel>
+      {/* Shared with the prim viewer, as the view itself is: the three
+          settings are about the markers and not about what they stand for, so
+          nothing here is a configuration's. */}
+      <MarkersSettings
+        markerScale={markerScale}
+        setMarkerScale={setMarkerScale}
+        unhighlightedScale={unhighlightedScale}
+        setUnhighlightedScale={setUnhighlightedScale}
+        outlineFraction={outlineFraction}
+        setOutlineFraction={setOutlineFraction}
+        highlighting={highlight !== null}
+      />
 
       {/* Occupants, which the prim viewer has no section for: it draws every
           site as its first allowed occupant, and nothing about that is a
@@ -2181,6 +2159,7 @@ function ProjectEnumVisReactPageImpl() {
           projection={projection}
           markerScale={markerScale}
           unhighlightedScale={unhighlightedScale}
+          outlineFraction={outlineFraction}
           height={620}
           gutter={0}
           viewAxes={viewAxes}

@@ -19,7 +19,7 @@ import type {PrimViewState} from "./primViewState.ts";
 const STATE: PrimViewState = {
   project: "FCC_binary_vacancy_o",
   highlighting: {key: "asymmetric_unit", value: "s1"},
-  markers: {scale: 0.75, unhighlighted_scale: 0.4},
+  markers: {scale: 0.75, unhighlighted_scale: 0.4, outline_fraction: 0.2},
   supercell: {
     transformation: [
       [1, 1, 0],
@@ -158,6 +158,26 @@ describe("the settings text", () => {
     assert.equal(parsePrimViewState('{"markers": {"scale": 3.5}}').state, null);
     assert.equal(parsePrimViewState('{"supercell": {"mult": 0}}').state, null);
     assert.equal(parsePrimViewState('{"supercell": {"mult": 1.5}}').state, null);
+  });
+
+  it("takes the sizes down to zero, which the sliders now reach", () => {
+    // No sites at all, and everything but the highlight gone: both are
+    // settings rather than degenerate values, so a state that names them has
+    // to survive being pasted back in.
+    assert.equal(parsePrimViewState('{"markers": {"scale": 0}}').state !== null, true);
+    assert.equal(
+      parsePrimViewState('{"markers": {"unhighlighted_scale": 0}}').state !== null,
+      true,
+    );
+    assert.equal(parsePrimViewState('{"markers": {"scale": -0.1}}').state, null);
+  });
+
+  it("holds the highlight width to its own range", () => {
+    assert.equal(
+      parsePrimViewState('{"markers": {"outline_fraction": 0.5}}').state !== null,
+      true,
+    );
+    assert.equal(parsePrimViewState('{"markers": {"outline_fraction": 0.6}}').state, null);
   });
 
   it("takes no operation as none chosen", () => {

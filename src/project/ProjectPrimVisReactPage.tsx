@@ -23,7 +23,6 @@ import FormControlLabel from "@mui/material/FormControlLabel";
 import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Select, {SelectChangeEvent} from "@mui/material/Select";
-import Slider from "@mui/material/Slider";
 import Snackbar from "@mui/material/Snackbar";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
@@ -86,7 +85,6 @@ import {usePrimChrome} from "../lib/primViewChrome";
 import {
   backgroundGridValue,
   highlightingValue,
-  markersValue,
   symmetryValue,
   viewOptionsValue,
 } from "../lib/sectionValues";
@@ -119,8 +117,8 @@ import PrimStructureView, {
   CELL_LINES_LABELS,
   LATTICE_VECTORS_LABELS,
   MASTER_GRID_LABELS,
-  MARKER_SCALE_MAX,
-  MARKER_SCALE_MIN,
+  MARKER_SCALE_DEFAULT,
+  OUTLINE_FRACTION_DEFAULT,
   ORIGIN_PLACEMENT_LABELS,
   SITE_PLACEMENT_FOR_CELL_LINES,
   PrimBackgroundGrid,
@@ -134,13 +132,12 @@ import PrimStructureView, {
   PrimPeriodicImages,
   PrimProjection,
   UNHIGHLIGHTED_SCALE_DEFAULT,
-  UNHIGHLIGHTED_SCALE_MAX,
-  UNHIGHLIGHTED_SCALE_MIN,
   VIEW_RADIUS,
   CameraStand,
   makeCameraOrientationLink,
   viewAxesFromCamera,
 } from "../lib/PrimStructureView";
+import MarkersSettings from "../lib/MarkersSettings";
 
 const VIEW_CAPTION =
   "Each basis site of the prim is drawn as its first allowed occupant.";
@@ -521,9 +518,12 @@ function ProjectPrimVisReactPageImpl() {
   // Bumped by RESET VIEW, which the view watches as `viewReset`: a press is
   // not a state to hold, so what is passed is a number that has gone up.
   const [viewReset, setViewReset] = useState(0);
-  const [markerScale, setMarkerScale] = useState<number>(1.0);
+  const [markerScale, setMarkerScale] = useState<number>(MARKER_SCALE_DEFAULT);
   const [unhighlightedScale, setUnhighlightedScale] = useState<number>(
     UNHIGHLIGHTED_SCALE_DEFAULT,
+  );
+  const [outlineFraction, setOutlineFraction] = useState<number>(
+    OUTLINE_FRACTION_DEFAULT,
   );
 
   // Snackbar state:
@@ -725,7 +725,11 @@ function ProjectPrimVisReactPageImpl() {
         ? undefined
         : {lattice_vectors: geometry.lattice_vectors.map((row) => [...row])},
     highlighting: {key: highlightKey, value: highlightValue},
-    markers: {scale: markerScale, unhighlighted_scale: unhighlightedScale},
+    markers: {
+      scale: markerScale,
+      unhighlighted_scale: unhighlightedScale,
+      outline_fraction: outlineFraction,
+    },
     supercell: {
       transformation: transformation.map((row) => [...row]),
       mult,
@@ -828,6 +832,9 @@ function ProjectPrimVisReactPageImpl() {
     }
     if (state.markers?.unhighlighted_scale !== undefined) {
       setUnhighlightedScale(state.markers.unhighlighted_scale);
+    }
+    if (state.markers?.outline_fraction !== undefined) {
+      setOutlineFraction(state.markers.outline_fraction);
     }
     if (state.supercell?.transformation !== undefined) {
       // Through the same door typing a matrix goes through: a different
@@ -1965,42 +1972,17 @@ function ProjectPrimVisReactPageImpl() {
         </Box>
       </SettingsPanel>
 
-      <SettingsPanel title="Markers" value={markersValue(markerScale)}>
-        <Box sx={{display: "flex", gap: 4, flexWrap: "wrap"}}>
-          <Box sx={{width: 220}}>
-            <Typography variant="caption" color="text.secondary">
-              Site size
-            </Typography>
-            <Slider
-              value={markerScale}
-              onChange={(_event, value) => setMarkerScale(value as number)}
-              min={MARKER_SCALE_MIN}
-              max={MARKER_SCALE_MAX}
-              step={0.05}
-              marks={[{value: 1.0, label: "1x"}]}
-              valueLabelDisplay="auto"
-              size="small"
-            />
-          </Box>
-
-          <Box sx={{width: 220}}>
-            <Typography variant="caption" color="text.secondary">
-              Unhighlighted size
-            </Typography>
-            <Slider
-              value={unhighlightedScale}
-              onChange={(_event, value) => setUnhighlightedScale(value as number)}
-              min={UNHIGHLIGHTED_SCALE_MIN}
-              max={UNHIGHLIGHTED_SCALE_MAX}
-              step={0.05}
-              marks={[{value: UNHIGHLIGHTED_SCALE_MAX, label: "same"}]}
-              valueLabelDisplay="auto"
-              size="small"
-              disabled={highlight === null}
-            />
-          </Box>
-        </Box>
-      </SettingsPanel>
+      {/* Shared with the enumerations viewer, as the view itself is: the three
+          settings are about the markers and not about what they stand for. */}
+      <MarkersSettings
+        markerScale={markerScale}
+        setMarkerScale={setMarkerScale}
+        unhighlightedScale={unhighlightedScale}
+        setUnhighlightedScale={setUnhighlightedScale}
+        outlineFraction={outlineFraction}
+        setOutlineFraction={setOutlineFraction}
+        highlighting={highlight !== null}
+      />
 
       {/* The supercell drawn: the transformation matrix `T`, multiplied.
           The header carries no value, alone among the sections: every reading
@@ -2923,6 +2905,7 @@ function ProjectPrimVisReactPageImpl() {
           projection={projection}
           markerScale={markerScale}
           unhighlightedScale={unhighlightedScale}
+          outlineFraction={outlineFraction}
           height={620}
           gutter={0}
           viewAxes={viewAxes}

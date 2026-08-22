@@ -18,6 +18,7 @@ import {
   symmetryValue,
   viewOptionsValue,
 } from "./sectionValues.ts";
+import {UNHIGHLIGHTED_SCALE_DEFAULT} from "./primViewOptions.ts";
 
 describe("a section with nothing chosen", () => {
   it("says nothing", () => {
@@ -66,8 +67,31 @@ describe("highlighting names the attribute as well as the value", () => {
 
 describe("a section that always has a value", () => {
   it("carries the unit on a number that has one", () => {
-    assert.equal(markersValue(1.0), "size 1.0×");
-    assert.equal(markersValue(0.5), "size 0.5×");
+    assert.equal(markersValue(1.0), "size 1.00×");
+    assert.equal(markersValue(0.5), "size 0.50×");
+  });
+
+  it("writes the marker sizes to the step the sliders take", () => {
+    // Two decimals, not one: the sliders step by five hundredths and by
+    // hundredths, and a reading that rounds them away contradicts the control
+    // beside it.
+    assert.equal(markersValue(1.05), "size 1.05×");
+    assert.equal(markersValue(0.12), "size 0.12×");
+  });
+
+  it("adds the unhighlighted size only when it is off full size", () => {
+    // The setting that can empty the drawing of everything but the highlight,
+    // and so the one worth explaining without opening the section.
+    assert.equal(markersValue(1.0, UNHIGHLIGHTED_SCALE_DEFAULT), "size 1.00×");
+    assert.equal(markersValue(1.0, 0.3), "size 1.00×, rest 0.30×");
+    assert.equal(markersValue(1.0, 0.0), "size 1.00×, rest 0.00×");
+  });
+
+  it("leaves it off entirely when nothing is highlighted", () => {
+    // Which is what a page with no highlight passes: the setting does nothing
+    // then, and a header reading out an inert setting sends the reader to
+    // change something that will not answer.
+    assert.equal(markersValue(1.0, undefined), "size 1.00×");
   });
 
   it("names the cells that are outlined, projection being set elsewhere", () => {
