@@ -129,6 +129,45 @@ It collapses precisely the configurations a supercell holds most of, and does
 nothing for a primitive one — where `|S_T| = 1`. But a primitive configuration
 is disordered enough for early exit to work, so the two cover each other.
 
+### Why not compute on the primitive and tile the answer back?
+
+Because it answers a different question — the one this viewer decided against.
+
+| | primitive? | own cell | via primitive |
+|---|---|---|---|
+| all A in 2×1×1 | no | `4/mmm` | `m-3m` |
+| all A in 4×1×1 | no | `4/mmm` | `m-3m` |
+| all A in 2×2×2 | no | `m-3m` | `m-3m` |
+| ABAB in 4×1×1 | no | `4/mmm` | `4/mmm` |
+
+What is served is `Stab_G(C) = SpaceGroup(infinite crystal) ∩ G`, and `G` — the
+supercell factor group — depends on the **shape** of the cell, not on how
+redundant it is. That is what the 2×2×2 row shows: it is redundant, but still
+cubic, so `G` keeps all 48 operations and tiling happens to agree. 2×1×1 is
+tetragonal, `G` drops to 16, and the answers part.
+
+There is a second reason they cannot coincide in general, particular to the
+supercell reading: an operation "fixes" a site when it maps it there *modulo the
+supercell*. Inversion about the origin sends the site at (1,0,0) to (−1,0,0),
+which is that site again modulo a 2×1×1 cell — so it belongs to that site's
+group here, and does not fix the corresponding point of the infinite crystal at
+all.
+
+**The performance half of the idea does work**, and is worth keeping separate
+from the correctness one. Holding the supercell-restricted answer fixed:
+
+> `g ∈ Stab_G(C)` iff `g ∈ G`, `g` preserves `S_p`, and `g` restricted to `S_p`
+> leaves `C_p` invariant.
+
+The middle condition is free — an operation of the infinite crystal's space
+group must preserve its translation lattice, so any `g` that does not is
+excluded at once. The third runs against the **primitive** configuration, at
+`O(n_sites_p)` rather than `O(n_sites)`.
+
+That is the exact dual of the coset rule: pruning does `|G|/r` tests costing
+`O(n_sites)` each, this does `|G|` tests costing `O(n_sites/r)` each. Same
+total, same lever — the redundancy `r` — and either would do.
+
 ### What would still be missing
 
 For a configuration that is primitive *and* highly symmetric, neither lever
