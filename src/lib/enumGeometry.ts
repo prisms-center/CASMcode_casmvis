@@ -210,3 +210,115 @@ export function volumeFromSupercellName(name: string): number | null {
   const match = /^SCEL(\d+)_/.exec(name);
   return match === null ? null : Number(match[1]);
 }
+
+// --- A configuration's own symmetry ---
+
+// One orbit of symmetrically equivalent sites of a configuration, named.
+//
+// Not the prim's asymmetric unit, though it is named in the same form. An
+// occupation breaks symmetry the prim has, so two sites the prim calls
+// equivalent are generally not equivalent once occupants sit on them, and a
+// site's own group is generally smaller than the prim site's.
+export interface ConfigurationAsymmetricUnit {
+  // "s1", "s2", ... -- the form the prim's asymmetric units are named in, so
+  // the two viewers label a site the same way.
+  name: string;
+
+  // How many sites of the configuration are in this orbit.
+  n_sites: number;
+
+  // The order of the site symmetry group: how many operations of the
+  // configuration's factor group leave a site of this orbit where it is.
+  n_operations: number;
+
+  pointgroup_international: string;
+  pointgroup_schoenflies: string;
+}
+
+// The symmetry of one configuration, and of each of its sites.
+//
+// The operations are those of the *supercell's* factor group that leave the
+// configuration invariant -- exactly the ones a drawing of that supercell can
+// show. So the answer depends on the cell the configuration is written in: the
+// same ordering in a redundant supercell reports lower symmetry, because the
+// operations relating the copies are not operations of the smaller cell's own
+// factor group. `is_primitive` is what says that is happening.
+export interface ConfigurationSymmetryData {
+  proj_id: string;
+  enum_id: string;
+  source: EnumSource;
+
+  // What this answers for, echoed back, and checked before the answer is shown
+  // against a drawing. A matrix alone does not name a configuration -- every
+  // configuration of one supercell shares it -- so all of these are checked
+  // and not only the matrix.
+  supercell_name: string;
+  configuration_id: string;
+  transformation_matrix_to_super: number[][];
+
+  n_sites: number;
+
+  // The order of the configuration's own factor group.
+  n_factor_group_operations: number;
+
+  // Which asymmetric unit each site is in, indexing `asymmetric_units`.
+  //
+  // One entry per site, in CASM's **linear site index** order -- entry
+  // `b * n_unitcells + c` -- which is the order `ConfigurationInfo.occupation`
+  // is in, so the two are read against each other with no rearrangement.
+  //
+  // Per *site*, which is the whole reason this route exists: two sites of one
+  // sublattice holding one occupant can be in different orbits, so no answer
+  // indexed by sublattice can carry it.
+  asymmetric_unit_index: number[];
+
+  asymmetric_units: ConfigurationAsymmetricUnit[];
+
+  // Whether the ordering actually repeats with the cell it is written in.
+  // False means the symmetry above is lower than the ordering's own, for no
+  // reason but the cell it was written in.
+  is_primitive: boolean;
+
+  // The cell the ordering repeats with, as its rows. Equal to
+  // `transformation_matrix_to_super` when the configuration is primitive.
+  primitive_transformation_matrix_to_super: number[][];
+}
+
+// The symmetry of one configuration.
+//
+// Asked for one configuration at a time, and deliberately not part of the
+// listing: a listing can hold thousands of configurations and this costs real
+// work per configuration, where an occupation costs none.
+//
+// `supercell_name` is omitted for a configuration of a flat listing, which is
+// how a *list* is read -- there a configuration is named by its position
+// alone. It is required for a *set*, where an id only names a configuration
+// within its supercell.
+//
+// The route refuses a configuration above its own site bound with a 422:
+// finding a configuration's factor group is quadratic in the cell, and past
+// that bound it takes longer than a viewer can wait. That is an ordinary
+// answer for a large cell and not a fault -- the drawing is unaffected, and
+// only the symmetry is missing.
+export async function fetchConfigurationSymmetry(
+  proj_id: string,
+  enum_id: string,
+  configuration_id: string,
+  supercell_name: string | null,
+  source: EnumSource = "set",
+): Promise<ConfigurationSymmetryData> {
+  const apiServerUrl: string = await getApiServerUrl();
+  const response = await axios.get(
+    `${apiServerUrl}/casm/project/${proj_id}/enum/${enum_id}/configuration/symmetry/`,
+    {
+      params: {
+        configuration_id,
+        // Omitted rather than sent empty, as the configurations route does:
+        // its absence is what asks for the flat listing.
+        ...(supercell_name === null ? {} : {supercell_name}),
+        source,
+      },
+    },
+  );
+  return response.data as ConfigurationSymmetryData;
+}

@@ -50,6 +50,29 @@ export const SITE_ATTRIBUTES: PrimSiteAttribute[] = [
   {key: "pointgroup_schoenflies", label: "Site symmetry (Schoenflies)", type: "str"},
 ];
 
+// Which of the attributes above answer with the *prim's* symmetry.
+//
+// These three describe the prim and only the prim. An occupation breaks
+// symmetry the prim has, so on a configuration two sites in one asymmetric
+// unit are generally not equivalent and a site's own group is generally
+// smaller -- and a page showing a configuration must offer the
+// configuration's own answers in their place, from
+// `/enum/{id}/configuration/symmetry/`. See `configurationSymmetry.ts`.
+//
+// `default_occ` and `default_chemical_name` are deliberately not among them.
+// They are the prim's default occupant on purpose: a configuration page
+// offers them so a reader can pick out the sites that have flipped away from
+// it, which is a question about the prim asked of a configuration.
+const PRIM_SYMMETRY_ATTRIBUTE_KEYS = [
+  "site_name",
+  "pointgroup_international",
+  "pointgroup_schoenflies",
+];
+
+export function isPrimSymmetryAttribute(key: string): boolean {
+  return PRIM_SYMMETRY_ATTRIBUTE_KEYS.includes(key);
+}
+
 // The value offered for a list attribute that is empty on a site -- a site with
 // no continuous DoF, say. Without it those sites could not be selected at all.
 export const EMPTY_LIST_VALUE = "(None)";
