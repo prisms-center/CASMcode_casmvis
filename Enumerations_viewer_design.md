@@ -32,7 +32,7 @@ reaches the view, and nothing about drawing reaches the enumeration routes.
 ## Where it stands
 
 *Read this first; the decisions below say why, not whether.* Last brought up to
-date 2026-08-21.
+date 2026-08-22.
 
 ### Served
 
@@ -43,10 +43,18 @@ routes are untouched and do all the geometry.
 |-------|-------|
 | `…/enum/{id}/supercells/?source=` | every supercell of a collection: name, `T`, volume, site count, configuration count |
 | `…/enum/{id}/configurations/?source=&supercell_name=&offset=&limit=` | one supercell's configurations, or — with no `supercell_name` — the whole collection flat and in order, each row naming its own cell |
+| `…/enum/{id}/configuration/symmetry/?configuration_id=&supercell_name=&source=` | one configuration's own factor group, its asymmetric units, and which unit each site is in |
 
-Both take `source=set|list`, page through `offset`/`limit`, and report `total`.
-The index behind them is built in one pass and cached per (project, enumeration,
-source).
+All three take `source=set|list`. The first two page through `offset`/`limit`
+and report `total`; the third answers one configuration at a time and is not
+folded into the listing, because a listing can hold thousands of configurations
+and this costs real work per configuration where an occupation costs none. The
+index behind them is built in one pass and cached per (project, enumeration,
+source), and the symmetry route additionally caches the `Supercell` by its
+matrix — so stepping through one supercell pays for the cell once.
+
+The symmetry route refuses a configuration above `MAX_SYMMETRY_SITES` (1000)
+with a 422: finding a configuration's factor group is quadratic in the cell.
 
 ### Built
 
@@ -59,6 +67,7 @@ source).
 | **Summary block** | lattice rows, `P→U` / `U→S` / `P→S`, volumes as ratios — symmetry rows silent, see below |
 | **Rail** | Highlighting · Markers · Occupants · Repetition · View options · Background grid · Projection axes |
 | **Drawing** | occupation drives colour; molecules expand to atoms; vacancies drawn or hidden; periodic images; occupation and block always shown as a matched pair |
+| **Symmetry per site** | the configuration's own asymmetric units and site point groups, from the route above — highlighted by, and named on the hover card |
 
 Shared with the prim viewer rather than copied: `PrimStructureView`,
 `SettingsPanel`, `SummaryBlock`, `primSummary`, `ProjectionAxesControl`,
@@ -69,21 +78,27 @@ New and shared-in-principle, for the viewers that come after this one:
 
 | Module | Holds |
 |--------|-------|
-| `enumGeometry.ts` | the two routes above |
+| `enumGeometry.ts` | the three routes above |
 | `primOccupants.ts` | what each occupant is made of, parsed from the prim's own JSON |
-| `configurationDrawing.ts` | an occupation → a draw table and a site expansion |
+| `configurationDrawing.ts` | an occupation and a symmetry answer → a draw table, a site expansion, and a per-site symmetry label |
+| `configurationSymmetry.ts` | what a configuration may be highlighted by, and whether a symmetry answer may be shown against it |
 | `siteAttributes.ts`, `speciesColors.ts` | split out of `primGeometry.ts` so they load without axios |
 
-`PrimStructureView` gained exactly two optional props — `siteExpansion` and
-`drawTable` — and knows nothing about occupation. That is the seam a third
-viewer should use.
+`configurationSymmetry.ts` is split from `enumGeometry.ts` for the reason
+`siteAttributes.ts` is split from `primGeometry.ts`: `configurationDrawing.ts`
+needs it, and that module is kept loadable without axios so it can be tested on
+its own.
+
+`PrimStructureView` gained exactly three optional props — `siteExpansion`,
+`drawTable` and `siteSymmetry` — and knows nothing about occupation or about
+configurations. That is the seam a third viewer should use.
 
 ### Not built
 
 | | Why it matters |
 |---|---|
-| **Symmetry section** | the largest gap; the prim viewer's whole section has no counterpart |
-| **Summary symmetry rows** | `/prim/symmetry/` and `/prim/supercell/symmetry/` are not called here, so `PRIM` / `SUPER` / `OPS` stay blank |
+| **Symmetry section** | the largest gap; the prim viewer's whole section has no counterpart. The route that would drive it now exists — `n_factor_group_operations` is the configuration's own group order — and applying an operation is still to be built |
+| **Summary symmetry rows** | `/prim/symmetry/` and `/prim/supercell/symmetry/` are not called here, so `PRIM` / `SUPER` / `OPS` stay blank. The configuration's own group order is in hand and has no row of its own yet |
 | **Copy and restore** | no view state, no `COPY STATE` / `RESTORE` |
 | **Legend** | `drawnOccupants` is computed and never drawn |
 | **Deep links** | read on mount only, and never written back |
@@ -99,6 +114,15 @@ Anything that depends on those two paths should be treated as unverified.
 Also unresolved there: `PrimResponse.species` is keyed by the *occupants'*
 chemical names, so a molecule's own atoms have no colour of their own and are
 drawn as shades of the molecule. See the occupant rules below.
+
+**Two of the symmetry route's answers have never been seen on screen either,
+for the same reason — no data reaches them.** No configuration in any
+registered enumeration is non-primitive (all of MgCd_o's and SiGe_occ's are
+canonical and primitive), so the `is_primitive` note has only been read in the
+code; and the largest supercell anywhere here is sixteen sites, so the route's
+1000-site refusal cannot be provoked by choosing a configuration. The refusal
+*path* was exercised by stopping the API server between two steps, which takes
+the same branch, and both are covered by fixed cases.
 
 ## Decisions
 
@@ -346,7 +370,7 @@ no configuration to draw the view is given no cells at all rather than falling
 back to one, which would draw the prim's own default occupants under a note
 saying the collection is empty.
 
-### Highlighting gains two rules
+### Highlighting gains two rules, and takes three back from the prim
 
 The prim highlights by site attribute. A configuration can be asked two
 questions a prim cannot, and they go at the top of the same select because a
@@ -356,10 +380,121 @@ reader choosing what to pick out does not care which kind it is:
 |---|---|
 | `Occupant` | the sites holding one occupant — `Mg`, `CO.x` |
 | `Occupant (chemical name)` | the sites holding one species, over the occupants that share it |
-| *(the prim's site attributes)* | unchanged |
+| `Equivalent sites` | one asymmetric unit of the **configuration** — `s1`, `s2` |
+| `Site symmetry (International)` / `(Schoenflies)` | the sites whose group under the **configuration** is that one |
+| *(six of the prim's site attributes)* | unchanged |
 
 Stepping with a highlight on is the view's best trick: the rings follow the
 occupation and the tinted chip counts them, while nothing else moves.
+
+**Three of the prim's nine attributes are not offered here at all.**
+`site_name` and the two site point groups are the prim's answers, and a
+configuration breaks symmetry the prim has: two sites the prim calls equivalent
+are generally not equivalent once occupants sit on them, and a site's own group
+is generally smaller. Offering them on a configuration page is offering a
+correct description of a different crystal, which is the worst kind of wrong —
+`m-3m` on every site of a sublattice is exactly what a reader expects to see,
+so nothing about it looks like an error. They are replaced by the three above,
+which name the same questions with the same labels and answer them of the
+configuration. `isPrimSymmetryAttribute` is the one place that says which three.
+
+**`default_occ` and `default_chemical_name` stay the prim's, deliberately.**
+They read as prim answers because they *are* prim answers, and that is what
+makes them worth having here: picking out "the sites holding the prim's default
+occupant" is picking out the sites that have *not* flipped. A configuration
+page asking a question about the prim is not a leak; it is the comparison.
+
+### The per-site answers cannot go in the draw table
+
+The draw table is keyed by the triple (sublattice, allowed occupant, atom),
+which is what makes a block of a hundred thousand atoms drawable: the per-atom
+loops do one array index and no lookups. Every rule above but the last three is
+settled by that key, so one entry answers for every cell.
+
+The configuration's own symmetry is not. **Two sites sharing a sublattice and
+an occupant can be in different orbits with different site symmetry** — that is
+the whole content of the route — so no entry keyed by the triple can carry the
+answer. MgCd_o's `SCEL3_1_1_3_0_0_0/0` is the smallest case here: three Mg on
+one sublattice, one of them alone in `s1` with `-6m2` and the other two in `s2`
+with `3m`.
+
+So the picking is done **per site**, in one pass over the configuration, into a
+byte per site; and the table holds each triple twice, once highlighted and once
+not, for the expansion to choose between. Twice a handful is still a handful —
+eight entries for a two-sublattice binary — and the per-atom loops are
+untouched.
+
+That pass is also the pass that counts. The rings on screen and the number on
+the chip are two readings of one question and a reader compares them directly;
+computing them apart is how they come to disagree.
+
+### The symmetry is a third answer, and is checked like the other two
+
+It arrives on its own, from its own request, and everything the matched-pair
+rule says about the occupation and the block says here too — with one sharper
+point: **a matrix does not name a configuration.** Every configuration of one
+supercell shares its `T`, so the check the drawing makes would pass for the
+configuration next door. The route echoes the project, the enumeration, the
+collection, the supercell name, the configuration id *and* the matrix, and
+`symmetryAnswers` requires all six. The ordinary step — next configuration,
+same cell — is exactly where a matrix-only check would let a stale answer
+through, and what it would look like is rings around sites that have no such
+symmetry, and a hover card naming an orbit the site is not in. Neither says
+anything is wrong.
+
+**The drawing waits for the symmetry only when the highlight is one the
+symmetry alone can answer.** The symmetry costs a request per configuration
+where the occupation costs none, and is wanted less often than it is fetched,
+so making every step wait for it would slow the common case for nothing. But
+with `Site symmetry` chosen, drawing the new configuration before its orbits
+are known blanks every ring — and blank rings read as *no site has this
+symmetry*, not as *not yet*. A refusal counts as an answer: what is waited for
+is a reply, not a particular one.
+
+Where the symmetry is not in hand, nothing is claimed. The rules pick out
+nothing and the hover card leaves its symmetry line off entirely — not a dash,
+which reads as an answer, and never the prim's, which is the claim being
+replaced. `siteSymmetry` is handed to the view whenever a configuration is
+drawn, in hand or not, precisely so that the view's own fallback to the prim
+cannot happen.
+
+### The symmetry is the supercell's, and a non-primitive cell is flagged
+
+The operations reported are those of the **supercell's** factor group that
+leave the configuration invariant — exactly the operations a drawing of that
+supercell can show, and so exactly the ones the Symmetry section will be able
+to apply.
+
+That makes the answer depend on the cell the configuration was written in: the
+same ordering in a redundant supercell reports lower symmetry, because the
+operations relating the copies are not operations of the smaller cell's own
+factor group. Reducing to the primitive instead was considered and rejected —
+it answers about a crystal that is not the one on screen, and the viewer would
+then be naming orbits of a cell it is not drawing.
+
+So the answer stands as it is and `is_primitive` is surfaced instead, as a
+derived note in the Highlighting section: *not primitive: the ordering repeats
+within this cell, so the symmetry here is lower than the ordering's own.* The
+Highlighting section is where it sits because that is where a reader asks the
+question it qualifies; the Summary block is where it will belong once the
+symmetry rows there are wired, and it should move then rather than be copied.
+
+### A refused symmetry is said twice, in the two forms the rules give
+
+The route will not answer above 1000 sites, which for a large cell is its
+ordinary answer and not a fault: the drawing is unaffected and only the
+symmetry is missing. Both message forms apply, and each carries its own half:
+
+- a **snackbar**, once — `Could not get the symmetry of SCEL8_1_4_2_1_0_0/12.`
+  Worth hearing without opening a section, and gone by the next step.
+- a **derived note** in the Highlighting section, for as long as that
+  configuration is on screen — naming the site count, which is the fact a
+  reader can act on, and saying what is consequently missing. Derived and not
+  remembered, so stepping away clears it with nobody dismissing anything.
+
+The site count is stated as a fact and not as a cause. The browser does not
+hold the server's bound and must not: duplicating it would refuse
+configurations the server would happily answer for the moment the bound moved.
 
 ### Vacancies are drawn, and can be hidden
 
@@ -463,14 +598,18 @@ answering it that way covers both with one piece of arithmetic.
   here yet, and it is the largest remaining gap. It should be richer for a
   configuration than for a prim: an operation permutes the occupation as well as
   moving the atoms, so the subgroup leaving the *configuration* invariant is its
-  own factor group — and that is computable in the browser from the `site_rep`
-  matrices `/prim/supercell/equivalents/` already returns, with no new route.
-  Whether the operation lands on a configuration that is *in* the enumeration is
-  worth saying too.
+  own factor group — which the symmetry route now counts
+  (`n_factor_group_operations`) but does not list. Listing the operations is
+  either a field on that route or browser-side work from the `site_rep`
+  matrices `/prim/supercell/equivalents/` already returns. Whether the operation
+  lands on a configuration that is *in* the enumeration is worth saying too.
 - **The Summary block's symmetry rows are silent.** `/prim/symmetry/` and
   `/prim/supercell/symmetry/` are not called here yet, so the block falls back
   to saying nothing, which is what it does on the prim page before those routes
-  answer. Wiring them up is the same code.
+  answer. Wiring them up is the same code. A configuration wants one row those
+  two cannot give — its own factor group order, which is in hand — and that row
+  is where the `is_primitive` note should end up, rather than in Highlighting
+  where it sits now.
 - **Copy and restore.** The prim viewer's view state, and its `COPY STATE` /
   `RESTORE` caps, have no counterpart yet. A configuration's state has one more
   thing in it — which configuration — and `configurationName` is the form it
