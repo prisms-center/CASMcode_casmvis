@@ -17,6 +17,11 @@
 // transformations, which are three lines each and are already in the Supercell
 // settings below.
 //
+// Every symbol on it carries a hover naming the group it is about. The block
+// is a column of Hermann-Mauguin symbols, and a symbol names a type: `m-3m`
+// stands on three rows here as three different groups of one crystal. What the
+// hovers say is `primSummary.ts`, with the readings they belong to.
+//
 // Every row is the same three columns -- what it is about, what it is, and a
 // second reading of the same row -- so that a column of them can be read down.
 // A transformation puts a 3x3 of integers where the value would be, and its
@@ -26,14 +31,16 @@
 // here.
 
 import {Fragment, useState} from "react";
+import type {ReactNode} from "react";
 
 import Box from "@mui/material/Box";
+import Tooltip from "@mui/material/Tooltip";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 
 import {usePrimChrome} from "./primViewChrome";
 import {formatEntry} from "./primSummary";
-import type {PrimSummary} from "./primSummary";
+import type {PrimSummary, SummaryHover} from "./primSummary";
 
 // How wide the column of row names is. Fixed, as the rail's own title column
 // is, so that every value in the block starts at the same place. 86px is
@@ -85,6 +92,44 @@ function Readings({text}: {text: string}) {
         </Fragment>
       ))}
     </>
+  );
+}
+
+// A symbol, with the name of the group it is about behind a hover.
+//
+// The target is the symbol and not the column it sits in: the two columns of a
+// row are two different groups, and a hover that answered from anywhere on the
+// row would answer for whichever of them the pointer was not on. `cursor:
+// help` is the only mark a symbol carries -- an underline or a tint would be
+// read as saying something about the symmetry rather than about the page.
+//
+// Placed to the left because the rail is the right-hand column of the page:
+// there is nothing to the right of a row but the window's edge.
+function Named({hover, children}: {hover: SummaryHover | null; children: ReactNode}) {
+  if (hover === null) {
+    return <>{children}</>;
+  }
+  return (
+    <Tooltip
+      placement="left"
+      title={
+        <>
+          <Box component="span" sx={{display: "block", fontWeight: 700}}>
+            {hover.name}
+          </Box>
+          <Box
+            component="span"
+            sx={{display: "block", marginTop: "5px", opacity: 0.85}}
+          >
+            {hover.says}
+          </Box>
+        </>
+      }
+    >
+      <Box component="span" sx={{cursor: "help"}}>
+        {children}
+      </Box>
+    </Tooltip>
   );
 }
 
@@ -190,7 +235,9 @@ export function SummaryBlock({summary}: SummaryBlockProps) {
               component="span"
               sx={{flexGrow: 1, minWidth: 0, fontSize: VALUE_FONT_SIZE}}
             >
-              <Readings text={row.value}/>
+              <Named hover={row.valueHover}>
+                <Readings text={row.value}/>
+              </Named>
             </Box>
             <Box
               component="span"
@@ -200,7 +247,7 @@ export function SummaryBlock({summary}: SummaryBlockProps) {
                 whiteSpace: "nowrap",
               }}
             >
-              {row.aside}
+              <Named hover={row.asideHover}>{row.aside}</Named>
             </Box>
           </Box>
         ))}

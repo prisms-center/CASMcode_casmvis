@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import {
   cellSymmetryReadings,
   formatEntry,
+  LATTICE_POINT_GROUP_HOVER,
   countOpsLeavingLattice,
   countedSymmetry,
   latticeParameters,
@@ -22,7 +23,7 @@ import {
   primSummary,
   summaryTransforms,
 } from "./primSummary.ts";
-import type {CellSymmetry, PrimSymmetry} from "./primSummary.ts";
+import type {CellSymmetry, PrimSymmetry, SummaryCell} from "./primSummary.ts";
 
 const IDENTITY = [
   [1, 0, 0],
@@ -164,23 +165,27 @@ describe("what a cell row says", () => {
     ops: 48,
   };
 
+  // The readings alone, which is what these cases are about; the hovers that
+  // come with them have cases of their own below.
+  const said = (symmetry: CellSymmetry | null, cell: SummaryCell = "super") => {
+    const {value, aside} = cellSymmetryReadings(symmetry, cell);
+    return {value, aside};
+  };
+
   it("names the space group, with the point group beside it", () => {
-    assert.deepEqual(cellSymmetryReadings(spaceGroup), {
-      value: "Fm-3m (225)",
-      aside: "m-3m",
-    });
+    assert.deepEqual(said(spaceGroup), {value: "Fm-3m (225)", aside: "m-3m"});
   });
 
   it("falls back to the point group when the lookup fails", () => {
     assert.deepEqual(
-      cellSymmetryReadings({...spaceGroup, spaceGroup: null, spaceGroupNumber: null}),
+      said({...spaceGroup, spaceGroup: null, spaceGroupNumber: null}),
       {value: "m-3m", aside: "48 ops"},
     );
   });
 
   it("falls back to a count when neither group has a name yet", () => {
     assert.deepEqual(
-      cellSymmetryReadings({
+      said({
         spaceGroup: null,
         spaceGroupNumber: null,
         pointGroup: null,
@@ -191,7 +196,117 @@ describe("what a cell row says", () => {
   });
 
   it("says nothing at all before anything has answered", () => {
-    assert.deepEqual(cellSymmetryReadings(null), {value: "", aside: ""});
+    assert.deepEqual(said(null), {value: "", aside: ""});
+  });
+});
+
+// What the hovers pin down: a symbol names a *type*, so which group of this
+// crystal it is about has to be said somewhere, and the readings slide between
+// the two columns -- so the hovers have to slide with them.
+describe("what a hover on a symbol says", () => {
+  const spaceGroup: CellSymmetry = {
+    spaceGroup: "I4/mmm",
+    spaceGroupNumber: 139,
+    pointGroup: "4/mmm",
+    ops: 16,
+  };
+
+  it("names the factor group of the cell the row is about", () => {
+    for (const [cell, name] of [
+      ["prim", "prim factor group"],
+      ["unit", "unit cell factor group"],
+      ["super", "supercell factor group"],
+    ] as const) {
+      const readings = cellSymmetryReadings(spaceGroup, cell);
+      assert.equal(readings.valueHover?.name, name);
+      assert.equal(
+        readings.asideHover?.name,
+        name.replace("factor group", "crystal point group"),
+      );
+    }
+  });
+
+  // The PRIM row is the one that says what a factor group is, as it names its
+  // own -- which is where the space group a symbol belongs to is accounted for,
+  // and why no row carries a second line about the symbol.
+  it("says what a factor group is where it says it at all", () => {
+    const {valueHover} = cellSymmetryReadings(spaceGroup, "prim");
+    assert.match(valueHover?.says ?? "", /infinite space group/);
+    for (const cell of ["unit", "super"] as const) {
+      assert.doesNotMatch(
+        cellSymmetryReadings(spaceGroup, cell).valueHover?.says ?? "",
+        /space group/,
+      );
+    }
+  });
+
+  it("hovers a count as the factor group it counts", () => {
+    const counted = cellSymmetryReadings(
+      {spaceGroup: null, spaceGroupNumber: null, pointGroup: null, ops: 16},
+      "unit",
+    );
+    assert.equal(counted.value, "16 ops");
+    assert.equal(counted.valueHover?.name, "unit cell factor group");
+    assert.equal(counted.asideHover, null);
+  });
+
+  it("follows the point group when it moves into the value column", () => {
+    const readings = cellSymmetryReadings(
+      {...spaceGroup, spaceGroup: null, spaceGroupNumber: null},
+      "super",
+    );
+    assert.equal(readings.valueHover?.name, "supercell crystal point group");
+    // The count has taken the second column, and it counts the factor group.
+    assert.equal(readings.aside, "16 ops");
+    assert.equal(readings.asideHover?.name, "supercell factor group");
+  });
+
+  it("hovers nothing before anything has answered", () => {
+    const readings = cellSymmetryReadings(null, "prim");
+    assert.equal(readings.valueHover, null);
+    assert.equal(readings.asideHover, null);
+  });
+
+  it("tells the lattice point group from the crystal point group", () => {
+    const summary = primSummary({
+      latticeVectors: FCC_VECTORS,
+      primToUnit: IDENTITY,
+      unitToSuper: IDENTITY,
+      symmetry: {
+        latticePointGroup: "m-3m",
+        conventional: null,
+        prim: {
+          spaceGroup: "Fm-3m",
+          spaceGroupNumber: 225,
+          pointGroup: "m-3m",
+          ops: 48,
+        },
+        unit: null,
+        super: null,
+      },
+    });
+    const [lattice, prim] = summary.cells;
+
+    // The same three characters on two rows, about two different groups --
+    // which is the whole reason these hovers are here.
+    assert.equal(lattice.aside, "m-3m");
+    assert.equal(prim.aside, "m-3m");
+    assert.equal(lattice.asideHover, LATTICE_POINT_GROUP_HOVER);
+    assert.equal(prim.asideHover?.name, "prim crystal point group");
+
+    // The parameters beside it are not a group.
+    assert.equal(lattice.valueHover, null);
+  });
+
+  it("hovers no point group the lattice has not named", () => {
+    const summary = primSummary({
+      latticeVectors: FCC_VECTORS,
+      primToUnit: IDENTITY,
+      unitToSuper: IDENTITY,
+      symmetry: null,
+    });
+    assert.equal(summary.cells[0].aside, "");
+    assert.equal(summary.cells[0].asideHover, null);
   });
 });
 

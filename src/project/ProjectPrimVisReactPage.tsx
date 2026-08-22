@@ -7,6 +7,7 @@
 // it, and leaves only the controls here.
 
 import {useEffect, useMemo, useRef, useState} from "react";
+import type {ReactNode} from "react";
 import {useNavigate, useParams} from "react-router-dom";
 
 import Alert, {AlertColor} from "@mui/material/Alert";
@@ -291,15 +292,43 @@ const EYEBROW_LETTER_SPACING = "1.8px";
 const TITLE_FONT_SIZE = 20;
 const TITLE_WEIGHT = 700;
 
-// What the two projections are called on the toggle in the bar.
+// What the two projections are called on the toggle in the bar, and what the
+// pointer resting on each says.
 //
 // Not `PROJECTION_LABELS`, which names a choice in a list ("Single point"): a
 // cap has room for one word, and the pair is read as one control rather than
 // as two entries of a menu.
-const PROJECTION_CAPS: {key: PrimProjection; label: string}[] = [
-  {key: "single-point", label: "PERSP"},
-  {key: "orthographic", label: "ORTHO"},
+//
+// A cap is five small capitals, which is room for what it is called and none
+// for what it does -- so each carries a hover, as the chips beside them do.
+// The two here say what the choice does to the drawing rather than naming the
+// projection again, since the label is the name already.
+const PROJECTION_CAPS: {key: PrimProjection; label: string; hover: string}[] = [
+  {
+    key: "single-point",
+    label: "PERSP",
+    hover: "draw in perspective, so a cell shrinks with distance",
+  },
+  {
+    key: "orthographic",
+    label: "ORTHO",
+    hover: "draw without perspective, so equal lengths stay equal",
+  },
 ];
+
+// What the three presses beside the toggle say.
+//
+// `RESET` names the camera, because that is the whole of what it moves and the
+// rail's own settings are what a reader would fear for. The default position
+// is worked out rather than stored -- `FrameCamera` aims along
+// `INITIAL_VIEW_DIRECTION` and backs off far enough to hold whatever is drawn
+// -- so a supercell comes back further out than a prim does.
+//
+// The other two name the state, which their group already names above them --
+// so what the hover adds is where the state goes and where it comes from.
+const RESET_HOVER = "reset to the default camera position";
+const COPY_STATE_HOVER = "copy viewer state to the clipboard";
+const PASTE_STATE_HOVER = "paste viewer state";
 
 // How wide a setting's select is. Only one fits across the rail, so they share
 // a width and read as a column rather than as a ragged stack. What decides the
@@ -355,7 +384,7 @@ function asCellSymmetry(
 // change of project builds the page again from nothing -- which is the whole
 // of the rule and is what the `key` at the foot of this file does. This is the
 // one thing that crosses that boundary, and it crosses because the reader
-// asked for it: they pressed RESTORE on a state naming another prim, and the
+// asked for it: they pressed PASTE on a state naming another prim, and the
 // answer to that press cannot die with the page it was pressed on.
 //
 // The text is carried with it so the box on the other side can be filled with
@@ -1011,7 +1040,7 @@ function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
     setStateOpen(true);
     if (stateText.trim() === "") {
       setStateProblems([]);
-      setStateNote("Paste a state above, then Restore.");
+      setStateNote("Paste a state above, then press PASTE again.");
       return;
     }
 
@@ -3024,31 +3053,67 @@ function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
       }}
     >
       {PROJECTION_CAPS.map((cap, index) => (
-        <Box
-          key={cap.key}
-          component="button"
-          type="button"
-          aria-pressed={projection === cap.key}
-          onClick={() => setProjection(cap.key)}
-          sx={{
-            ...capSx,
-            border: "none",
-            borderRadius: 0,
-            borderLeft:
-              index === 0 ? "none" : `1px solid ${chrome.capBorder}`,
-            backgroundColor:
-              projection === cap.key ? chrome.segmentOn : "transparent",
-            color: projection === cap.key ? "primary.main" : chrome.capInk,
-            fontWeight: projection === cap.key ? TITLE_WEIGHT : 400,
-            "&:hover": {
+        <Tooltip key={cap.key} title={cap.hover} placement="bottom">
+          <Box
+            component="button"
+            type="button"
+            aria-pressed={projection === cap.key}
+            onClick={() => setProjection(cap.key)}
+            sx={{
+              ...capSx,
+              border: "none",
+              borderRadius: 0,
+              borderLeft:
+                index === 0 ? "none" : `1px solid ${chrome.capBorder}`,
               backgroundColor:
-                projection === cap.key ? chrome.segmentOn : chrome.capHover,
-            },
+                projection === cap.key ? chrome.segmentOn : "transparent",
+              color: projection === cap.key ? "primary.main" : chrome.capInk,
+              fontWeight: projection === cap.key ? TITLE_WEIGHT : 400,
+              "&:hover": {
+                backgroundColor:
+                  projection === cap.key ? chrome.segmentOn : chrome.capHover,
+              },
+            }}
+          >
+            {cap.label}
+          </Box>
+        </Tooltip>
+      ))}
+    </Box>
+  );
+
+  // A named cluster of presses in the bar.
+  //
+  // The label is the noun the caps under it used to carry one each: `RESET
+  // VIEW` and `COPY STATE` said their noun twice between them, and a cap has
+  // room for one word. So the noun goes up into an eyebrow -- the same one the
+  // prim's name wears at the other end of the bar -- and the caps keep the
+  // verb, which is what a reader looking for one of them is looking for.
+  //
+  // The rule runs from the label out to the width of what is under it, and
+  // that is the whole of the grouping: a box drawn around the presses would be
+  // a second outline around buttons that already have one, and this bar is
+  // read at a glance. What separates one group from the next is the gap, which
+  // is twice the gap inside either.
+  const capGroup = (label: string, presses: ReactNode) => (
+    <Box sx={{display: "flex", flexDirection: "column", gap: "6px"}}>
+      <Box sx={{display: "flex", alignItems: "center", gap: 0.75}}>
+        <Box
+          component="span"
+          sx={{
+            fontSize: EYEBROW_FONT_SIZE,
+            letterSpacing: EYEBROW_LETTER_SPACING,
+            lineHeight: 1,
+            color: chrome.value,
           }}
         >
-          {cap.label}
+          {label}
         </Box>
-      ))}
+        <Box
+          sx={{flexGrow: 1, height: "1px", backgroundColor: chrome.capBorder}}
+        />
+      </Box>
+      <Box sx={{display: "flex", gap: 1}}>{presses}</Box>
     </Box>
   );
 
@@ -3127,35 +3192,58 @@ function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
       {/* Everything after this is right-aligned. */}
       <Box sx={{flexGrow: 1}}/>
 
-      <Box sx={{display: "flex", alignItems: "flex-end", gap: 1}}>
-        {projectionToggle}
-        {/* Bumping the token changes the view's fit key, which is what starts
-            the camera over rather than restoring it. */}
-        <Box
-          component="button"
-          type="button"
-          sx={capSx}
-          onClick={() => setViewReset((token) => token + 1)}
-        >
-          RESET VIEW
-        </Box>
-        <Box component="button" type="button" sx={capSx} onClick={copyState}>
-          COPY STATE
-        </Box>
-        <Box component="button" type="button" sx={capSx} onClick={restoreState}>
-          RESTORE
-        </Box>
+      <Box sx={{display: "flex", alignItems: "flex-end", gap: 2}}>
+        {capGroup(
+          "VIEW",
+          <>
+            {projectionToggle}
+            {/* Bumping the token changes the view's fit key, which is what
+                starts the camera over rather than restoring it. */}
+            <Tooltip title={RESET_HOVER} placement="bottom">
+              <Box
+                component="button"
+                type="button"
+                sx={capSx}
+                onClick={() => setViewReset((token) => token + 1)}
+              >
+                RESET
+              </Box>
+            </Tooltip>
+          </>,
+        )}
+        {capGroup(
+          "STATE",
+          <>
+            <Tooltip title={COPY_STATE_HOVER} placement="bottom">
+              <Box component="button" type="button" sx={capSx} onClick={copyState}>
+                COPY
+              </Box>
+            </Tooltip>
+            <Tooltip title={PASTE_STATE_HOVER} placement="bottom">
+              <Box
+                component="button"
+                type="button"
+                sx={capSx}
+                onClick={restoreState}
+              >
+                PASTE
+              </Box>
+            </Tooltip>
+          </>,
+        )}
       </Box>
     </Box>
   );
 
-  // The whole view as text: what COPY STATE writes and what RESTORE reads.
+  // The whole view as text: what COPY writes and what PASTE reads.
   //
-  // Not a rail section any more, and not the clipboard either. Restoring needs
-  // somewhere a state can be *pasted*, and reading the clipboard back is a
-  // permission the page is often not granted -- a RESTORE that could not read
-  // it would be a button that silently did nothing. So the box follows its two
-  // buttons and opens directly under them: it costs the view no height until
+  // Not a rail section any more, and not the clipboard either. Putting a state
+  // back needs somewhere it can be *pasted*, and reading the clipboard back is
+  // a permission the page is often not granted -- a PASTE that could not read
+  // it would be a button that silently did nothing, which is also why the cap
+  // opens the box rather than reaching for the clipboard itself. So the box
+  // follows its two buttons and opens directly under them: it costs no height
+  // until
   // one of them is pressed, and while it is open it is the width of the
   // drawing rather than the width of the rail, which is what a line of JSON
   // wants.
@@ -3206,7 +3294,7 @@ function ProjectPrimVisReactPageImpl({proj_id}: {proj_id: string}) {
         rows={STATE_BOX_ROWS}
         value={stateText}
         onChange={(event) => setStateText(event.target.value)}
-        placeholder="Paste a state here, then Restore"
+        placeholder="Paste a state here, then press PASTE again"
         spellCheck={false}
         sx={{
           // Monospace and a step down, as the readouts are: this is a block

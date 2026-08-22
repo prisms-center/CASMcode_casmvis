@@ -227,6 +227,106 @@ options, whose header now names only the cells that are outlined: a header that
 reads out a setting its section does not hold sends the reader to the wrong
 place to change it.
 
+**Every symbol on the Summary block says which group it is.** A Hermann-Mauguin
+symbol names a *type*, and the block is a column of them: in the FCC worked
+example `m-3m` stands on four rows and `Fm-3m (225)` on three, as seven
+different groups of one crystal. So each symbol carries a hover naming its
+group in CASM's own words, over a line saying what that group's operations are.
+
+| Row | The value | The reading beside it |
+|-----|-----------|-----------------------|
+| `PRIM LATTICE` | the parameters — no hover, being no group | prim lattice point group, *ignoring the basis* |
+| `CONV. LATTICE` | the parameters — no hover | (nothing) |
+| `PRIM` | prim factor group | prim crystal point group |
+| `UNIT` | unit cell factor group | unit cell crystal point group |
+| `SUPER` | supercell factor group | supercell crystal point group |
+
+The hovers follow the readings and not the columns, since the readings slide:
+where spglib has declined the space group and the point group has moved left
+into the value, the value hovers as the crystal point group and the count that
+has taken the column beside it hovers as the factor group it counts.
+
+The target is the symbol and not the row — the two columns of a row are two
+different groups, and a hover answering from anywhere on the row would answer
+for whichever of them the pointer was not on. `cursor: help` is the only mark a
+symbol carries: an underline or a tint would be read as saying something about
+the symmetry rather than about the page.
+
+**Factor group and space group are one symmetry counted two ways, and the
+`PRIM` row says so as it names its own group.** This was the open question, and
+the answer is not a rule written beside every symbol: it is the wording of the
+one hover where it belongs. `PRIM` reads *the representative symmetry operations
+of the infinite space group, modulo primitive cell lattice translations*, which
+names the infinite group, says what has been divided out of it, and thereby
+accounts for the space group symbol on the row — `Fm-3m (225)` — without
+stopping to say that a symbol is what it is.
+
+Nothing repeats it. `UNIT` and `SUPER` say only which operations of the prim's
+group they keep, which is what is theirs to say; a fact about what a factor
+group *is* is a fact about all three, and a reader who meets it three times down
+one column is being told something rather than answered. Every hover on the
+block is one line under a name, and that is the whole shape of them.
+
+The point group hovers need no such line either. The crystal point group is the
+same size as the factor group beside it — an operation's translation is settled
+by its rotation part once the lattice translations are divided out, so no two
+operations of a factor group share one — which is why what the two readings of
+a row tell apart is the symbol and never the count, and why either of them
+falls back to the same count when it has no name yet.
+
+The names are CASM's throughout, so that a reader who goes from here to the API
+or the docs meets the same words: prim factor group, supercell factor group,
+prim lattice point group, crystal point group. The unit cell has no name of its
+own in CASM, being a supercell of the prim like any other, and takes the one the
+block gives it.
+
+**The presses in the bar are grouped, and the group carries the noun.** The
+right of the bar is two named clusters, each an eyebrow with a rule running out
+to the width of the presses beneath it — the same eyebrow the prim's name wears
+at the other end of the bar:
+
+```
+VIEW ─────────────────────    STATE ──────────
+[ PERSP | ORTHO ] [ RESET ]   [ COPY ] [ PASTE ]
+```
+
+This renames the three caps the entries above call `RESET VIEW`, `COPY STATE`
+and `RESTORE`. They said their noun twice between them and a cap has room for
+one word, so the noun goes up into the label and each press keeps its verb,
+which is what a reader looking for one of them is looking for. What separates
+one group from the next is the gap, at twice the gap inside either; no box is
+drawn around a group, since the presses already have outlines and a second one
+around them would be the loudest thing over the drawing.
+
+`PASTE` is what `RESTORE` was, and it still opens the box rather than reaching
+for the clipboard — that is the decision above about the permission the page
+does not have, and the strip's own placeholder and note say what to do next:
+*paste a state here, then press PASTE again*.
+
+**Each press says what it does.** A cap is one word, which is room for what it
+is called and none for what it does, so each carries a hover as the chips
+beside them do.
+
+| Cap | Hover |
+|-----|-------|
+| `PERSP` | draw in perspective, so a cell shrinks with distance |
+| `ORTHO` | draw without perspective, so equal lengths stay equal |
+| `RESET` | reset to the default camera position |
+| `COPY` | copy viewer state to the clipboard |
+| `PASTE` | paste viewer state |
+
+The two halves of the toggle say what the choice does to the drawing rather
+than naming the projection again, the label being the name already.
+
+`RESET` names the camera, because that is the whole of what it moves and the
+rail's own settings are what a reader would fear for. The default position it
+returns to is worked out and not stored — the view aims along its initial
+direction and backs off far enough to hold whatever is drawn — so a 4×4×4
+supercell comes back further out than a prim does.
+
+The two under `STATE` do not name the state again, their group having just
+named it.
+
 
 ## To design
 

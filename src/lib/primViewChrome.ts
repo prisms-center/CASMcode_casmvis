@@ -82,7 +82,7 @@ export interface PrimChrome {
   highlightChipBorder: string;
   highlightChipInk: string;
 
-  // A flat outlined cap in that bar: RESET VIEW, COPY STATE, RESTORE, and the
+  // A flat outlined cap in that bar: RESET, COPY, PASTE, and the
   // two halves of PERSP | ORTHO.
   //
   // Outlined and not filled, because there are five of them in a row directly

@@ -123,6 +123,11 @@ export interface SummaryCellRow {
   value: string;
   aside: string;
 
+  // What the pointer resting on each reading says, or null where a reading is
+  // not a group -- the lattice parameters, and a column with nothing in it.
+  valueHover: SummaryHover | null;
+  asideHover: SummaryHover | null;
+
   // Whether the block draws it while it is folded shut. Every row naming a
   // cell does: the lattices and the prim because they do not move, and the
   // unit cell and the supercell because watching their symmetry change as a
@@ -223,6 +228,91 @@ export function latticeValue(parameters: LatticeParameters | null): string {
   return readings.join(", ");
 }
 
+// --- What a hover on a symbol says ---
+//
+// A Hermann-Mauguin symbol names a *type*: `Fm-3m` on the PRIM row and
+// `Fm-3m` on the UNIT row are the same four characters about two different
+// groups of the same crystal, and `m-3m` appears on three rows as three
+// different groups. So each symbol carries a hover saying which group of this
+// crystal it is about, in the words CASM uses for that group, and what that
+// group's operations are.
+//
+// The words are CASM's and not this file's: prim factor group, supercell
+// factor group, prim lattice point group, crystal point group. A reader who
+// goes from here to the API or the docs meets the same names there.
+//
+// One line each, and no line anywhere about how a factor group comes to carry
+// a space group symbol: the PRIM row says it as it names its own group -- the
+// representative operations of the infinite space group, modulo the prim's
+// translations -- and a rule stated beside every symbol on the block would be
+// telling a reader something rather than answering what was hovered.
+
+// Which cell a reading is about -- the three the block names, and the three
+// the symmetry routes answer for.
+export type SummaryCell = "prim" | "unit" | "super";
+
+// One hover: what the group is called, and one line about it.
+//
+// The name is the whole reason the hover exists, so it is the first line and
+// the block draws it a step brighter than the line under it.
+export interface SummaryHover {
+  name: string;
+  says: string;
+}
+
+// What each cell's factor group is made of.
+//
+// The prim's is the whole of the crystal's symmetry; the other two are the
+// subgroups of it that leave a lattice invariant, which is the test the
+// `/prim/supercell/symmetry/` route makes and the same test the browser's own
+// count makes while that route is on its way -- see `leavesLatticeInvariant`.
+const FACTOR_GROUP: Record<SummaryCell, SummaryHover> = {
+  prim: {
+    name: "prim factor group",
+    says: "the representative symmetry operations of the infinite space group, modulo primitive cell lattice translations",
+  },
+  unit: {
+    name: "unit cell factor group",
+    says: "the prim factor group operations that leave the unit cell lattice invariant",
+  },
+  super: {
+    name: "supercell factor group",
+    says: "the prim factor group operations that leave the supercell lattice invariant",
+  },
+};
+
+// The point group of each cell's factor group.
+//
+// It is the same size as the factor group beside it, always: an operation's
+// translation is settled by its rotation part once the lattice translations
+// are divided out, so no two of a factor group's operations share one. What
+// the two readings of a row tell apart is therefore the symbol and never the
+// count, which is why the count is what a row falls back to for either.
+const CRYSTAL_POINT_GROUP: Record<SummaryCell, SummaryHover> = {
+  prim: {
+    name: "prim crystal point group",
+    says: "the rotation parts of the prim factor group operations",
+  },
+  unit: {
+    name: "unit cell crystal point group",
+    says: "the rotation parts of the unit cell factor group operations",
+  },
+  super: {
+    name: "supercell crystal point group",
+    says: "the rotation parts of the supercell factor group operations",
+  },
+};
+
+// The point group of the prim *lattice*: the one group on the block that is
+// about no crystal at all, which is why it sits on the PRIM LATTICE row and
+// not beside the crystal point group it is so easily read as. For a basis with
+// the full symmetry of its lattice the two are the same group, and the hover
+// is then the only thing on the block saying they were asked separately.
+export const LATTICE_POINT_GROUP_HOVER: SummaryHover = {
+  name: "prim lattice point group",
+  says: "the symmetry operations that leave the origin and primitive cell lattice invariant, ignoring the basis",
+};
+
 // What a cell row says, from what is known of that cell's symmetry.
 //
 // The two columns are one reading each, and they slide: with the space group
@@ -230,24 +320,48 @@ export function latticeValue(parameters: LatticeParameters | null): string {
 // operations is not -- the group has a name, and its size follows from the
 // name. It is only when there is no name that the count is the most that can
 // be said.
-export function cellSymmetryReadings(symmetry: CellSymmetry | null): {
+//
+// The hovers slide with them, since which group a column is about is what the
+// column happens to be carrying: a value is the factor group where it is a
+// space group symbol or a count and the crystal point group where the space
+// group lookup has failed and the point group has moved left into its place.
+export function cellSymmetryReadings(
+  symmetry: CellSymmetry | null,
+  cell: SummaryCell,
+): {
   value: string;
   aside: string;
+  valueHover: SummaryHover | null;
+  asideHover: SummaryHover | null;
 } {
   if (symmetry === null) {
-    return {value: "", aside: ""};
+    return {value: "", aside: "", valueHover: null, asideHover: null};
   }
   const {spaceGroup, spaceGroupNumber, pointGroup, ops} = symmetry;
   const count = ops === null ? "" : opsCount(ops);
 
+  // A count is a count of the factor group, and hovers as one wherever it has
+  // landed: it is the same group the symbol it stands in for would have named.
+  const counted = count === "" ? null : FACTOR_GROUP[cell];
+
   if (spaceGroup !== null) {
     const number = spaceGroupNumber === null ? "" : ` (${spaceGroupNumber})`;
-    return {value: `${spaceGroup}${number}`, aside: pointGroup ?? count};
+    return {
+      value: `${spaceGroup}${number}`,
+      valueHover: FACTOR_GROUP[cell],
+      aside: pointGroup ?? count,
+      asideHover: pointGroup === null ? counted : CRYSTAL_POINT_GROUP[cell],
+    };
   }
   if (pointGroup !== null) {
-    return {value: pointGroup, aside: count};
+    return {
+      value: pointGroup,
+      valueHover: CRYSTAL_POINT_GROUP[cell],
+      aside: count,
+      asideHover: counted,
+    };
   }
-  return {value: count, aside: ""};
+  return {value: count, valueHover: counted, aside: "", asideHover: null};
 }
 
 // A bare count of operations. The noun is spelled short because it is read
@@ -351,6 +465,11 @@ export function primSummary(input: PrimSummaryInput): PrimSummary {
         latticeVectors === null ? null : latticeParameters(latticeVectors),
       ),
       aside: symmetry?.latticePointGroup ?? "",
+      // The parameters are not a group and have no hover; the point group
+      // beside them has one, once there is a point group to hover.
+      valueHover: null,
+      asideHover:
+        symmetry?.latticePointGroup == null ? null : LATTICE_POINT_GROUP_HOVER,
       always: true,
     },
   ];
@@ -368,23 +487,25 @@ export function primSummary(input: PrimSummaryInput): PrimSummary {
       level: "CONV. LATTICE",
       value: latticeValue(latticeParameters(symmetry.conventional.latticeVectors)),
       aside: "",
+      valueHover: null,
+      asideHover: null,
       always: true,
     });
   }
 
   cells.push({
     level: "PRIM",
-    ...cellSymmetryReadings(symmetry?.prim ?? null),
+    ...cellSymmetryReadings(symmetry?.prim ?? null, "prim"),
     always: true,
   });
   cells.push({
     level: "UNIT",
-    ...cellSymmetryReadings(symmetry?.unit ?? null),
+    ...cellSymmetryReadings(symmetry?.unit ?? null, "unit"),
     always: true,
   });
   cells.push({
     level: "SUPER",
-    ...cellSymmetryReadings(symmetry?.super ?? null),
+    ...cellSymmetryReadings(symmetry?.super ?? null, "super"),
     always: true,
   });
 
