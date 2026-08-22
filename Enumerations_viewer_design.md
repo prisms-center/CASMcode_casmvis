@@ -71,8 +71,14 @@ with a 422: finding a configuration's factor group is quadratic in the cell.
 
 Shared with the prim viewer rather than copied: `PrimStructureView`,
 `SettingsPanel`, `SummaryBlock`, `primSummary`, `ProjectionAxesControl`,
-`primViewChips`, `primViewChrome`, and the whole `/prim/supercell/` geometry
-path including its server-side cache.
+`MarkersSettings`, `primViewChips`, `primViewChrome`, and the whole
+`/prim/supercell/` geometry path including its server-side cache.
+
+`MarkersSettings` is the whole Markers section and not just its parts: the
+three settings are about how a marker is *drawn* and not about what it stands
+for, so nothing in it is a configuration's. It was two copies until they had
+drifted apart in their slider props. See the Markers decision in
+`Prim_viewer_design.md`.
 
 New and shared-in-principle, for the viewers that come after this one:
 

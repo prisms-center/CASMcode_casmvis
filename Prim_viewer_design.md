@@ -15,7 +15,7 @@ The starting point is the "value, named" wording: the value is written with the 
 | # | Section | Nothing touched | In use |
 |---|---------|-----------------|--------|
 | 1 | Highlighting | (nothing) | `Default occ. - Si` |
-| 2 | Markers | `size 1.0×` | `size 0.5×` |
+| 2 | Markers | `size 1.00×` | `size 0.50×, rest 0.00×` |
 | 3 | Supercell | (nothing) | (nothing) — see below |
 | 4 | Symmetry | (nothing) | `2 x, x, -x` |
 | 5 | View options | `single point, unit cells` | `orthographic, unit cells` |
@@ -32,7 +32,8 @@ Rules the wording follows:
 
 - Lower case, except for what is a proper name in the crystal — species, Hermann-Mauguin symbols, lattice vector labels.
 - A comma separates two readings of one section; nothing else is punctuated.
-- A number that has a unit carries it (`1.0×`, `[0 0 1]`); a bare count does not (`3 applied`).
+- A number that has a unit carries it (`1.00×`, `[0 0 1]`); a bare count does not (`3 applied`).
+- A number written on a header is written to the precision its control can be set to. The marker sliders step by five hundredths and by hundredths, so their readings carry two decimals: a header that says `0.10×` while the slider under it sits on 0.12 denies the control rather than summarising it.
 - **View options** always names both readings, including when the second is that nothing is outlined: `orthographic, no cells`.
 - A section whose default is *nothing chosen* — highlighting, symmetry, background grid, copy and restore — says nothing until something is chosen. A section that always has a value — markers, supercell, view options, projection axes — always says it. Text on a header therefore means a choice has been made, which is the second reason no dot is needed.
 
@@ -107,6 +108,26 @@ Open: what decides equivalence, and where the answer comes from — the lattice 
 
 How far the structure has travelled is worth saying; how many presses it took is not.
 The line under the view reads the translation and whether the structure is home, and says nothing about the number of operations applied.
+
+### Markers is one section, one component, and three rows
+
+The section holds everything about how a marker is *drawn* and nothing about what it stands for, which is why it is the same section on every viewer built on `PrimStructureView`. It lives in `MarkersSettings.tsx` and both pages render it; a third viewer holds the three values and renders the same thing. The two copies it replaced had already drifted apart in their slider props, which is the ordinary fate of a section written twice.
+
+| Row | Sets | Range |
+|-----|------|-------|
+| Site size | every marker, against its species' nominal radius | `0.00×` – `3.00×` |
+| Unhighlighted | a marker outside the highlight, against one inside it | `0.00×` – `1.00×` |
+| Highlight width | the outline of a highlighted marker, against that marker's own radius | `0.00×` – `0.50×` |
+
+**A row is name, slider, reading.** The captions used to sit on their own line above each slider, which spent a third of the section on words that fit beside the control — and the rail's height is what the view is competing for. Read down the left edge the three names are a column with their values to the right, which is how the rail's own section headers are read.
+
+The reading at the end of the row is what pays for the rest: with the number always on screen the hover bubble is redundant and so is a labelled mark under the track, and both go. The mark stays as an unlabelled tick at the setting's own default, because *where do I get back to* is worth seeing while dragging.
+
+**Both sizes go to zero, and zero is a setting rather than a degenerate value.** Site size at zero leaves the cell lines, the grids, the lattice vectors and the symmetry elements with nothing in front of them, which is the only way to read a plane or an axis running through a dense block. Unhighlighted at zero leaves the highlight standing alone in its cell, which is the end of the argument that put the slider there and the thing a dense block wants most. Both are reached by a slider and undone by the same one.
+
+**The highlight width is a fraction of the site's radius, not a pixel width.** The outline is a shell in the scene rather than a line on the screen, so it grows with the site as the view is zoomed — and that is exactly why it is worth setting: a thickness that reads well on one marker size reads as a hairline or as a halo on another, and the marker size is the slider two rows above it. At zero no shell is drawn at all, and that has to be a case rather than a radius: a shell of exactly the site's own radius is two surfaces in one place, and what that looks like is not "no outline" but the site flickering between two colors as the camera moves.
+
+**Only the first two readings reach the header.** The site size always, and the unhighlighted size when it has been moved off full size — that is the setting that can empty the drawing of everything but the highlight, and a reader who closed the section deserves to be told. A thicker or thinner ring explains itself on screen where missing atoms do not, so the highlight width is not a third reading; three readings on a header is a list rather than a sentence.
 
 
 ### Taken on 2026-08-21, while building the refresh
