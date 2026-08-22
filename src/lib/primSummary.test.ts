@@ -215,7 +215,7 @@ describe("the lattice row", () => {
       [0, 0, 3],
     ]);
     assert.equal(parameters.alpha, 90);
-    assert.equal(latticeValue(parameters), "a = 3.000 Å");
+    assert.equal(latticeValue(parameters), "a = 3.000");
   });
 
   it("writes one reading per distinct value", () => {
@@ -227,7 +227,7 @@ describe("the lattice row", () => {
           [0, 0, 5],
         ]),
       ),
-      "a = 3.000 Å, c = 5.000 Å",
+      "a = 3.000, c = 5.000",
     );
     assert.equal(
       latticeValue(
@@ -237,7 +237,7 @@ describe("the lattice row", () => {
           [0, 0, 5],
         ]),
       ),
-      "a = 3.000 Å, b = 4.000 Å, c = 5.000 Å",
+      "a = 3.000, b = 4.000, c = 5.000",
     );
   });
 
@@ -251,14 +251,28 @@ describe("the lattice row", () => {
           [0.0, 0.0, 5.18401957],
         ]),
       ),
-      "a = 3.192 Å, c = 5.184 Å, γ = 120.00°",
+      "a = 3.192, c = 5.184, γ = 120.00°",
     );
   });
 
   it("writes the primitive cell of a centred lattice as it stands", () => {
     // Three face diagonals: one length and one angle, and no table of Bravais
     // systems would have offered the angle.
-    assert.equal(latticeValue(latticeParameters(FCC_VECTORS)), "a = 2.828 Å, α = 60.00°");
+    assert.equal(latticeValue(latticeParameters(FCC_VECTORS)), "a = 2.828, α = 60.00°");
+  });
+
+  it("names no unit on a length, and names one on an angle", () => {
+    // A CASM structure file's lattice vectors are numbers. Angstroms is what
+    // the converters that write them use and not what the format requires, so
+    // writing it here would put a claim on the reading that the prim never
+    // made.
+    //
+    // The degree sign is a different thing and stays: the angle is computed
+    // from those same numbers and could as well be given in radians, so the
+    // sign says which was chosen rather than asserting anything about the file.
+    const value = latticeValue(latticeParameters(FCC_VECTORS));
+    assert.ok(!value.includes("Å"), value);
+    assert.ok(value.includes("°"), value);
   });
 
   it("names the axis a monoclinic cell is actually unique in", () => {
@@ -273,7 +287,7 @@ describe("the lattice row", () => {
           [0, 1, 5],
         ]),
       ),
-      "a = 3.000 Å, b = 4.000 Å, c = 5.099 Å, α = 78.69°",
+      "a = 3.000, b = 4.000, c = 5.099, α = 78.69°",
     );
   });
 
@@ -313,9 +327,9 @@ describe("the conventional cell", () => {
       "CONV. LATTICE",
       "PRIM",
     ]);
-    assert.equal(summary.cells[0].value, "a = 2.828 Å, α = 60.00°");
+    assert.equal(summary.cells[0].value, "a = 2.828, α = 60.00°");
     assert.equal(summary.cells[0].aside, "m-3m");
-    assert.equal(summary.cells[1].value, "a = 4.000 Å");
+    assert.equal(summary.cells[1].value, "a = 4.000");
     // The point group belongs to the lattice, which is one lattice however
     // many cells of it are written.
     assert.equal(summary.cells[1].aside, "");

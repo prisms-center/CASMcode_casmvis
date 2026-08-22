@@ -191,8 +191,17 @@ export function latticeValue(parameters: LatticeParameters | null): string {
     readings.push(`${PARAMETER_LABELS[key]} = ${value.toFixed(digits)}${unit}`);
   };
 
+  // The lengths carry no unit, and the angles carry theirs.
+  //
+  // Not an inconsistency. A CASM structure file's lattice vectors are numbers:
+  // Angstroms is what the converters that write them use, and nothing in the
+  // format requires it -- so writing `Å` here would put a claim on the reading
+  // that the prim never made. Degrees are a different thing entirely: the
+  // angle is computed from those numbers and could as well be given in
+  // radians, so the degree sign says which was chosen rather than asserting
+  // anything about the file.
   for (const key of ["a", "b", "c"] as const) {
-    write(key, LENGTH_DIGITS, " Å");
+    write(key, LENGTH_DIGITS, "");
   }
   written.length = 0;
   for (const key of ["alpha", "beta", "gamma"] as const) {

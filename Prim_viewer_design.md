@@ -316,7 +316,7 @@ writes the 120° out — and it does two things a table cannot:
 - it reads a cell that is in no standard setting at all (a monoclinic prim whose
   unique axis is `a` says `α`, where a table keyed on "monoclinic" would have
   written `β` and said nothing true);
-- it writes the primitive cell of a centred lattice as it stands (`a = 2.828 Å,
+- it writes the primitive cell of a centred lattice as it stands (`a = 2.828,
   α = 60.00°` for an FCC prim), which has no standard shape at all — rhombohedral
   for a cubic F lattice, and worse for a body-centred tetragonal one.
 
@@ -324,6 +324,15 @@ Two values are the same value within CASM's own lattice tolerance, `1e-5`, which
 is what decides the symmetry these readings are a consequence of and is fifty
 times finer than the smallest difference either is written to. Lengths carry
 three decimals and angles two.
+
+**The lengths name no unit and the angles do.** A CASM structure file's lattice
+vectors are numbers: Ångströms is what the converters that write them use, and
+nothing in the format requires it — so writing `Å` here would put a claim on the
+reading that the prim never made. The degree sign is a different thing and
+stays, because the angle is *computed* from those numbers and could as well be
+given in radians: it says which was chosen rather than asserting anything about
+the file. The same rule is why the Markers section writes its highlight width
+bare, and why the hover card writes `x_cart` bare.
 
 **Decided — the conventional cell is a row of its own, and only for a centred lattice.**
 The canvas left open which cell the parameters describe, since for a centred
