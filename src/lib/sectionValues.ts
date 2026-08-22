@@ -88,16 +88,20 @@ export function markerSizeText(scale: number): string {
 
 // The width of a highlighted site's outline, written the same way.
 //
-// A length and not a multiple, so it carries a length's unit. That difference
-// is the whole point of it: the outline is drawn at a width of its own rather
-// than at a fraction of whatever it surrounds, so shrinking the markers to see
-// more of a block leaves the highlight exactly as wide as it was. A reading in
-// `×` would say the opposite.
+// A length in the crystal's own coordinates, and **no unit is named**. A CASM
+// structure file's lattice vectors are numbers: Angstroms is what the
+// converters that write them use, and nothing in the format requires it. So
+// this viewer draws in whatever units its prim was written in and says so by
+// saying nothing -- as the hover card already does for a site's Cartesian
+// coordinate.
 //
-// Angstroms because that is the scene's own unit -- the same one the hover
-// card gives a site's Cartesian coordinate in.
+// What the bare number does say is that this is *not* a multiple, which is the
+// whole point of the setting: the outline is drawn at a width of its own
+// rather than at a fraction of whatever it surrounds, so shrinking the markers
+// to see more of a block leaves the highlight exactly as wide as it was. The
+// `×` on the two rows above it is what tells them apart.
 export function outlineWidthText(width: number): string {
-  return `${width.toFixed(2)} Å`;
+  return width.toFixed(2);
 }
 
 // 2. Markers -- always a value.

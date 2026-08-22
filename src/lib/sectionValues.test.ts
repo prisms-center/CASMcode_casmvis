@@ -93,8 +93,15 @@ describe("a section that always has a value", () => {
     // of its own rather than at a fraction of what it surrounds, so shrinking
     // the markers leaves the highlight exactly as wide as it was. A reading in
     // `×` would say the opposite.
-    assert.equal(outlineWidthText(0.12), "0.12 Å");
-    assert.equal(outlineWidthText(0), "0.00 Å");
+    assert.equal(outlineWidthText(0.12), "0.12");
+    assert.equal(outlineWidthText(0), "0.00");
+  });
+
+  it("names no unit for it, because the prim does not name one", () => {
+    // A CASM structure file's lattice vectors are numbers. Angstroms is what
+    // the converters that write them use and not what the format requires, so
+    // the viewer draws in whatever units its prim was written in.
+    assert.ok(!outlineWidthText(0.12).includes("Å"));
   });
 
   it("leaves it off entirely when nothing is highlighted", () => {

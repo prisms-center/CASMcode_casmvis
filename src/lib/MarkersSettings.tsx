@@ -46,16 +46,17 @@ import {
 // than allowed to wrap.
 const NAME_WIDTH = 108;
 
-// How wide the reading is. Four characters and the longest of the units, sized
-// so that the number does not move as it changes -- a reading that shifts
-// under the pointer while a slider is dragged is harder to read than a still
-// one, and the three of them line up in a column.
-const READING_WIDTH = 52;
+// How wide the reading is. Four characters and a multiplication sign, sized so
+// that the number does not move as it changes -- a reading that shifts under
+// the pointer while a slider is dragged is harder to read than a still one,
+// and the three of them line up in a column.
+const READING_WIDTH = 44;
 
 // What the two size sliders step by, and what the finer outline slider does.
 //
 // Not one number for all three: a step has to divide the setting's own default
-// or the first drag jumps off it, and 0.12 Å is not a multiple of 0.05. Both
+// or the first drag jumps off it, and the outline's 0.12 is not a multiple of
+// 0.05. Both
 // are fine enough that a drag reads as continuous and coarse enough that two
 // decimals say the whole of the value.
 const SIZE_STEP = 0.05;
